@@ -882,16 +882,20 @@ function hint() {
   if (!tip.node) tip.node = el('div', { id: 'tip', role: 'tooltip' });
   tip.node.replaceChildren(...kids.filter(Boolean));
   if (!tip.node.isConnected) document.body.append(tip.node);
-  const w = tip.node.offsetWidth, h = tip.node.offsetHeight, r = tip.at.fn ? { left: tip.x - 6, right: tip.x + 14, top: tip.y - 6, bottom: tip.y + 20 } : tip.at.el.getBoundingClientRect();
-  const x = Math.max(2, Math.min(r.left, innerWidth - w - 2)), y = Math.max(2, Math.min(r.top, innerHeight - h - 2));
-  const under = [x, r.bottom + 3], over = [x, r.top - h - 3], right = [r.right + 3, y], left = [r.left - w - 3, y];
+  const w = tip.node.offsetWidth, h = tip.node.offsetHeight, pointer = { left: tip.x - 6, right: tip.x + 14, top: tip.y - 6, bottom: tip.y + 20 };
   const fits = ([a, b]) => a >= 2 && b >= 2 && a + w <= innerWidth - 2 && b + h <= innerHeight - 2;
-  const spot = (tip.at.fn || (pop && pop.node.contains(tip.at.el)) ? [right, left, under, over] : [under, over, right, left]).find(fits) || [x, y];
+  const beside = (r, aside) => {
+    const x = Math.max(2, Math.min(r.left, innerWidth - w - 2)), y = Math.max(2, Math.min(r.top, innerHeight - h - 2));
+    const under = [x, r.bottom + 3], over = [x, r.top - h - 3], right = [r.right + 3, y], left = [r.left - w - 3, y];
+    return (aside ? [right, left, under, over] : [under, over, right, left]).find(fits);
+  };
+  // 図の中はカーソルの隣．ほかは項目の隣で，周りに空きがないほど大きい項目では，これもカーソルの隣
+  const spot = (!tip.at.fn && beside(tip.at.el.getBoundingClientRect(), pop && pop.node.contains(tip.at.el))) || beside(pointer, true) || [2, 2];
   tip.node.style.left = `${Math.round(spot[0])}px`;
   tip.node.style.top = `${Math.round(spot[1])}px`;
 }
 function arm(at) {
-  if (tip.at && at && tip.at.el === at.el) return false;
+  if (tip.at && at && tip.at.el === at.el && tip.at.fn === at.fn) return false;
   unhint();
   tip.at = at;
   if (at) tip.timer = setTimeout(() => { tip.open = true; hint(); }, DELAY);
@@ -915,7 +919,12 @@ function buildTips() {
   document.addEventListener('pointerdown', () => { byKey = false; barFrom = null; unhint(); }, true);
   document.addEventListener('wheel', unhint, { passive: true, capture: true });
   document.documentElement.addEventListener('pointerleave', () => arm(null));
-  document.addEventListener('focusin', (e) => { if (byKey && !asking) arm(find(e.target)); });
+  document.addEventListener('focusin', (e) => {
+    if (!byKey || asking) return;
+    ({ left: tip.x, top: tip.y } = e.target.getBoundingClientRect()); // 前にカーソルがあった場所に出さない
+    const at = find(e.target), section = at && at.fn && at.el.closest('.p'); // キーで移った図には，カーソルの場所の値ではなく，その枠のヘルプ
+    arm(section ? { el: at.el, help: `${section.id.slice(2)}.pane` } : at);
+  });
 }
 
 /* ---- キー ---- */

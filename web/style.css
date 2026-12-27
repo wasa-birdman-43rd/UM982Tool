@@ -46,7 +46,7 @@ h2 .mono{line-height:21px}
 .fd{height:21px;border:1px solid #8a8a8a;background:#fff;padding:0 5px 2px;user-select:text}
 .fd:disabled{color:var(--off);background:var(--face);border-color:#b5b5b5}
 .fd.bad{background:var(--bad)}
-#base{width:46px;text-align:right}
+#base{width:56px;text-align:right}
 #seek{appearance:none;width:120px;min-width:40px;flex:0 1 120px;height:21px;background:none;margin:0 2px}
 #seek::-webkit-slider-runnable-track{height:3px;background:#fff;border:1px solid #8a8a8a}
 #seek::-webkit-slider-thumb{appearance:none;width:8px;height:16px;margin-top:-8px;background:#e2e2e2;border:1px solid #555;border-radius:0}
@@ -63,6 +63,9 @@ h2 .mono{line-height:21px}
 .gut{position:absolute;z-index:2}
 .gut.v{cursor:col-resize}
 .gut.h{cursor:row-resize}
+/* つまめる幅は，見える隙間より左右（上下）に2 pxずつ広い */
+.gut::before{content:"";position:absolute;inset:0 -2px}
+.gut.h::before{inset:-2px 0}
 .gut:hover,.gut.on{background:#c4c4c4}
 .lk{height:19px;padding:0 4px}
 .lk:last-child{margin-right:-4px}
@@ -126,7 +129,7 @@ td{user-select:text}
 #tree .old{color:#999}
 #diag tr{cursor:default}
 #diag .pick td{box-shadow:none;border-top:1px solid #7d9cbf;border-bottom-color:#7d9cbf}
-#fix{word-break:auto-phrase;min-height:27px;display:flex;align-items:center;padding:1px 6px;line-height:15px;border-top:1px solid var(--line);position:absolute;left:0;right:0;bottom:0;color:var(--sub);background:#fff}
+#fix{word-break:auto-phrase;min-height:27px;display:flex;align-items:center;padding:0 6px 1px;line-height:15px;border-top:1px solid var(--line);position:absolute;left:0;right:0;bottom:0;color:var(--sub);background:#fff}
 .pane-diag,.pane-nav,.pane-heading{overflow:auto!important}
 .pane-diag table{min-width:232px}
 .pane-nav table{min-width:206px}
@@ -155,7 +158,7 @@ td{user-select:text}
 #cmd button:disabled{color:#a0a0a0}
 #dial{position:absolute;left:0;top:0}
 #dial text{font:11px var(--ui);text-anchor:middle}
-#hv{position:absolute;right:6px;width:116px}
+#hv{position:absolute;width:116px}
 #hv>div{display:flex;height:19px;line-height:17px;padding-left:4px;white-space:nowrap}
 #hv .big{height:29px;line-height:29px;align-items:baseline}
 #hv .big b{font-size:22px}
@@ -179,7 +182,7 @@ td.in{padding:0;border-color:#a8a8a8}
 td.in input,.pick{display:block;width:100%;height:18px;border:0;background:none;padding:0 5px;line-height:15px;text-align:left;user-select:text}
 td.in input.r,.pick.r,#config .pick,#config input{text-align:right}
 .pick{position:relative;padding-right:18px;overflow:hidden;white-space:nowrap}
-.pick::after{content:"";position:absolute;right:5px;top:6px;border:4px solid transparent;border-top-color:#333}
+.pick::after{content:"";position:absolute;right:5px;top:7px;border:4px solid transparent;border-top-color:#333}
 .pick:disabled::after{border-top-color:#a0a0a0}
 td.in :disabled{color:var(--off);background:var(--face)}
 td.in input.bad{background:var(--bad)}

@@ -28,7 +28,8 @@ function toggle(id) {
 }
 function menu(e) {
   e.preventDefault();
-  APP.popup(Object.entries(BANDS).map(([id, b]) => ({ label: b.title, check: chosen().includes(id), help: `series.${id}`, run: () => toggle(id) })), { x: e.clientX, y: e.clientY });
+  const r = canvas.getBoundingClientRect(), at = e.type === 'contextmenu' ? { x: e.clientX, y: e.clientY } : { x: r.left + PLOT.LEFT, y: r.top }; // キーで開いたときは，図の左上
+  APP.popup(Object.entries(BANDS).map(([id, b]) => ({ label: b.title, check: chosen().includes(id), help: `series.${id}`, run: () => toggle(id) })), at);
 }
 /* 段の高さで決まる，右の欄の形．題，値，σの3行．低ければ題と値の2行，もっと低ければ1行 */
 const TALL = 57, SHORT = 35;
@@ -58,7 +59,7 @@ APP.pane({
   id: 'series', title: '時系列',
   mount(node, head) {
     body = node;
-    canvas = el('canvas');
+    canvas = el('canvas', { tabindex: 0, role: 'img', 'aria-label': '時系列', onkeydown: (e) => { if (e.key === 'Enter') menu(e); } });
     cursor = el('div', { class: 'cur', hidden: true });
     span = el('button', { class: 'lk', 'aria-haspopup': 'menu', 'data-help': 'series.span', onclick: () => APP.popup(SPANS.map(([s, n]) => ({ label: n, check: APP.view.span === s, run: () => { APP.view.span = s; APP.keep(); } })), span) });
     head.append(span);

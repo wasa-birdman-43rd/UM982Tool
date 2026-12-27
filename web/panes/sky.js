@@ -45,12 +45,13 @@ APP.pane({
       const r = (R * (90 - s.el)) / 90, z = (s.az * Math.PI) / 180;
       marks.push({ key, a, b, x: cx + r * Math.sin(z), y: cy - r * Math.cos(z) });
     }
+    g.lineWidth = g.px;
+    const q = R < 60 ? 4 : 8, side = (v) => Math.round((v - (q + g.px) / 2) * g.dpr) / g.dpr + g.px / 2; // 図が小さいときは，印も小さくする．線は画素に合わせる
     for (const m of marks) {
       g.fillStyle = m.a && m.b ? M : '#fff';
       g.strokeStyle = m.a ? M : S;
-      const q = R < 60 ? 4 : 8, x = Math.round(m.x) - q / 2 + 0.5, y = Math.round(m.y) - q / 2 + 0.5; // 図が小さいときは，印も小さくする
-      g.fillRect(x, y, q, q);
-      g.strokeRect(x, y, q, q);
+      g.fillRect(side(m.x), side(m.y), q, q);
+      g.strokeRect(side(m.x), side(m.y), q, q);
     }
     // 番号は，印とほかの番号に重ならないところにだけ書く
     taken.push(...marks.map((m) => [m.x - 5, m.y - 5, m.x + 5, m.y + 5]));

@@ -59,7 +59,7 @@ test('trace：点が多くても，1画素の列あたり数点．山と谷は�
 function paper(w, h) {
   const texts = [], g = { texts, fillText: (s, x, y) => texts.push({ s, x, y, align: g.textAlign }) };
   for (const f of ['setTransform', 'clearRect', 'fillRect', 'save', 'restore', 'beginPath', 'rect', 'clip', 'moveTo', 'lineTo', 'stroke']) g[f] = () => {};
-  return { clientWidth: w, clientHeight: h, width: 0, height: 0, getContext: () => g, texts };
+  return { parentElement: { getBoundingClientRect: () => ({ left: 0, top: 0, right: w, bottom: h }) }, style: {}, width: 0, height: 0, getContext: () => g, texts };
 }
 test('時間軸：幅が狭くても，数字が重ならない．両端は残る', () => {
   for (const [w, span] of [[260, 60e3], [330, 60e3], [260, 600e3], [820, 60e3], [260, 30e3]]) {

@@ -12,7 +12,8 @@ const sign = (v, n) => { const s = v.toFixed(n); return v > 0 && +s ? `+${s}` : 
 
 /* 目盛り．大きさが変わったときだけ描き直す */
 function layout() {
-  const w = body.clientWidth, h = body.clientHeight, key = `${w}x${h}`;
+  // clientHeight は四捨五入．150%では中身が端数だけ枠より大きくなり，要らないスクロールバーが出る
+  const r0 = body.getBoundingClientRect(), w = Math.min(body.clientWidth, Math.floor(r0.width)), h = Math.min(body.clientHeight, Math.floor(r0.height)), key = `${w}x${h}`;
   if (!w || key === size) return;
   size = key;
   const R = Math.max(40, Math.min(140, h / 2 - 10, (w - 150) / 2)), cx = R + 16, cy = Math.min(h / 2, R + 28), room = Math.max(0, w - 124); // 負の幅はSVGの例外になる
@@ -26,15 +27,16 @@ function layout() {
     const [x, y] = at(R - 23, a).split(' ');
     face.append(svg('text', { x, y: +y + 4, fill: a % 90 ? '#555' : '#000' }, a % 90 ? String(a) : 'NESW'[a / 90]));
   }
-  const r = R * 0.61;
+  const r = R * 0.61, wide = { stroke: 'transparent', 'stroke-width': 8 }; // 小さい印にもカーソルを乗せやすいように，見えない縁を付ける
   needle.replaceChildren(
     svg('path', { d: `M${cx} ${cy + r}V${cy - r + 4}`, stroke: '#000' }),
-    svg('path', { d: `M${cx} ${cy - r - 2}l5 14h-10z`, fill: '#d04000', 'data-help': 'heading.sub' }),
-    svg('circle', { cx, cy: cy + r, r: 4, fill: '#0050b4', 'data-help': 'heading.main' }));
+    svg('path', { d: `M${cx} ${cy - r - 2}l5 14h-10z`, fill: '#d04000', 'data-help': 'heading.sub', ...wide }),
+    svg('circle', { cx, cy: cy + r, r: 4, fill: '#0050b4', 'data-help': 'heading.main', ...wide }));
   needle.center = `${cx} ${cy}`;
   // 高さが足りなければ，間の空きから詰める．行は全部残す
   const rest = h - 194, gap = Math.max(0, Math.min(8, rest / 4)), top = Math.max(0, Math.min(13, rest - 2 * gap));
   side.style.top = `${top}px`;
+  side.style.left = `${Math.max(0, Math.min(w - 122, cx + R + 40))}px`; // 枠を広げても，図の隣に置く
   side.querySelectorAll('.gap').forEach((n) => { n.style.marginTop = `${gap}px`; });
 }
 APP.pane({
