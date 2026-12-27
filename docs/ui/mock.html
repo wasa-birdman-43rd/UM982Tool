@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="ja"><head><meta charset="utf-8"><title>UM982Tool 画面の見本</title>
-<!-- 見た目の見本．部品の寸法と色の基準にする．実装ではない．中身は web/core.js の偽データ -->
+<!-- 見た目の見本．部品の寸法と色の基準にする．実装ではない．中身は mock-core.js の偽データ -->
 <style>
 :root{--face:#f0f0f0;--pane:#fff;--cap:#e2e2e2;--act:#c9d7e8;--line:#a8a8a8;--grid:#d9d9d9;--ink:#000;--sub:#555;--main:#0050b4;--slave:#d04000;--warn:#fff0b8;--bad:#ffd9d6}
 *{box-sizing:border-box}body{margin:0;width:1440px;height:860px;overflow:hidden;background:var(--face);color:var(--ink);font:12px/16px "Yu Gothic UI","Meiryo UI","Noto Sans CJK JP",sans-serif;font-variant-numeric:tabular-nums;display:grid;grid-template-rows:22px 32px 1fr 22px}
@@ -30,7 +30,7 @@ table{border-collapse:collapse;width:100%}td,th{border:1px solid var(--grid);bor
 <div style="grid-template-rows:262px 236px 1fr"><section class="p"><h2>方位</h2><div><svg id="cp"></svg></div></section><section class="p"><h2>衛星配置</h2><div><svg id="sk"></svg></div></section><section class="p"><h2>測位</h2><div><table id="nav"></table></div></section></div>
 </div><div id="sb"></div>
 <div id="tip"><b>基線長の差 [m]</b>計算で出たアンテナの間隔と，巻尺で測った値の差．超えたら方位も疑う．<br><span>目安</span>±0.03 mまで（仮）<br><span>元</span><code>UNIHEADINGA</code>，ツールバーの基線長</div>
-<script src="../../web/core.js"></script><script>
+<script src="mock-core.js"></script><script>
 {const rx=new UM.Rx(),d=new UM.Demo(),$=i=>document.getElementById(i);let t=1e4;const run=(s,n)=>{d.scn=s;for(let i=0;i<n*20;i++){t+=50;d.step(.05).forEach(l=>rx.feed(l,t))}};run('ok',41);run('weak',23);
 const M='#0050b4',S='#d04000',G='#d9d9d9',K='#555',T=(x,y,s,a='start',c='#000',z=12,e='')=>`<text x="${x}" y="${y}" text-anchor="${a}" fill="${c}" font-size="${z}" ${e}>${s}</text>`,L=(a,b,c,e,s=G,w=1)=>`<path d="M${a} ${b}L${c} ${e}" stroke="${s}" stroke-width="${w}" fill="none" shape-rendering="crispEdges"/>`,box=i=>{const r=$(i).getBoundingClientRect();return[r.width,r.height]};
 $('menu').innerHTML=['ファイル(F)','表示(V)','受信機(R)','補正データ(C)','解析(A)','ウィンドウ(W)','ヘルプ(H)'].map(x=>`<span>${x}</span>`).join('');

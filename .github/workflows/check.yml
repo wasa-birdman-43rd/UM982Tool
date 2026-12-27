@@ -59,7 +59,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - id: look
-        run: if [ -d firmware ]; then echo firmware=yes >> "$GITHUB_OUTPUT"; fi
+        run: if ls firmware/*/*.ino; then echo firmware=yes >> "$GITHUB_OUTPUT"; fi
 
   windows:
     needs: linux
