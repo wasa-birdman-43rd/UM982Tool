@@ -202,9 +202,13 @@ def compile_host(source):
     flags = ['-std=c++17', '-O1', '-g', '-Wall', '-Wextra', '-pthread']
     if sys.platform == 'linux':
         flags += ['-fsanitize=address,undefined', '-fno-sanitize-recover=undefined']
+    libraries = []
+    if WINDOWS:  # MinGW．g++の部品のフォルダがPATHになくても動くように，1つのファイルにする
+        flags += ['-static', '-D_USE_MATH_DEFINES']  # あとのは，-std=c++17 でも M_PI を使うため
+        libraries = ['-lws2_32', '-lwinmm']
     with tempfile.TemporaryDirectory(dir=program.parent.parent, prefix='host-') as folder:
         made = Path(folder) / program.name
-        built = run(name_of(source), [os.environ.get('CXX', 'g++'), *flags, *[f'-I{f}' for f in folders if f.is_dir()], source, '-o', made])
+        built = run(name_of(source), [os.environ.get('CXX', 'g++'), *flags, *[f'-I{f}' for f in folders if f.is_dir()], source, '-o', made, *libraries])
         if built.ok:
             os.replace(made, program)
     return built

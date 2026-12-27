@@ -1,0 +1,439 @@
+"""起動したexeのプロセスと窓を調べ，動かす道具．_rig.py が使う．標準ライブラリだけで動く．
+
+`exe.win('名前', …)` で，下の `_` で始まらない関数を呼べる．足りない操作は，Windows に関数を足す．
+相手は，最後に follow(pid) で追い始めたプロセスと，その子孫．親が先に終わっても，残った子を見失わない．
+Linuxでは，プロセスの側だけが動く（台を手元で確かめるため）．
+"""
+
+import ctypes
+import os
+import signal
+import struct
+import threading
+import time
+import zlib
+from pathlib import Path
+
+TITLE = 'UM982Tool'
+
+
+class Processes:
+    """プロセスの側．OSごとの中身は _snapshot，_born，_usage，_stop，owner．"""
+
+    def __init__(self):
+        self._runs = []  # 追っているもの．[{pid: 作られた時刻}, …]．番号は使い回されるので，時刻と組で見分ける
+        self._strangers = set()  # 親の番号は合うが，その番号を使い回した別のものの子．[(pid, 作られた時刻)]
+        self._lock = threading.Lock()
+        threading.Thread(target=self._keep, daemon=True).start()
+
+    def _keep(self):
+        while True:  # 途中で親が終わっても子をたどれるように，こまめに見る
+            time.sleep(0.2)
+            with self._lock:
+                self._look()
+
+    def _look(self):
+        """子孫を足す．返すのは，今あるもの全部 {pid: (親, 名前)}．"""
+        now = self._snapshot()
+        for run in self._runs:
+            more = True
+            while more:
+                more = {}
+                for pid, (parent, _) in now.items():
+                    if pid in run or parent not in run:
+                        continue
+                    born, holder = self._born(pid), self._born(parent) if parent in now else None
+                    if born is None or (pid, born) in self._strangers:
+                        continue
+                    if born >= run[parent] and holder in (None, run[parent]):
+                        more[pid] = born
+                    else:
+                        self._strangers.add((pid, born))
+                run.update(more)
+        return now
+
+    def follow(self, pid):
+        with self._lock:
+            self._runs.append({pid: self._born(pid) or 0})
+
+    def processes(self):
+        """最後に起動したものと子孫のうち，まだ動いているもの．[{pid, parent, name, private, working}]．大きさはバイト．"""
+        return self._alive(self._runs[-1:])
+
+    def _alive(self, runs):
+        with self._lock:
+            now = self._look()
+            alive = sorted(pid for run in runs for pid, born in run.items() if pid in now and self._born(pid) == born)
+        found = []
+        for pid in alive:
+            private, working = self._usage(pid)
+            found.append({'pid': pid, 'parent': now[pid][0], 'name': now[pid][1], 'private': private, 'working': working})
+        return found
+
+    def kill(self):
+        """最後に起動したものと子孫を，強制終了する．なくなるまで待つ．"""
+        self._kill(self._runs[-1:])
+
+    def _kill(self, runs):
+        end = time.monotonic() + 10
+        while (alive := self._alive(runs)) and time.monotonic() < end:
+            for one in alive:
+                self._stop(one['pid'])
+            time.sleep(0.05)
+        if alive:
+            raise RuntimeError(f'止められない：{alive}')
+
+    def end(self):
+        self._kill(self._runs)
+
+
+class Linux(Processes):
+    def _snapshot(self):
+        found = {}
+        for place in Path('/proc').glob('[0-9]*'):
+            try:
+                text = (place / 'stat').read_text()
+            except OSError:
+                continue
+            state, parent = text[text.rindex(')') + 2 :].split()[:2]
+            if state != 'Z':
+                found[int(place.name)] = (int(parent), text[text.index('(') + 1 : text.rindex(')')])
+        return found
+
+    def _born(self, pid):
+        try:
+            return int(Path(f'/proc/{pid}/stat').read_text().rpartition(')')[2].split()[19])
+        except OSError:
+            return None
+
+    def _usage(self, pid):
+        try:
+            _, resident, shared = (int(v) * os.sysconf('SC_PAGE_SIZE') for v in Path(f'/proc/{pid}/statm').read_text().split()[:3])
+        except OSError:
+            return 0, 0
+        return resident - shared, resident
+
+    def _stop(self, pid):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+    def owner(self, port):
+        """127.0.0.1のその番号で待っているプロセス．なければNone．"""
+        rows = [line.split() for line in Path('/proc/net/tcp').read_text().splitlines()[1:]]
+        doors = {f'socket:[{row[9]}]' for row in rows if row[3] == '0A' and row[1].endswith(f':{port:04X}')}
+        for one in self.processes():
+            for link in Path(f'/proc/{one["pid"]}/fd').glob('*'):
+                try:
+                    if os.readlink(link) in doors:
+                        return one['pid']
+                except OSError:
+                    pass
+        return None
+
+    def windows(self, every=False):
+        return []
+
+
+if os.name == 'nt':
+    from ctypes import wintypes as w
+
+    kernel32, user32, gdi32, psapi, iphlpapi = (
+        ctypes.WinDLL(name, use_last_error=True) for name in ('kernel32', 'user32', 'gdi32', 'psapi', 'iphlpapi')
+    )
+    EACH = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+    SIZE = ctypes.c_size_t
+
+    class Entry(ctypes.Structure):
+        _fields_ = [
+            ('size', w.DWORD), ('usage', w.DWORD), ('pid', w.DWORD), ('heap', SIZE), ('module', w.DWORD), ('threads', w.DWORD),
+            ('parent', w.DWORD), ('priority', w.LONG), ('flags', w.DWORD), ('name', w.WCHAR * 260),
+        ]
+
+    class Memory(ctypes.Structure):
+        _fields_ = [('size', w.DWORD), ('faults', w.DWORD)] + [
+            (name, SIZE) for name in ('peak', 'working', 'a', 'b', 'c', 'd', 'pagefile', 'peak_pagefile', 'private')
+        ]
+
+    class Key(ctypes.Structure):
+        _fields_ = [('vk', w.WORD), ('scan', w.WORD), ('flags', w.DWORD), ('time', w.DWORD), ('extra', SIZE)]
+
+    class Input(ctypes.Structure):  # INPUT．共用体は，一番大きいマウスの形（32バイト）に合わせる
+        _fields_ = [('type', w.DWORD), ('key', Key), ('rest', w.DWORD * 2)]
+
+    class Bitmap(ctypes.Structure):  # BITMAPINFOHEADER
+        _fields_ = [
+            ('size', w.DWORD), ('width', w.LONG), ('height', w.LONG), ('planes', w.WORD), ('bits', w.WORD),
+            ('compression', w.DWORD), ('image', w.DWORD), ('x', w.LONG), ('y', w.LONG), ('used', w.DWORD), ('important', w.DWORD),
+        ]
+
+    def declare(library, name, result, *arguments):
+        function = getattr(library, name)
+        function.restype, function.argtypes = result, arguments
+
+    P = ctypes.c_void_p
+    for line in (
+        (kernel32, 'CreateToolhelp32Snapshot', w.HANDLE, w.DWORD, w.DWORD),
+        (kernel32, 'Process32FirstW', w.BOOL, w.HANDLE, P),
+        (kernel32, 'Process32NextW', w.BOOL, w.HANDLE, P),
+        (kernel32, 'OpenProcess', w.HANDLE, w.DWORD, w.BOOL, w.DWORD),
+        (kernel32, 'GetProcessTimes', w.BOOL, w.HANDLE, P, P, P, P),
+        (kernel32, 'GetExitCodeProcess', w.BOOL, w.HANDLE, P),
+        (kernel32, 'TerminateProcess', w.BOOL, w.HANDLE, w.UINT),
+        (kernel32, 'CloseHandle', w.BOOL, w.HANDLE),
+        (kernel32, 'GetCurrentThreadId', w.DWORD),
+        (psapi, 'GetProcessMemoryInfo', w.BOOL, w.HANDLE, P, w.DWORD),
+        (iphlpapi, 'GetExtendedTcpTable', w.DWORD, P, P, w.BOOL, w.ULONG, ctypes.c_int, w.ULONG),
+        (user32, 'EnumWindows', w.BOOL, EACH, w.LPARAM),
+        (user32, 'EnumChildWindows', w.BOOL, w.HWND, EACH, w.LPARAM),
+        (user32, 'SendMessageTimeoutW', w.LPARAM, w.HWND, w.UINT, w.WPARAM, P, w.UINT, w.UINT, P),
+        (user32, 'GetClassNameW', ctypes.c_int, w.HWND, w.LPWSTR, ctypes.c_int),
+        (user32, 'GetWindowThreadProcessId', w.DWORD, w.HWND, P),
+        (user32, 'IsWindowVisible', w.BOOL, w.HWND),
+        (user32, 'IsIconic', w.BOOL, w.HWND),
+        (user32, 'IsZoomed', w.BOOL, w.HWND),
+        (user32, 'GetWindowRect', w.BOOL, w.HWND, P),
+        (user32, 'GetClientRect', w.BOOL, w.HWND, P),
+        (user32, 'ClientToScreen', w.BOOL, w.HWND, P),
+        (user32, 'WindowFromPoint', w.HWND, w.POINT),
+        (user32, 'GetAncestor', w.HWND, w.HWND, w.UINT),
+        (user32, 'GetForegroundWindow', w.HWND),
+        (user32, 'SetForegroundWindow', w.BOOL, w.HWND),
+        (user32, 'AttachThreadInput', w.BOOL, w.DWORD, w.DWORD, w.BOOL),
+        (user32, 'ShowWindowAsync', w.BOOL, w.HWND, ctypes.c_int),
+        (user32, 'PostMessageW', w.BOOL, w.HWND, w.UINT, w.WPARAM, w.LPARAM),
+        (user32, 'SendInput', w.UINT, w.UINT, P, ctypes.c_int),
+        (user32, 'PrintWindow', w.BOOL, w.HWND, w.HDC, w.UINT),
+        (user32, 'GetDC', w.HDC, w.HWND),
+        (user32, 'ReleaseDC', ctypes.c_int, w.HWND, w.HDC),
+        (gdi32, 'CreateCompatibleDC', w.HDC, w.HDC),
+        (gdi32, 'CreateCompatibleBitmap', w.HANDLE, w.HDC, ctypes.c_int, ctypes.c_int),
+        (gdi32, 'SelectObject', w.HANDLE, w.HDC, w.HANDLE),
+        (gdi32, 'BitBlt', w.BOOL, w.HDC, *[ctypes.c_int] * 4, w.HDC, ctypes.c_int, ctypes.c_int, w.DWORD),
+        (gdi32, 'GetDIBits', ctypes.c_int, w.HDC, w.HANDLE, w.UINT, w.UINT, P, P, w.UINT),
+        (gdi32, 'DeleteObject', w.BOOL, w.HANDLE),
+        (gdi32, 'DeleteDC', w.BOOL, w.HDC),
+    ):
+        declare(*line)
+
+    KEYS = {
+        'Enter': 0x0D, 'Esc': 0x1B, 'Tab': 0x09, 'Space': 0x20, 'Backspace': 0x08, 'Delete': 0x2E, 'Home': 0x24, 'End': 0x23,
+        'Left': 0x25, 'Up': 0x26, 'Right': 0x27, 'Down': 0x28, 'PageUp': 0x21, 'PageDown': 0x22, 'Shift': 0x10, 'Ctrl': 0x11, 'Alt': 0x12,
+        **{f'F{n}': 0x6F + n for n in range(1, 13)},
+    }
+
+    class Windows(Processes):
+        def __init__(self):
+            user32.SetProcessDPIAware()  # 場所と大きさを，画面の画素のままで読む
+            super().__init__()
+
+        # ---- プロセス ----
+
+        def _with(self, pid, access, work):
+            handle = kernel32.OpenProcess(access, False, pid)
+            if not handle:
+                return None
+            try:
+                return work(handle)
+            finally:
+                kernel32.CloseHandle(handle)
+
+        def _snapshot(self):
+            found, one = {}, Entry(size=ctypes.sizeof(Entry))
+            handle = kernel32.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
+            more = kernel32.Process32FirstW(handle, ctypes.byref(one))
+            while more:
+                found[one.pid] = (one.parent, one.name)
+                more = kernel32.Process32NextW(handle, ctypes.byref(one))
+            kernel32.CloseHandle(handle)
+            return found
+
+        def _born(self, pid):
+            """作られた時刻．終わったものはNone．誰かが握っている間は，終わっても番号が残る．"""
+
+            def work(handle):
+                code, made, others = w.DWORD(), ctypes.c_uint64(), [ctypes.c_uint64() for _ in range(3)]
+                kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+                kernel32.GetProcessTimes(handle, ctypes.byref(made), *map(ctypes.byref, others))
+                return made.value if code.value == 259 else None  # STILL_ACTIVE
+
+            return self._with(pid, 0x1000, work)
+
+        def _usage(self, pid):
+            memory = Memory(size=ctypes.sizeof(Memory))
+            self._with(pid, 0x1010, lambda handle: psapi.GetProcessMemoryInfo(handle, ctypes.byref(memory), memory.size))
+            return memory.private, memory.working
+
+        def _stop(self, pid):
+            self._with(pid, 0x0001, lambda handle: kernel32.TerminateProcess(handle, 1))
+
+        def owner(self, port):
+            """127.0.0.1のその番号で待っているプロセス．なければNone．"""
+            size = w.DWORD(0)
+            iphlpapi.GetExtendedTcpTable(None, ctypes.byref(size), False, 2, 3, 0)  # AF_INET，TCP_TABLE_OWNER_PID_LISTENER
+            table = (w.DWORD * (size.value // 4 + 60))()
+            size.value = ctypes.sizeof(table)
+            if iphlpapi.GetExtendedTcpTable(table, ctypes.byref(size), False, 2, 3, 0):
+                return None
+            for i in range(table[0]):
+                _, _, local, _, _, pid = table[1 + 6 * i : 7 + 6 * i]
+                if ((local & 0xFF) << 8 | local >> 8 & 0xFF) == port:
+                    return pid
+            return None
+
+        # ---- 窓を調べる ----
+
+        def _text(self, hwnd):
+            text, done = ctypes.create_unicode_buffer(1024), SIZE()
+            user32.SendMessageTimeoutW(hwnd, 0x000D, 1024, text, 2, 500, ctypes.byref(done))  # WM_GETTEXT．固まった窓では待たない
+            return text.value
+
+        def _window(self, hwnd):
+            name, pid, place = ctypes.create_unicode_buffer(256), w.DWORD(), w.RECT()
+            user32.GetClassNameW(hwnd, name, 256)
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            user32.GetWindowRect(hwnd, ctypes.byref(place))
+            return {
+                'hwnd': hwnd, 'title': self._text(hwnd), 'class': name.value, 'pid': pid.value,
+                'visible': bool(user32.IsWindowVisible(hwnd)), 'minimized': bool(user32.IsIconic(hwnd)), 'maximized': bool(user32.IsZoomed(hwnd)),
+                'rect': [place.left, place.top, place.right - place.left, place.bottom - place.top],
+            }
+
+        def _list(self, start, *first):
+            found = []
+            back = EACH(lambda hwnd, _: found.append(hwnd) or True)
+            start(*first, back, 0)
+            return found
+
+        def windows(self, every=False):
+            """見えている一番上の段の窓．前にあるものから．exeのものだけ．everyなら，ほかのソフトのものも．
+
+            [{hwnd, title, class, pid, visible, minimized, maximized, rect:[左,上,幅,高さ]}]
+            """
+            mine = {one['pid'] for one in self.processes()}
+            found = [self._window(hwnd) for hwnd in self._list(user32.EnumWindows) if user32.IsWindowVisible(hwnd)]
+            return [one for one in found if every or one['pid'] in mine]
+
+        def children(self, hwnd):
+            """窓の中の部品．知らせの窓の文や，保存の窓のボタンを読むため．"""
+            return [self._window(one) for one in self._list(user32.EnumChildWindows, hwnd)]
+
+        def front(self):
+            """一番前の窓．なければNone．"""
+            hwnd = user32.GetForegroundWindow()
+            return self._window(hwnd) if hwnd else None
+
+        def _main(self):
+            for one in self.windows():
+                if one['title'] == TITLE and one['class'] != '#32770':  # #32770は，知らせの窓と，保存と開く窓
+                    return one['hwnd']
+            raise LookupError(f'{TITLE}の窓がない')
+
+        # ---- 窓を動かす．hwndを省くと，ツールの窓 ----
+
+        def minimize(self, hwnd=None):
+            user32.ShowWindowAsync(hwnd or self._main(), 6)
+
+        def restore(self, hwnd=None):
+            user32.ShowWindowAsync(hwnd or self._main(), 9)
+
+        def maximize(self, hwnd=None):
+            user32.ShowWindowAsync(hwnd or self._main(), 3)
+
+        def close(self, hwnd=None):
+            """右上の×と同じ．"""
+            if not user32.PostMessageW(hwnd or self._main(), 0x0112, 0xF060, 0):  # WM_SYSCOMMAND，SC_CLOSE
+                raise ctypes.WinError(ctypes.get_last_error())
+
+        def activate(self, hwnd=None):
+            """一番前に出す．出たら真．"""
+            hwnd = hwnd or self._main()
+            here, there = kernel32.GetCurrentThreadId(), user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), None)
+            # 前にない側からは前に出せない決まりなので，今前にある側の入力につないでから頼む
+            user32.AttachThreadInput(here, there, True)
+            user32.SetForegroundWindow(hwnd)
+            user32.AttachThreadInput(here, there, False)
+            return user32.GetForegroundWindow() == hwnd
+
+        # ---- キー．一番前の窓に届く ----
+
+        def _send(self, keys):
+            events = (Input * len(keys))(*(Input(1, Key(vk, scan, flags, 0, 0)) for vk, scan, flags in keys))
+            if user32.SendInput(len(events), events, ctypes.sizeof(Input)) != len(events):
+                raise ctypes.WinError(ctypes.get_last_error())
+
+        def press(self, name):
+            """'Enter'，'Alt+S'，'Ctrl+L' など．"""
+            codes = [KEYS.get(part) or ord(part.upper()) for part in name.split('+')]
+            self._send([(code, 0, 0) for code in codes] + [(code, 0, 2) for code in reversed(codes)])
+
+        def write(self, text):
+            """文字を打つ．日本語も入る．"""
+            data = text.encode('utf-16-le')
+            units = struct.unpack(f'<{len(data) // 2}H', data)
+            self._send([(0, unit, flags) for unit in units for flags in (4, 6)])  # KEYEVENTF_UNICODE，離すとき
+
+        # ---- 本物の画面の画素 ----
+
+        def _grab(self, hwnd, screen):
+            """窓の内側の画素．(幅, 高さ, BGRAの並び)．screenなら，今の画面に出ているもの（ほかの窓が重なっていれば，それ）．"""
+            place, at = w.RECT(), w.POINT()
+            user32.GetClientRect(hwnd, ctypes.byref(place))
+            user32.ClientToScreen(hwnd, ctypes.byref(at))
+            width, height = place.right, place.bottom
+            if width <= 0 or height <= 0:
+                return 0, 0, b''
+            source = user32.GetDC(None)
+            memory, bitmap = gdi32.CreateCompatibleDC(source), gdi32.CreateCompatibleBitmap(source, width, height)
+            before = gdi32.SelectObject(memory, bitmap)
+            if screen:
+                gdi32.BitBlt(memory, 0, 0, width, height, source, at.x, at.y, 0x00CC0020)  # SRCCOPY
+            else:
+                user32.PrintWindow(hwnd, memory, 3)  # PW_CLIENTONLY，PW_RENDERFULLCONTENT
+            gdi32.SelectObject(memory, before)
+            data, shape = ctypes.create_string_buffer(width * height * 4), Bitmap(ctypes.sizeof(Bitmap), width, -height, 1, 32)
+            gdi32.GetDIBits(source, bitmap, 0, height, data, ctypes.byref(shape), 0)
+            gdi32.DeleteObject(bitmap)
+            gdi32.DeleteDC(memory)
+            user32.ReleaseDC(None, source)
+            return width, height, data.raw
+
+        def pixel(self, x, y, hwnd=None):
+            """窓の内側の1点の色．{window:[赤,緑,青], screen:同じ}．
+
+            windowは窓が描いているもの．screenは画面に出ているもの．そこに，ほかの窓が重なっていればNone．
+            """
+            hwnd = hwnd or self._main()
+            at, colors = w.POINT(x, y), {}
+            user32.ClientToScreen(hwnd, ctypes.byref(at))
+            top = user32.GetAncestor(user32.WindowFromPoint(at), 2) == hwnd  # GA_ROOT
+            for name in ('window', 'screen'):
+                width, height, data = self._grab(hwnd, name == 'screen')
+                inside = x < width and y < height and (top or name == 'window')
+                colors[name] = [data[(y * width + x) * 4 + i] for i in (2, 1, 0)] if inside else None
+            return colors
+
+        def picture(self, path, screen=False, hwnd=None):
+            """窓の内側をPNGにする．返すのは [幅, 高さ]．"""
+            width, height, data = self._grab(hwnd or self._main(), screen)
+            rows = bytearray()
+            for y in range(height):
+                line = data[y * width * 4 : (y + 1) * width * 4]
+                color = bytearray(width * 3)
+                color[0::3], color[1::3], color[2::3] = line[2::4], line[1::4], line[0::4]
+                rows += b'\0' + color
+
+            def part(kind, body):
+                return struct.pack('>I', len(body)) + kind + body + struct.pack('>I', zlib.crc32(kind + body))
+
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            Path(path).write_bytes(
+                b'\x89PNG\r\n\x1a\n' + part(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0))
+                + part(b'IDAT', zlib.compress(bytes(rows))) + part(b'IEND', b'')
+            )
+            return [width, height]
+
+
+def make():
+    return Windows() if os.name == 'nt' else Linux()

@@ -72,6 +72,10 @@ jobs:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: packaging/requirements*.txt
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          package-manager-cache: false
       - name: 部品
         run: python packaging/annotated.py pip -- python -m pip install --no-deps -r packaging/requirements-windows.txt
       - name: 部品の過不足
@@ -83,6 +87,21 @@ jobs:
         run: python packaging/annotated.py PyInstaller -- python -m PyInstaller --noconfirm packaging/UM982Tool.spec
       - name: exeを起動
         run: python packaging/run_selftest.py dist/UM982Tool.exe
+      # exeの画面を外から動かすための部品．画面はWebView2が出すので，ブラウザは入れない
+      - name: 画面の試験の部品
+        shell: bash
+        run: |
+          echo "NODE_PATH=$RUNNER_TEMP/node/node_modules" >> "$GITHUB_ENV"
+          python packaging/annotated.py npm -- npm.cmd install --prefix "$RUNNER_TEMP/node" --no-audit --no-fund playwright@1.63.0
+      - name: 画面の試験
+        run: python test/windows/run.py dist/UM982Tool.exe
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: artifacts-windows
+          path: artifacts/windows/
+          if-no-files-found: ignore
+          retention-days: 14
       - uses: actions/upload-artifact@v7
         with:
           name: UM982Tool-exe

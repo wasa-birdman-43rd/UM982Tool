@@ -1,0 +1,77 @@
+"""Windowsの試験の台（test/windows/）のうち，Linuxでも確かめられるところ．"""
+
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE / 'windows')]
+import _win  # noqa: E402
+import run  # noqa: E402
+
+
+class RunTest(unittest.TestCase):
+    def test_tidy_removes_only_what_the_test_made(self):
+        with tempfile.TemporaryDirectory() as name:
+            logs = Path(name) / 'UM982Tool'
+            self.assertEqual(run.tidy(logs, run.listing(logs), logs.is_dir()), [])  # 記録のフォルダがまだない
+            logs.mkdir()
+            (logs / 'um982_old.log').write_text('前からあった')
+            before = run.listing(logs)
+            (logs / 'um982_new.log').write_text('試験の記録')
+            self.assertEqual(run.tidy(logs, before, True), ['um982_new.log'])
+            self.assertEqual([path.name for path in logs.iterdir()], ['um982_old.log'])
+            (logs / 'um982_old.log').unlink()
+            (logs / 'um982_new.log').write_text('試験の記録')
+            run.tidy(logs, set(), False)  # 試験の前になかったフォルダは，空なら消す
+            self.assertFalse(logs.exists())
+
+    def test_each_failure_has_its_own_reason(self):
+        script = (
+            "const { describe, it } = require('node:test');\n"
+            "describe('組', () => { for (const x of ['一', '二']) it(x, () => { throw new Error(`理由${x}` + 'あ'.repeat(3000)); }); it('三', () => {}); });\n"
+        )
+        with tempfile.TemporaryDirectory() as name:
+            path = Path(name) / 'a.js'
+            path.write_text(script, encoding='utf-8')
+            out = run.check.run('a', ['node', '--test-reporter=spec', path]).out
+        found = run.failures(out)
+        self.assertEqual([name for name, _ in found], ['一', '二'], out)
+        for (name, body), text in zip(found, map(run.cut, (body for _, body in found))):
+            self.assertIn(f'理由{name}', text)
+            self.assertLess(len(text.encode()), 4000)
+        self.assertRegex(','.join(run.passes(out)), r'^三 [\d.]+秒$')
+
+    def test_notes_are_split(self):
+        lines = [f'{i} ' + 'あ' * 300 for i in range(20)]
+        found = list(run.pages(lines))
+        self.assertEqual('\n'.join(found).split('\n'), lines)
+        self.assertLess(max(len(page.encode()) for page in found), 4000)
+
+
+@unittest.skipIf(sys.platform != 'linux', 'Windowsの側は，test/windows/connect.js が確かめる')
+class ProcessTest(unittest.TestCase):
+    def test_orphans_are_found_and_only_ours_are_killed(self):
+        other = subprocess.Popen(['sleep', '60'])
+        parent = subprocess.Popen(['sh', '-c', 'sleep 60 & sleep 0.5'])  # 先に終わる親．子だけが残る
+        win = _win.make()
+        try:
+            win.follow(parent.pid)
+            parent.wait()
+            time.sleep(0.3)
+            self.assertEqual([one['name'] for one in win.processes()], ['sleep'])
+            win.kill()
+            self.assertEqual(win.processes(), [])
+            self.assertIsNone(other.poll())
+            os.kill(other.pid, 0)
+        finally:
+            other.kill()
+            other.wait()
+
+
+if __name__ == '__main__':
+    unittest.main()

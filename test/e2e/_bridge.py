@@ -1,6 +1,7 @@
 """通し試験の台．本物の Link，Corr，Store，Api を組み立て，pywebviewの代わりに127.0.0.1のHTTPで呼べるようにする．
 
-使うのは _kit.js だけ．1つの場面に1つ起動する．HOME を一時フォルダにして起動すれば，設定と記録もその中に入る．
+使うのは _kit.js．1つの場面に1つ起動する．HOME を一時フォルダにして起動すれば，設定と記録もその中に入る．
+相手（基板，配信局）の側の Partners と serve は，Windowsの台（test/windows/_rig.py）も使う．
 
     POST /api/関数名    本物の Api．本文は引数のJSONの配列
     POST /rig/関数名    試験の道具（下の Rig）．本文は同じ
@@ -9,7 +10,6 @@
 呼び出しごとに別のスレッドで動かす．pywebviewと同じく，続けて呼んだものが，呼んだ順に動くとは限らない．
 """
 
-import fcntl
 import json
 import os
 import random
@@ -17,10 +17,8 @@ import select
 import socket
 import subprocess
 import sys
-import termios
 import threading
 import time
-import tty
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -34,6 +32,13 @@ from app.link import Link  # noqa: E402
 from app.ntrip import Corr  # noqa: E402
 from app.store import Store  # noqa: E402
 from test.caster import Caster, epoch  # noqa: E402
+
+try:
+    import fcntl
+    import termios
+    import tty
+except ImportError:
+    pass  # Windowsには擬似端末がない．基板の pty=True と，2台目のシリアル（Feeder）は使えない
 
 SAID = 2_000_000  # 基板が出したもののうち，残しておく量[バイト]
 
@@ -64,9 +69,12 @@ class Relay:
         while True:
             if self._cut.is_set():
                 # 待ち受けをやめるのが先．逆だと，切れたのを見た相手が，その前につなぎ直せる．
-                # 閉じずにやめるので，番号は押さえたまま（同時に動くほかの試験に取られない）
-                self._door.shutdown(socket.SHUT_RDWR)
+                # 番号は押さえたまま（同時に動くほかの試験に取られない）．Windowsでは，閉じずにやめることができないので，取り直す
+                windows = os.name == 'nt'
+                self._door.close() if windows else self._door.shutdown(socket.SHUT_RDWR)
                 self._leave()
+                if windows:
+                    self._door = self._hold()
                 self._cut.clear()
                 time.sleep(max(0, self._back - time.monotonic()))
                 self._door.listen()
@@ -83,6 +91,19 @@ class Relay:
                     self._pass(*self._pair if line is self._pair[0] else self._pair[::-1])
             except OSError:
                 self._leave()
+
+    def _hold(self):
+        """同じ番号を取る．まだ待ち受けない．"""
+        for left in reversed(range(100)):
+            door = socket.socket()
+            try:
+                door.bind(('127.0.0.1', self.port))
+                return door
+            except OSError:
+                door.close()
+                if not left:
+                    raise
+                time.sleep(0.05)
 
     def _pass(self, source, sink):
         data = source.recv(65536)
@@ -228,35 +249,15 @@ class Window:
         self._quit()
 
 
-class Rig:
-    """試験から呼ぶ道具．_kit.js が包んでいる．"""
+class Partners:
+    """アプリがつなぐ相手．基板，配信局，2台目のシリアル．"""
 
     def __init__(self, folder):
         self._folder = folder
         self._boards, self._casters, self._feeders, self._extra, self._dead = [], [], [], [], []
-        self.quits = 0
-        self.restart()
 
-    def restart(self):
-        """画面を開き直す前に呼ぶ．基板と配信局は動いたまま，アプリの側だけを作り直す．"""
-        if hasattr(self, 'link'):
-            self._close()
-        self.link = Link()
-        self.link.ports = self._ports
-        self.corr = Corr(self.link.write, lambda link=self.link: link.last_gga)
-        self.window = Window(self._folder, self._ended)
-        self.api = Api(self.link, self.corr, Store(), self.window)
-
-    def _close(self):
-        self.corr.close()
-        self.link.close()
-
-    def _ended(self):
-        """本物では，窓が閉じると app/main.py が同じ順に閉じて，プロセスを終える．"""
-        self.quits += 1
-        self._close()
-
-    def _ports(self):
+    def listing(self):
+        """ポートの一覧に出すもの．[{device,name,id}]"""
         here = [{'device': b.device, 'name': b.name, 'id': b.ident} for b in self._boards if b.listed and b.device]
         if any(b.device is None for b in self._boards):
             # Linkは，一覧が空なら前の名前を開く．擬似端末の番号は，同時に動くほかの試験の基板のものになっていることがある
@@ -342,6 +343,38 @@ class Rig:
     def feeder_data(self, number):
         return self._feeders[number].sent.decode('latin-1')
 
+    def end(self):
+        for part in self._boards:
+            part.kill()
+
+
+class Rig(Partners):
+    """試験から呼ぶ道具．_kit.js が包んでいる．"""
+
+    def __init__(self, folder):
+        super().__init__(folder)
+        self.quits = 0
+        self.restart()
+
+    def restart(self):
+        """画面を開き直す前に呼ぶ．基板と配信局は動いたまま，アプリの側だけを作り直す．"""
+        if hasattr(self, 'link'):
+            self._close()
+        self.link = Link()
+        self.link.ports = self.listing
+        self.corr = Corr(self.link.write, lambda link=self.link: link.last_gga)
+        self.window = Window(self._folder, self._ended)
+        self.api = Api(self.link, self.corr, Store(), self.window)
+
+    def _close(self):
+        self.corr.close()
+        self.link.close()
+
+    def _ended(self):
+        """本物では，窓が閉じると app/main.py が同じ順に閉じて，プロセスを終える．"""
+        self.quits += 1
+        self._close()
+
     # ---- 窓 ----
 
     def pick(self, path):
@@ -359,8 +392,7 @@ class Rig:
 
     def end(self):
         self._close()
-        for part in self._boards:
-            part.kill()
+        super().end()
 
 
 def handler(rig):
@@ -371,7 +403,7 @@ def handler(rig):
             try:
                 if name.startswith('_'):
                     raise AttributeError(name)
-                body, code = getattr({'api': rig.api, 'rig': rig}[kind], name)(*args), 200
+                body, code = getattr(rig if kind == 'rig' else getattr(rig, kind), name)(*args), 200
             except Exception as error:  # pywebviewでも，外へ出た例外は，画面では失敗したPromiseになる
                 body, code = f'{type(error).__name__}：{error}', 500
             data = json.dumps(body).encode()
@@ -395,16 +427,15 @@ class Server(ThreadingHTTPServer):
     request_queue_size = 128
 
 
-def main():
-    folder = Path(sys.argv[1])
+def serve(make, **more):
+    """make(フォルダ) の台を，標準入力が閉じるまで動かす．moreは，最初の1行に足すもの．"""
     built = check.compile_host(ROOT / 'test' / 'host' / 'sim_host.cpp')
     if not built.ok:
         raise SystemExit(built.out)
-    rig = Rig(folder)
+    rig = make(Path(sys.argv[1]))
     server = Server(('127.0.0.1', 0), handler(rig))
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    names = [name for name in dir(Api) if not name.startswith('_')]
-    print(json.dumps({'port': server.server_port, 'names': names}), flush=True)
+    print(json.dumps({'port': server.server_port, **more}), flush=True)
     sys.stdin.read()
     threading.Timer(5, os._exit, (1,)).start()  # 閉じるところで止まっても，残らない
     rig.end()
@@ -412,4 +443,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    serve(Rig, names=[name for name in dir(Api) if not name.startswith('_')])

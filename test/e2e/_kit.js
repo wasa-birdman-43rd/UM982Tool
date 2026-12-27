@@ -49,7 +49,9 @@
      ui.file(名前, 中身) → 場所    ui.pick(場所)  次から「開く」で選ぶファイル．'' ならやめる    ui.saved() 「保存」で選んだ場所の一覧
    ui.restart()     画面を閉じて，起動し直す．設定，基板，配信局は残る
    ui.stdout  ui.stderr   台が出した文字の全部
-   ui.rig(名前, …)  _bridge.py の Rig の関数を直接呼ぶ */
+   ui.rig(名前, …)  _bridge.py の Rig の関数を直接呼ぶ
+
+   Windowsのexeを動かす台（test/windows/_exe.js）は，この Ui を継いで，画面の出し方だけを替えている． */
 'use strict';
 const { describe, it, after } = require('node:test');
 const A = require('node:assert/strict');
@@ -65,7 +67,6 @@ const UM = require('../../web/core.js');
 
 const ROOT = path.join(__dirname, '../..');
 const PAGE = pathToFileURL(path.join(ROOT, 'web/index.html')).href;
-const ARTIFACTS = path.join(ROOT, 'artifacts/e2e');
 const FILE = path.basename(process.argv[1] || 'e2e', '.js');
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -96,27 +97,41 @@ const launch = () => (browser ||= chromium.launch({ ignoreDefaultArgs: ['--hide-
 
 class Ui {
   BASIC = UM.BASIC;
+  errors = [];
+  boards = [];
+  stdout = '';
+  stderr = '';
 
-  static async open({ size = [1440, 860], settings } = {}) {
-    const ui = new Ui();
+  static async open(options = {}) {
+    const ui = new this();
     for (const name of ['states', 'values', 'advice', 'status', 'asking', 'heading', 'settings', 'saved']) ui[name] = ui[name].bind(ui); // until に，そのまま渡せるように
-    Object.assign(ui, { size, errors: [], stdout: '', stderr: '', boards: [], folder: fs.mkdtempSync(path.join(os.tmpdir(), 'um982-e2e-')) });
-    ui.logs = path.join(ui.folder, 'Documents/UM982Tool');
-    if (settings) {
-      fs.mkdirSync(path.dirname(ui.settingsFile), { recursive: true });
-      fs.writeFileSync(ui.settingsFile, JSON.stringify(settings));
-    }
-    try {
-      ui.process = spawn(python(), [path.join(__dirname, '_bridge.py'), ui.folder], { env: { ...process.env, HOME: ui.folder, PYTHONUTF8: '1' } });
-      ui.process.stderr.on('data', (data) => { ui.stderr += data; });
-      ui.process.stdout.on('data', (data) => { ui.stdout += data; });
-      ui.gone = new Promise((done) => { ui.process.on('close', done); ui.process.on('error', (e) => { ui.stderr += e; done(); }); });
-      const lines = readline.createInterface({ input: ui.process.stdout }), first = await Promise.race([new Promise((done) => lines.once('line', done)), ui.gone]);
-      if (typeof first !== 'string') throw new Error(`台が起動しない\n${ui.stderr}`);
-      ui.ready = JSON.parse(first);
-      await ui.show();
-    } catch (e) { await ui.close(); throw e; }
+    try { await ui.begin(options); } catch (e) { await ui.close().catch(() => {}); throw e; }
     return ui;
+  }
+  static async end() { if (browser) await (await browser).close(); }
+  async begin({ size = [1440, 860], settings }) {
+    this.size = size;
+    this.folder = fs.mkdtempSync(path.join(os.tmpdir(), 'um982-e2e-'));
+    this.logs = path.join(this.folder, 'Documents/UM982Tool');
+    if (settings) this.keepSettings(settings);
+    await this.partner(path.join(__dirname, '_bridge.py'), { HOME: this.folder });
+    await this.show();
+  }
+  /* 相手と道具を受け持つPythonを起動し，最初の1行を待つ */
+  async partner(script, env = {}) {
+    this.process = spawn(python(), [script, this.folder], { env: { ...process.env, ...env, PYTHONUTF8: '1' } });
+    this.process.stderr.on('data', (data) => { this.stderr += data; });
+    this.process.stdout.on('data', (data) => { this.stdout += data; });
+    this.gone = new Promise((done) => { this.process.on('close', done); this.process.on('error', (e) => { this.stderr += e; done(); }); });
+    const lines = readline.createInterface({ input: this.process.stdout }), first = await Promise.race([new Promise((done) => lines.once('line', done)), this.gone]);
+    if (typeof first !== 'string') throw new Error(`台が起動しない\n${this.stderr}`);
+    this.ready = JSON.parse(first);
+  }
+  async dismiss() {
+    if (!this.process) return;
+    this.process.stdin.on('error', () => {});
+    this.process.stdin.end();
+    await this.gone;
   }
   async show() {
     this.context = await (await launch()).newContext({ viewport: { width: this.size[0], height: this.size[1] }, acceptDownloads: false });
@@ -126,24 +141,22 @@ class Ui {
     page.on('console', (m) => { if (m.type() === 'error') this.errors.push(m.text()); });
     await page.addInitScript(inject, this.ready);
     await page.goto(`${PAGE}#app`);
-    await page.waitForFunction(() => window.APP && APP.poller && document.getElementById('s-port').textContent); // 1回描くまで
+    await this.booted();
   }
+  booted(options) { return this.page.waitForFunction(() => window.APP && APP.poller && document.getElementById('s-port').textContent, undefined, options); } // 1回描くまで
   async close() {
     if (this.context) await this.context.close().catch(() => {});
-    if (this.process) {
-      this.process.stdin.on('error', () => {});
-      this.process.stdin.end();
-      await this.gone;
-    }
-    fs.rmSync(this.folder, { recursive: true, force: true });
+    await this.dismiss();
+    if (this.folder) fs.rmSync(this.folder, { recursive: true, force: true });
   }
   async restart() {
     await this.context.close();
     await this.rig('restart');
     await this.show();
   }
-  async rig(name, ...args) {
-    const r = await fetch(`http://127.0.0.1:${this.ready.port}/rig/${name}`, { method: 'POST', body: JSON.stringify(args) }), body = await r.json();
+  rig(name, ...args) { return this.ask('rig', name, ...args); }
+  async ask(kind, name, ...args) {
+    const r = await fetch(`http://127.0.0.1:${this.ready.port}/${kind}/${name}`, { method: 'POST', body: JSON.stringify(args) }), body = await r.json();
     if (!r.ok) throw new Error(`${name}：${body}`);
     return body;
   }
@@ -251,6 +264,10 @@ class Ui {
 
   /* ---- ファイル ---- */
   get settingsFile() { return path.join(this.folder, '.config/UM982Tool/settings.json'); }
+  keepSettings(settings) {
+    fs.mkdirSync(path.dirname(this.settingsFile), { recursive: true });
+    fs.writeFileSync(this.settingsFile, JSON.stringify(settings));
+  }
   settings() { return fs.existsSync(this.settingsFile) ? JSON.parse(fs.readFileSync(this.settingsFile, 'utf8')) : null; }
   file(name, body) {
     const place = path.join(this.folder, name);
@@ -260,9 +277,11 @@ class Ui {
   pick(place) { return this.rig('pick', place); }
   saved() { return this.rig('saved'); }
 
-  /* 失敗したときの写し */
+  async photo() {} // 画面の画像．Windowsの台だけが残す
+
+  /* 失敗したときの写し．返すのは，失敗の文に足すもの */
   async leave(base, error) {
-    fs.mkdirSync(ARTIFACTS, { recursive: true });
+    fs.mkdirSync(path.dirname(base), { recursive: true });
     const tail = (text, n) => String(text).slice(-n), quiet = (job) => job.catch((e) => `読めない：${e.message}`);
     const parts = [error.stack, '---- 画面の例外', this.errors.join('\n')];
     if (this.page && !this.page.isClosed()) {
@@ -273,31 +292,49 @@ class Ui {
     for (const [i, board] of this.boards.entries()) parts.push(`---- 基板${i} に届いた文字列`, tail(await quiet(board.heard()), 1000));
     parts.push('---- 台', tail(this.stderr, 4000));
     fs.writeFileSync(`${base}.txt`, parts.join('\n'));
+    return `写し：${base}.png，.txt`;
   }
 }
 
-function scene(name, options, work = options) {
-  it(name, { timeout: 90000 }, async () => {
-    const base = path.join(ARTIFACTS, `${FILE}-${name.replace(/[^\p{L}\p{N}]+/gu, '_')}`);
-    for (const end of ['.png', '.txt']) fs.rmSync(base + end, { force: true });
-    const ui = await Ui.open(work === options ? {} : options);
-    try {
-      await work(ui);
-      A.deepEqual(ui.errors, [], '画面の中の例外');
-      A.equal(ui.stderr, '', '台のエラー出力');
-    } catch (error) {
-      await ui.leave(base, error);
-      error.message += `\n写し：${base}.png，.txt`;
-      throw error;
-    } finally { await ui.close(); }
-  });
-}
-/* atOnce：同時に動かす場面の数 */
-function suite(work, atOnce = 3) {
-  describe(FILE, { concurrency: atOnce }, () => {
-    work();
-    after(async () => { if (browser) await (await browser).close(); });
-  });
+/* 失敗の文に足す．表示されるのは stack の方なので，そちらにも，元の文のすぐ後ろに入れる */
+function explain(error, text) {
+  const before = error.message, { stack } = error;
+  error.message = `${before}\n${text}`;
+  error.stack = String(stack).includes(before) ? String(stack).replace(before, () => error.message) : `${error.message}\n${stack}`;
 }
 
-module.exports = { suite, scene, sleep, UM, ROOT, Ui };
+/* 場面の道具．Kindは，Uiか，それを継いだもの．folderは写しを残すところ．limitは1つの場面の長さ[ms]で，scene の options.limit でも変えられる */
+function bench(Kind, folder, { limit = 90000, atOnce = 3 } = {}) {
+  function scene(name, options, work = options) {
+    if (work === options) options = {};
+    const timeout = options.limit || limit;
+    it(name, { timeout }, async () => {
+      const began = Date.now(), base = path.join(ROOT, folder, `${FILE}-${name.replace(/[^\p{L}\p{N}]+/gu, '_')}`);
+      for (const end of ['.png', '.txt']) fs.rmSync(base + end, { force: true });
+      const ui = await Kind.open(options);
+      let failed = null, timer;
+      try {
+        // 時間切れでも写しを残せるように，itより先に終える
+        await Promise.race([work(ui), new Promise((_, no) => { timer = setTimeout(no, began + timeout * 0.9 - Date.now(), new Error(`${timeout * 0.9e-3}秒で終わらない`)); })]);
+        A.deepEqual(ui.errors, [], '画面の中の例外');
+        A.equal(ui.stderr, '', '台のエラー出力');
+      } catch (error) {
+        failed = error;
+        explain(error, await ui.leave(base, error));
+      }
+      clearTimeout(timer);
+      try { await ui.close(); } catch (error) { failed ||= error; }
+      if (failed) throw failed;
+    });
+  }
+  /* atOnce：同時に動かす場面の数 */
+  function suite(work, count = atOnce) {
+    describe(FILE, { concurrency: count }, () => {
+      work();
+      after(() => Kind.end());
+    });
+  }
+  return { suite, scene };
+}
+
+module.exports = { ...bench(Ui, 'artifacts/e2e'), bench, explain, sleep, UM, ROOT, Ui };

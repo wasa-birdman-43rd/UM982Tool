@@ -1,12 +1,18 @@
-// 擬似UM982をPCで動かす入れ物．約束は docs/CONTRACT.md の第11節．LinuxとmacOS用（Windowsでは使えない）．
+// 擬似UM982をPCで動かす入れ物．約束は docs/CONTRACT.md の第11節．LinuxとmacOSと，Windows（MinGWのg++）用．
 //
 //   sim_host --tcp 0            127.0.0.1の空きポートで待つ．READY socket://127.0.0.1:番号
-//   sim_host --pty              擬似端末を作る．READY /dev/pts/番号
+//   sim_host --pty              擬似端末を作る．READY /dev/pts/番号．Windowsにはない
 //   sim_host ... --speed 20     時計を20倍にする
 //   sim_host ... --scn WEAK     最初の状態
 //
 // 標準入力に「drop 秒」と書くと，接続を切り，その秒数（実時間）だけつなげなくする．
 // 擬似端末では，終わったあとに作り直し，READY をもう一度出す（番号が変わることがある）．
+// Windowsで標準入力を読むのは，パイプのときだけ．
+#ifdef _WIN32
+#include <winsock2.h>
+#include <windows.h>
+#include <mmsystem.h>
+#else
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -14,10 +20,11 @@
 #include <netinet/tcp.h>
 #include <poll.h>
 #include <signal.h>
-#include <stdlib.h>
 #include <sys/socket.h>
 #include <termios.h>
 #include <unistd.h>
+#endif
+#include <stdlib.h>
 
 #include <cctype>
 #include <chrono>
@@ -25,7 +32,6 @@
 #include <cstring>
 #include <random>
 #include <string>
-#include <vector>
 
 #include "fake_um982.h"
 
@@ -51,7 +57,87 @@ double seconds() {
   return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
+// ---- OSで違うところ ----
+//   prepare    最初に1回
+//   nonblock   待たずに読み書きする
+//   setup      accept() か socket() で作ったものの用意
+//   get，put   通信の読み書き．read() と write() と同じものを返す
+//   again      直前の失敗は，今はできないだけか
+//   wait       標準入力（typingのとき）とfd（なければ-1）を，どちらかが動くまで待つ．標準入力が動いたら真
+//   key        標準入力を読む．閉じていれば0
+#ifdef _WIN32
+
+using socklen_t = int;
+
+void prepare() {
+  WSADATA data;
+  if (WSAStartup(MAKEWORD(2, 2), &data) != 0) fail("Winsockを使えない");
+  timeBeginPeriod(1); // 既定では，数msの待ちが約16 msになる
+}
+std::string reason() { return "Winsockのエラー " + std::to_string(WSAGetLastError()); }
+void nonblock(int fd) {
+  u_long on = 1;
+  ioctlsocket((SOCKET)fd, FIONBIO, &on);
+}
+void setup(int fd) { nonblock(fd); }
+void shut(int fd) { closesocket((SOCKET)fd); }
+long get(int fd, char *buffer, size_t size) { return recv((SOCKET)fd, buffer, (int)size, 0); }
+long put(int fd, const char *data, size_t size) { return send((SOCKET)fd, data, (int)size, 0); }
+bool again() { return WSAGetLastError() == WSAEWOULDBLOCK; }
+bool interrupted() { return false; }
+
+// パイプに届いている量．閉じたか，パイプでなければ-1
+long typedSize() {
+  DWORD size = 0;
+  return PeekNamedPipe(GetStdHandle(STD_INPUT_HANDLE), NULL, 0, NULL, &size, NULL) ? (long)size : -1;
+}
+bool wait(bool typing, int fd, int events, int ms) {
+  if (typing && typedSize() != 0) return true; // パイプはソケットと一緒に待てないので，先に見る
+  WSAPOLLFD line = {(SOCKET)fd, (short)events, 0};
+  if (fd < 0) Sleep((DWORD)ms);
+  else WSAPoll(&line, 1, ms);
+  return false;
+}
+long key(char *buffer, size_t size) {
+  DWORD done = 0;
+  return typedSize() > 0 && ReadFile(GetStdHandle(STD_INPUT_HANDLE), buffer, (DWORD)size, &done, NULL) ? (long)done : 0;
+}
+
+#else
+
+void prepare() { signal(SIGPIPE, SIG_IGN); }
+std::string reason() { return strerror(errno); }
 void nonblock(int fd) { fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK); }
+void setup(int fd) {
+  fcntl(fd, F_SETFD, FD_CLOEXEC);
+  nonblock(fd);
+}
+void shut(int fd) { close(fd); }
+long get(int fd, char *buffer, size_t size) { return read(fd, buffer, size); }
+long put(int fd, const char *data, size_t size) { return write(fd, data, size); }
+bool again() { return errno == EAGAIN || errno == EWOULDBLOCK; }
+bool interrupted() { return errno == EINTR; }
+bool wait(bool typing, int fd, int events, int ms) {
+  pollfd list[2];
+  nfds_t count = 0;
+  if (typing) list[count++] = {STDIN_FILENO, POLLIN, 0};
+  if (fd >= 0) list[count++] = {fd, (short)events, 0};
+  const int ready = poll(list, count, ms);
+  return typing && ready > 0 && list[0].revents;
+}
+long key(char *buffer, size_t size) { return read(STDIN_FILENO, buffer, size); }
+
+#endif
+
+// ---- 擬似端末 ----
+#ifdef _WIN32
+
+long peerBaud() { return 0; }
+bool openPty() { return false; }
+bool present() { return false; }
+void drain() {}
+
+#else
 
 // 相手の通信速度．分からなければ0
 long peerBaud() {
@@ -69,45 +155,6 @@ long peerBaud() {
   for (const auto &item : list)
     if (item.code == cfgetospeed(&mode)) return item.value;
   return 0;
-}
-
-// 速度が合わないときの化け方．本物は文字数も変わるが，ここでは1文字を1文字に化けさせる
-void garbleIfMismatched(std::string &data) {
-  static std::mt19937 random(982);
-  if (!pty || peerBaud() == (long)fake.baud()) return;
-  for (char &c : data) c = (char)random();
-}
-
-// ---- 開く，閉じる ----
-
-void leave() {
-  joined = false;
-  waiting.clear();
-  if (!pty && line >= 0) {
-    close(line);
-    line = -1;
-  }
-}
-
-bool openDoor() {
-  door = socket(AF_INET, SOCK_STREAM, 0);
-  if (door < 0) return false;
-  int on = 1;
-  setsockopt(door, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on); // 止めてすぐ，同じ番号で起動し直せるように
-  fcntl(door, F_SETFD, FD_CLOEXEC);
-  nonblock(door);
-  sockaddr_in at = {};
-  at.sin_family = AF_INET;
-  at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-  at.sin_port = htons((uint16_t)port);
-  socklen_t size = sizeof at;
-  if (bind(door, (sockaddr *)&at, size) != 0 || listen(door, 4) != 0 || getsockname(door, (sockaddr *)&at, &size) != 0) {
-    close(door);
-    door = -1;
-    return false;
-  }
-  port = ntohs(at.sin_port);
-  return true;
 }
 
 bool openPty() {
@@ -133,6 +180,58 @@ bool openPty() {
   return true;
 }
 
+// 相手がいるか．開いている相手がいない間だけ，POLLHUPになる
+bool present() {
+  pollfd state = {line, POLLIN, 0};
+  poll(&state, 1, 0);
+  return !(state.revents & POLLHUP);
+}
+
+// 相手が読まなかった分を捨てる
+void drain() { tcflush(line, TCOFLUSH); }
+
+#endif
+
+// ---- 開く，閉じる ----
+
+// 速度が合わないときの化け方．本物は文字数も変わるが，ここでは1文字を1文字に化けさせる
+void garbleIfMismatched(std::string &data) {
+  static std::mt19937 random(982);
+  if (!pty || peerBaud() == (long)fake.baud()) return;
+  for (char &c : data) c = (char)random();
+}
+
+void leave() {
+  joined = false;
+  waiting.clear();
+  if (!pty && line >= 0) {
+    shut(line);
+    line = -1;
+  }
+}
+
+bool openDoor() {
+  door = (int)socket(AF_INET, SOCK_STREAM, 0);
+  if (door < 0) return false;
+#ifndef _WIN32 // Windowsでは，付けなくても開き直せる．付けると，使用中の番号まで開けてしまう
+  int on = 1;
+  setsockopt(door, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on); // 止めてすぐ，同じ番号で起動し直せるように
+#endif
+  setup(door);
+  sockaddr_in at = {};
+  at.sin_family = AF_INET;
+  at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  at.sin_port = htons((uint16_t)port);
+  socklen_t size = sizeof at;
+  if (bind(door, (sockaddr *)&at, size) != 0 || listen(door, 4) != 0 || getsockname(door, (sockaddr *)&at, &size) != 0) {
+    shut(door);
+    door = -1;
+    return false;
+  }
+  port = ntohs(at.sin_port);
+  return true;
+}
+
 // ---- 出力 ----
 
 void out(void *, const unsigned char *p, size_t n) {
@@ -144,13 +243,13 @@ void out(void *, const unsigned char *p, size_t n) {
 
 void flushWaiting() {
   while (joined && !waiting.empty()) {
-    const ssize_t n = write(line, waiting.data(), waiting.size());
+    const long n = put(line, waiting.data(), waiting.size());
     if (n > 0) {
       waiting.erase(0, (size_t)n);
-    } else if (n < 0 && errno == EINTR) {
+    } else if (n < 0 && interrupted()) {
       continue;
     } else {
-      if (errno != EAGAIN && errno != EWOULDBLOCK) leave();
+      if (!again()) leave();
       return;
     }
   }
@@ -158,25 +257,22 @@ void flushWaiting() {
 
 // ---- 入力 ----
 
-// 相手がいるかを調べる．擬似端末では，開いている相手がいない間だけPOLLHUPになる
+// 相手がいるかを調べる
 void look() {
   if (pty) {
     if (line < 0) return;
-    pollfd state = {line, POLLIN, 0};
-    poll(&state, 1, 0);
-    const bool now = !(state.revents & POLLHUP);
+    const bool now = present();
     if (joined && !now) leave();
     if (!joined && now) {
-      tcflush(line, TCOFLUSH); // 前の相手が読まなかった分を捨てる
+      drain();
       joined = true;
     }
   } else if (!joined && door >= 0) {
-    line = accept(door, NULL, NULL);
+    line = (int)accept(door, NULL, NULL);
     if (line < 0) return;
-    int on = 1;
-    setsockopt(line, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on);
-    fcntl(line, F_SETFD, FD_CLOEXEC);
-    nonblock(line);
+    const int on = 1;
+    setsockopt(line, IPPROTO_TCP, TCP_NODELAY, (const char *)&on, sizeof on);
+    setup(line);
     joined = true;
   }
 }
@@ -184,16 +280,16 @@ void look() {
 void readLine(uint32_t now) {
   char buffer[65536];
   while (line >= 0) {
-    const ssize_t n = read(line, buffer, sizeof buffer);
+    const long n = get(line, buffer, sizeof buffer);
     if (n > 0) {
       std::string data(buffer, (size_t)n);
       garbleIfMismatched(data);
       fake.input((const unsigned char *)data.data(), data.size(), now);
-    } else if (n < 0 && errno == EINTR) {
+    } else if (n < 0 && interrupted()) {
       continue;
     } else {
       // 0かエラーなら切れた．擬似端末の切れたかどうかは look() が決める
-      if (!pty && (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK))) leave();
+      if (!pty && (n == 0 || !again())) leave();
       return;
     }
   }
@@ -208,6 +304,9 @@ int main(int argc, char **argv) {
   for (int i = 1; i < argc; i++) {
     const std::string name = argv[i];
     if (name == "--pty") {
+#ifdef _WIN32
+      fail("--pty はWindowsにはない");
+#endif
       pty = chosen = true;
       continue;
     }
@@ -230,7 +329,7 @@ int main(int argc, char **argv) {
     }
   }
   if (!chosen || (pty && port >= 0)) fail("--tcp 番号 か --pty のどちらかを付ける");
-  signal(SIGPIPE, SIG_IGN);
+  prepare();
 
   const double started = seconds();
   const auto clock = [&] { return (uint32_t)(uint64_t)((seconds() - started) * 1000 * speed); };
@@ -240,7 +339,7 @@ int main(int argc, char **argv) {
     fake.nextScenario();
   }
 
-  if (!(pty ? openPty() : openDoor())) fail(std::string("開けない：") + strerror(errno));
+  if (!(pty ? openPty() : openDoor())) fail("開けない：" + reason());
   if (!pty) {
     printf("READY socket://127.0.0.1:%d\n", port);
     fflush(stdout);
@@ -252,17 +351,11 @@ int main(int argc, char **argv) {
   const int pause = speed > 2 ? 1 : 5; // ms
 
   for (;;) {
-    std::vector<pollfd> list;
-    if (typing) list.push_back({STDIN_FILENO, POLLIN, 0});
-    if (joined) list.push_back({line, (short)(POLLIN | (waiting.empty() ? 0 : POLLOUT)), 0});
-    else if (door >= 0) list.push_back({door, POLLIN, 0});
-    poll(list.data(), (nfds_t)list.size(), pause);
-
-    if (typing && list[0].revents) {
+    if (wait(typing, joined ? line : door, joined && !waiting.empty() ? POLLIN | POLLOUT : POLLIN, pause)) {
       char buffer[256];
-      const ssize_t n = read(STDIN_FILENO, buffer, sizeof buffer);
+      const long n = key(buffer, sizeof buffer);
       if (n > 0) typed.append(buffer, (size_t)n);
-      else if (n == 0 || errno != EINTR) typing = false;
+      else if (n == 0 || !interrupted()) typing = false;
     }
     for (size_t end; (end = typed.find('\n')) != std::string::npos; typed.erase(0, end + 1)) {
       double length;
@@ -271,7 +364,7 @@ int main(int argc, char **argv) {
         continue;
       }
       int &open = pty ? line : door; // 待ち受けを先に閉じる．逆だと，切れたのを見た相手が，閉じる前につなぎ直せる
-      if (open >= 0) close(open);
+      if (open >= 0) shut(open);
       open = -1;
       leave();
       reopen = seconds() + length;
