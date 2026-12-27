@@ -21,6 +21,7 @@ table{border-collapse:collapse;width:100%}td,th{border:1px solid var(--grid);bor
 #con pre{margin:0;padding:2px 4px;font-size:12px;line-height:15px;height:calc(100% - 23px);overflow:hidden}#con pre u{text-decoration:none;color:var(--main)}
 #con p{margin:0;border-top:1px solid var(--line);display:flex;height:23px}#con input{flex:1;border:0;padding:0 5px;font-size:12px}#con p span{background:var(--face);border-left:1px solid var(--line);padding:3px 12px}
 #sb{display:flex;border-top:1px solid #fff}#sb span{border-right:1px solid #bdbdbd;padding:3px 10px;white-space:nowrap}#sb .x{background:var(--warn)}
+#tip{display:none;position:absolute;left:1076px;top:262px;width:300px;background:#ffffe1;border:1px solid #767676;padding:4px 7px;line-height:17px;z-index:9}#tip b{font-weight:400;display:block;border-bottom:1px solid #d8d8b0;margin-bottom:3px;padding-bottom:2px}#tip span{color:#555;display:inline-block;width:52px}#tip code{font-family:Consolas,'DejaVu Sans Mono',monospace}:target#tip{display:block}
 </style></head><body>
 <div id="menu"></div><div id="tb"></div>
 <div id="w">
@@ -28,6 +29,7 @@ table{border-collapse:collapse;width:100%}td,th{border:1px solid var(--grid);bor
 <div style="grid-template-rows:222px 1fr 172px"><section class="p"><h2>衛星レベル<em id="lvh"></em></h2><div><svg id="lv"></svg></div></section><section class="p a"><h2>時系列<em>60 s</em></h2><div><svg id="ts"></svg></div></section><section class="p" id="con"><h2>コンソール<em>すべて</em></h2><div><pre id="raw"></pre><p><input value="VERSIONA"><span>送信</span></p></div></section></div>
 <div style="grid-template-rows:262px 236px 1fr"><section class="p"><h2>方位</h2><div><svg id="cp"></svg></div></section><section class="p"><h2>衛星配置</h2><div><svg id="sk"></svg></div></section><section class="p"><h2>測位</h2><div><table id="nav"></table></div></section></div>
 </div><div id="sb"></div>
+<div id="tip"><b>基線長の差 [m]</b>計算で出たアンテナの間隔と，巻尺で測った値の差．超えたら方位も疑う．<br><span>目安</span>±0.03 mまで（仮）<br><span>元</span><code>UNIHEADINGA</code>，ツールバーの基線長</div>
 <script src="../../web/core.js"></script><script>
 {const rx=new UM.Rx(),d=new UM.Demo(),$=i=>document.getElementById(i);let t=1e4;const run=(s,n)=>{d.scn=s;for(let i=0;i<n*20;i++){t+=50;d.step(.05).forEach(l=>rx.feed(l,t))}};run('ok',41);run('weak',23);
 const M='#0050b4',S='#d04000',G='#d9d9d9',K='#555',T=(x,y,s,a='start',c='#000',z=12,e='')=>`<text x="${x}" y="${y}" text-anchor="${a}" fill="${c}" font-size="${z}" ${e}>${s}</text>`,L=(a,b,c,e,s=G,w=1)=>`<path d="M${a} ${b}L${c} ${e}" stroke="${s}" stroke-width="${w}" fill="none" shape-rendering="crispEdges"/>`,box=i=>{const r=$(i).getBoundingClientRect();return[r.width,r.height]};
