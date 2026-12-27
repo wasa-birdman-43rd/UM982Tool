@@ -179,9 +179,11 @@
 ほかに`pause()`，`resume()`，`step()`（1行送り），`seek(0〜1)`，`speed`（1，2，5，10），`state`，`rows()`を持つ．
 
 - `state`は`{pos,total,playing,ended}`で，`pos`と`total`は行の数．`send`は`{ok:false,error:'再生中は送れません'}`．`seek`の前に，使う側が`rx.reset()`を呼ぶ．
-- `UM.lineTime`に合わせて流し，`onLines`の`t`もログの中の時刻と同じ間隔で進む（5倍速なら5倍で進む）．止めている間は進まない．終わったあとは時計だけが進む．
+- `UM.lineTime`に合わせて流し，`onLines`の`t`もログの中の時刻と同じ間隔で進む（5倍速なら5倍で進む）．止めている間は進まない．終わったあとは，一時停止と倍率によらず，時計だけが実時間で進む．
 - 時刻のない行は，前の行と同時とみなす．ただし，時刻のある行がまだ1つもない間と，時刻のない行が200行を超えて続いたところは，1秒200行の間隔とする（時刻が決まる前の記録が，一瞬で終わらないように）．
 - 前より3秒を超えて先の時刻は，3秒後とみなす（途切れた記録で，何分も待たないように．その間に古い値は`—`になる）．前より3秒以内の過去の時刻は，前と同時とみなす．それより前に戻ったら，前と同時とみなして，そこから数え直す．半日より大きく戻ったら，0時をまたいだとみなす．
+- `seek`は，移した先から610秒前までか3万行前までの，多い方（12万行まで）から，待たずに`onLines`で流し直す（グラフと散らばりを作り直すため）．それより前の版，返事，設定は，先にまとめて渡す．`state.pos`はすぐ移した先になり，戻り値の`Promise`は流し終わったら解決する（待たなくてよい）．`t`は位置を戻しても戻らず，流し直した長さだけ先へ進む．3万行を超える記録では，行数とエラー数は，流し直した分だけになる．
+- 最初の行が`$`か`#`で始まらなければ捨てる（`link.py`と同じ．それが唯一の行なら残す）．空のファイルは，`start()`が`{ok:false,error:'○○は空'}`を返す．
 - `rows()`は，全部の行を新しい`UM.Rx`（`maxRows:Infinity`）に流した`rows`の`Promise`．再生の位置によらない．CSVの書き出しに使う．画面が止まらないように，区切って読む．
 
 ### `SRC.poller(api, {now})`と`SRC.serial(poller, port, baud)`
@@ -197,6 +199,8 @@
 
 - 1回の中では，`onStatus`，`onRtcm`，今の`SRC.serial`の`onLines`の順に呼ぶ．
 - `poll()`が失敗したら（例外か`ok:false`），前の結果の`state`を`lost`に（`closed`なら`closed`のまま），`error`を日本語の理由に，行と補正データを空に替え，`now`を自分の時計で進めたものとして扱う．古い値が残らないように，`onLines([], t)`も呼ぶ．
+- `poll()`の返事が500 msより遅れている間は，前の結果のまま，時計だけを進めて`onStatus`と`onLines([], t)`を呼ぶ．遅れて届いた返事で，時計を戻さない．
+- 問い合わせている間に受信元が替わったら，その返事の状態と行は捨てる（`onStatus`も呼ばない）．補正データの写しは渡す．
 - `SRC.serial`の`start()`は`api.open`を，`stop()`は`api.close`を呼び，終わってから戻る．`send(text)`は`api.write`．画面は，この3つを直接呼ばない．
 - `start()`より前の接続で届いた行は渡さない（`opens`で見分ける）．
 
@@ -363,13 +367,13 @@
 | `quit()` | `{ok,error}`．窓を閉じる．返事が画面に届かないことがあるので，JSは待たない |
 | `ports()` | `[{device,name,id}]` |
 | `open(port, baud)`，`close()` | `{ok,baud,error}`，`{ok,error}` |
-| `write(text)` | `{ok,error}`．終わりにCRLFを付ける．latin-1で表せない文字があれば送らない |
+| `write(text)` | `{ok,error}`．終わりにCRLFを付ける．latin-1で表せない文字と，改行などの制御文字があれば送らない（確認を通っていない2つ目の命令が混ざらないように） |
 | `poll()` | 第8節の`poll()`に，`corr`（第9節の状態）と`rtcm`（写し．`[[到着時刻ms, base64],…]`）を足したもの |
 | `record(on)` | `{ok,path,bytes,error}` |
 | `corr_open(config)`，`corr_close()`，`corr_list(config)` | `{ok,error}`，`{ok,error}`，`{ok,error,list}` |
 | `load()`，`save(settings)` | 設定（なければ`{}`），`{ok,error}` |
 | `save_file(name, text)` | `{ok,path,text,error}`．保存先を選ぶ窓を出し，UTF-8で書く．やめたら`ok:false`，`error:''` |
-| `open_file(kind)` | 同じ．`kind`は`log`（latin-1で読む），`config`（UTF-8），`rtcm`（読まずに`path`だけ返す） |
+| `open_file(kind)` | 同じ．`kind`は`log`（latin-1で読む），`config`（UTF-8），`rtcm`（読まずに`path`だけ返す）．`log`と`config`は100 MBまで |
 
 **pywebviewは，呼び出しごとに別のスレッドで動かす．** 続けて呼んだものが，呼んだ順に動くとは限らない．
 
@@ -377,6 +381,7 @@
 - Python側の部品（`Link`，`Corr`，`Store`）は，どの関数を同時に呼ばれてもよいように，中で錠をかける．
 - 窓が閉じたら，`corr.close()`，`link.close()`のあと`os._exit`で終わる．返事を待つスレッドが残ると，プロセスとCOMポートが残るため．
 - 最小化で画面のタイマーが間引かれると，50 msごとに取れなくなる．WebView2の起動引数で止め，段階4のWindowsで間隔を測る（効くかは未確認）．30 MBのログを開く試験も，そこで行う．
+- 環境変数`UM982TOOL_DEBUG_PORT`に1024〜65535の番号を入れて起動したときだけ，WebView2の遠隔操作の口を127.0.0.1に開く（段階4の画面の試験用）．
 
 ## 8. link.py（`Link`）　担当B
 
@@ -452,7 +457,7 @@ config = {kind:'ntrip', host, port, mount, user, password, gga}      ggaは送�
 
 ## 10. store.py（`Store`）　結合の担当
 
-`Store(folder)`の`load()`は設定の`dict`，`save(settings)`は`{ok,error}`．名前に`pass`か`pw`を含む欄は，どの深さでも保存しない．別の名前で書いてから置き換える．壊れたファイルは`settings.broken.json`に移し，`{}`を返す．
+`Store(folder)`の`load()`は設定の`dict`，`save(settings)`は`{ok,error}`．名前に`pass`か`pw`を含む欄は，どの深さでも保存しない．`host`の欄に`@`か`:`があれば，空にして保存する（`名前:パスワード@アドレス`と書く人がいるため．つながらない形なので，失うものはない）．別の名前で書いてから置き換える．壊れたファイルは`settings.broken.json`に移し，`{}`を返す．
 
 ```
 { version:1, port:{device,id}, baud:'auto'|整数, base:m|null, hints:true, layout:'std', layouts:{…}, corr:{passwordを除いたconfig} }
