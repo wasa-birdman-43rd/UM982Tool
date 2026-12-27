@@ -114,6 +114,7 @@ function shape(name, f) {
   if (!NAME.test(name) || !f.length) return false;
   const type = name.slice(2);
   if (type === 'GSV' || type === 'GSVH') return f.length >= 3 && (f.length - 3) % 4 < 2;
+  if (type === 'GGA' && !/^\d?$/.test(f[5])) return false; // 種類が読めないと，「測位なし」と区別できない
   return !(f.length < LEAST[type]);
 }
 /* 返事には送ったままの命令が入るので，$RESET*55 のように $，#，* が混じることがある．
@@ -123,6 +124,7 @@ function echoed(s, i) {
   if (at < 0 || s[end] !== '*' || !/^\$command,$/i.test(s.slice(i, i + 9))) return null;
   const cmd = s.slice(i + 9, at).toUpperCase(), text = s.slice(at + 10, end).trim();
   if (!cmd || (text !== 'OK' && !text.endsWith(cmd)) || /[\x00-\x1f]|\$command,/i.test(s.slice(i + 1))) return null; // 切れた返事に，次の返事がくっついたものは除く
+  if (cmd.lastIndexOf('$') > 0 || (text !== 'OK' && text.slice(0, -cmd.length).includes('$'))) return null; // $が1つ紛れ込んでも検査は合うので，命令の頭のほかの$は化けとみる
   const sum = hex(s, end + 1, 2), x = xor(s, i + 1, end);
   return sum === x || sum === (x ^ 36) ? { kind: 'rs', name: 'command', f: s.slice(i + 9, end).split(','), head: null, text: s.slice(i) } : null;
 }
@@ -219,6 +221,13 @@ function parseCommand(text) {
   }
   for (const k of Object.keys(values)) if (values[k] == null) delete values[k];
   return Object.keys(values).length ? { values, port } : null;
+}
+/* OKが返ったら，読み直すまで分からなくなる項目．ONCHANGEDのように値を読み取れない書き方でも，基板の設定は変わっている */
+function touched(text) {
+  const w = text.trim().toUpperCase().split(/\s+/), p = parseCommand(text), keys = p ? Object.keys(p.values) : [];
+  if (w[0] === 'CONFIG' && w[1] === 'HEADING' && w[2]) keys.push(...(w[2] === 'OFFSET' ? ['HEADING.OFFSET', 'HEADING.PITCH'] : ['HEADING.LENGTH', 'HEADING.TOL']));
+  if (outKey(w[0])) keys.push(outKey(w[0]));
+  return keys;
 }
 const known = (v) => v !== undefined && v !== null && v !== '';
 const values = (cfg) => Object.fromEntries(Object.entries(cfg).map(([k, x]) => [k, x.value]));
@@ -424,6 +433,7 @@ class Rx {
     }
     if (count) {
       if (m.t.length > 1 && t - m.t[m.t.length - 1] >= pause(period(m.t))) m.t = []; // 止まったあとは数え直す
+      else if (m.t.length === 2 && m.t[1] - m.t[0] >= pause(t - m.t[1])) m.t.shift(); // 1回だけ届いて止まっていた分
       m.t.push(t);
       if (m.t.length > 12) m.t.shift();
     }
@@ -531,9 +541,9 @@ class Rx {
       if (this.replies.length > MAXREPLY) this.replies.shift();
       if (!ok) return;
       // 変わったはずの項目は，読み直すまで分からないことにする
-      const c = parseCommand(cmd.replace(/^\$|\*[0-9A-F]{2}$/gi, '')), d = danger(cmd); // $GPGGA 1*XX の形で送ることもできる
+      const d = danger(cmd);
       if (d && d.restart) this.cfg = {};
-      else if (c) for (const k of Object.keys(c.values)) delete this.cfg[k];
+      else for (const k of touched(cmd.replace(/^\$|\*[0-9A-F]{2}$/gi, ''))) delete this.cfg[k]; // $GPGGA 1*XX の形で送ることもできる
     } else if (name === 'DEVICENAME') {
       this.port = (p.f[0] || '').toUpperCase() || null;
       this.cfg = {};
@@ -571,7 +581,7 @@ const cell = (v, digits) => {
 };
 const turn = (v, digits) => (+v.toFixed(digits) === 360 ? 0 : v).toFixed(digits); // 359.96°を360.0°と書かない
 const clock = (ms) => new Date(ms).toISOString().slice(11, 23);
-const hms = (ms) => (ms == null ? '—' : clock(ms).slice(0, 10)); // 14:18:49.3
+const hms = (ms) => (ms == null ? '—' : clock(Math.min(Math.round(ms / 100) * 100, DAY - 100)).slice(0, 10)); // 14:18:49.3．届くまでの数msの差で，0.1秒前にならないように丸める
 /* 先頭のBOMは，Excelで日本語が化けないようにするため */
 function csv(rows) {
   const lines = [COLUMNS.map(([, label]) => cell(label))];
