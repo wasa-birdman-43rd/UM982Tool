@@ -27,13 +27,15 @@ node --test
 | 設定のコマンド作成 | 画面のみ．実機での受理は未確認 |
 | 実機とのUSBシリアル通信 | 未実装 |
 | 補正データ（NTRIP，自前の基準局） | 画面のみ．未実装 |
-| 実行ファイル（exe） | 未着手．形式は検討中 |
+| 実行ファイル（exe） | 未着手．構想は[docs/PLAN.md](docs/PLAN.md) |
+| ESPの擬似UM982 | 未着手．構想は同上 |
 
 ## 資料
 
 | 知りたいこと | 開く場所 |
 |---|---|
 | Claude Codeで続きを始める手順 | [docs/HANDOFF.md](docs/HANDOFF.md) |
+| 通信，擬似UM982，exe化の構想 | [docs/PLAN.md](docs/PLAN.md) |
 | 画面の仕様と，決定・未決定の区別 | [docs/SPEC.md](docs/SPEC.md) |
 | UM982の出力書式とコマンド | [docs/UM982.md](docs/UM982.md) |
 | AIに作業を頼むときの規則 | [AGENTS.md](AGENTS.md) |
