@@ -1,36 +1,186 @@
-/* 平均，σ，位置の散らばり，静止試験，2点の差．画面には触らない．約束は docs/CONTRACT.md の第4節．
-   骨組み：形だけを返す．中身は担当Fが作る */
+/* 平均，σ，位置の散らばり，静止試験，2点の差．画面には触らない（Nodeでも動く）．
+   外から使うものの形は docs/CONTRACT.md の第4節 */
 (function (root) {
 'use strict';
 
-const mean = (v) => null;
-const sd = (v) => null;
-const circMean = (deg) => null;
-const circSd = (deg) => null;
-const unwrap = (deg) => [...deg];
-const diffDeg = (a, b) => 0;
-const percentile = (v, p) => null;
-const enu = (ref, p) => ({ e: 0, n: 0, u: null });
+const A = 6378137, E2 = 0.0066943799901413165; // WGS84の長半径[m]と離心率の2乗
+const RAD = Math.PI / 180;
 
-const scatter = (pos) => !pos.length ? null : {
-  n: pos.length, lat: pos[0].lat, lon: pos[0].lon, alt: pos[0].alt,
-  pts: pos.map(({ t, q }) => ({ t, q, e: 0, n: 0, u: null })), r50: null, r95: null,
-};
-const avgPos = (pos) => null; // {lat,lon,alt,n,se,sn,su,q}
-const twoPoint = (a, b) => null; // {e,n,u,h,d,az,sh}
+const exist = (v) => v.filter((x) => x != null);
 
+/* ---- 数の列 ---- */
+/* 最初の値との差を平均する．数が多くても桁が落ちず，全部同じ値ならその値になる */
+function mean(v) {
+  let n = 0, s = 0, first = 0;
+  for (const x of v) if (x != null) { if (!n++) first = x; s += x - first; }
+  return n ? first + s / n : null;
+}
+function sd(v) {
+  const m = mean(v);
+  let n = 0, s = 0;
+  for (const x of v) if (x != null) { n++; s += (x - m) * (x - m); }
+  return n < 2 ? null : Math.sqrt(s / (n - 1));
+}
+function percentile(v, p) {
+  const a = new Float64Array(exist(v)).sort(), i = (p * (a.length - 1)) / 100, k = Math.floor(i);
+  if (!a.length) return null;
+  return k + 1 < a.length ? a[k] + (a[k + 1] - a[k]) * (i - k) : a[k];
+}
+
+/* ---- 角度 ---- */
+const wrap = (d) => { const x = d < 0 ? d + 360 : d; return x >= 360 ? x - 360 : x; }; // 0以上360未満
+function diffDeg(a, b) {
+  if (a == null || b == null) return null;
+  const d = (a - b) % 360;
+  return (d > 180 ? d - 360 : d <= -180 ? d + 360 : d) + 0; // +0 は，−0を0にする
+}
+/* 向きの平均で中心を決め，そこからの差の平均を足す．0°をまたがない列では mean と同じになる．
+   0°と180°のように打ち消し合って，向きが決まらないときは null */
+function circMean(deg) {
+  let n = 0, s = 0, c = 0, d = 0;
+  for (const x of deg) if (x != null) { n++; s += Math.sin(x * RAD); c += Math.cos(x * RAD); }
+  if (Math.hypot(s, c) <= 1e-9 * n) return null;
+  const m = Math.atan2(s, c) / RAD;
+  for (const x of deg) if (x != null) d += diffDeg(x, m);
+  return wrap(m + d / n);
+}
+function circSd(deg) {
+  const m = circMean(deg);
+  return m == null ? null : sd(deg.map((x) => diffDeg(x, m)));
+}
+function unwrap(deg) {
+  let last = null, turns = 0;
+  return deg.map((x) => {
+    if (x == null) return null;
+    if (last != null) turns += Math.round((diffDeg(x, last) - (x - last)) / 360);
+    last = x;
+    return x + turns * 360;
+  });
+}
+
+/* ---- 位置 ---- */
+/* refから見た東と北[m]．どちらも楕円体の上（高さ0）に置き，向きは接平面で，長さは直線距離を弧に直して決める．
+   接平面に写しただけの長さは，10 kmで4 mm，50 kmで0.5 m短い．直したあとの誤差は，50 kmで約2 mm */
+function level(ref) {
+  const sin = Math.sin(ref.lat * RAD), cos = Math.cos(ref.lat * RAD);
+  const N = A / Math.sqrt(1 - E2 * sin * sin); // 卯酉線の曲率半径
+  return (lat, lon) => {
+    const s = Math.sin(lat * RAD), c = Math.cos(lat * RAD), l = (lon - ref.lon) * RAD, r = A / Math.sqrt(1 - E2 * s * s);
+    const x = r * c * Math.cos(l) - N * cos, y = r * c * Math.sin(l), z = (1 - E2) * (r * s - N * sin);
+    const north = cos * z - sin * x, h = Math.sqrt(y * y + north * north), chord = Math.sqrt(x * x + y * y + z * z);
+    if (!h) return { e: 0, n: 0 };
+    const k = (2 * N * Math.asin(Math.min(1, chord / (2 * N)))) / h; // 弧の長さ÷接平面の長さ
+    return { e: y * k, n: north * k };
+  };
+}
+const up = (ref, p) => (p.alt == null || ref.alt == null ? null : p.alt - ref.alt);
+const enu = (ref, p) => ({ ...level(ref)(p.lat, p.lon), u: up(ref, p) });
+
+/* 平均位置と，そこからのずれ．経度180°をまたいでもよい．lonとlatは同じ長さで，nullを含まない */
+function around(lat, lon) {
+  const at = { lat: mean(lat), lon: diffDeg(circMean(lon), 0) };
+  if (at.lon == null) return null;
+  const f = level(at), e = new Float64Array(lat.length), n = new Float64Array(lat.length);
+  for (let i = 0; i < lat.length; i++) { const d = f(lat[i], lon[i]); e[i] = d.e; n[i] = d.n; }
+  return { at, e, n };
+}
+const placed = (pos) => pos.filter((p) => p.lat != null && p.lon != null);
+const column = (pos, key) => pos.map((p) => p[key]);
+
+function scatter(pos) {
+  const p = placed(pos), a = around(column(p, 'lat'), column(p, 'lon'));
+  if (!a) return null;
+  const c = { ...a.at, alt: mean(column(p, 'alt')) }, pts = p.map((x, i) => ({ t: x.t, e: a.e[i], n: a.n[i], u: up(c, x), q: x.q }));
+  const h = pts.map(({ e, n }) => Math.hypot(e, n));
+  return { n: p.length, ...c, pts, r50: percentile(h, 50), r95: percentile(h, 95) };
+}
+function avgPos(pos) {
+  const p = placed(pos), a = around(column(p, 'lat'), column(p, 'lon'));
+  if (!a) return null;
+  const alt = column(p, 'alt'), { q } = p[0];
+  return { ...a.at, alt: mean(alt), n: p.length, se: sd(a.e), sn: sd(a.n), su: sd(alt), q: p.every((x) => x.q === q) ? q : null };
+}
+function twoPoint(a, b) {
+  if (!a || !b) return null;
+  const { e, n, u } = enu(a, b), h = Math.hypot(e, n), s = [a.se, a.sn, b.se, b.sn];
+  return { e, n, u, h, d: u == null ? null : Math.hypot(h, u), az: h ? wrap(Math.atan2(e, n) / RAD) : null, sh: s.includes(null) ? null : Math.hypot(...s) };
+}
+
+/* ---- 静止試験 ---- */
 const ITEMS = [['hdg', '方位', '°'], ['pitch', 'ピッチ', '°'], ['len', '基線長', 'm'], ['e', '東西', 'm'], ['n', '南北', 'm'], ['u', '高さ', 'm']];
+
+/* 無音で抜けた回数．timesは届いた時刻で，始めと終わりの無音も同じ式で数える */
+function gaps(times, from, to) {
+  const n = times.length, ms = new Float64Array(Math.max(0, n - 1));
+  for (let i = 1; i < n; i++) ms[i - 1] = times[i] - times[i - 1];
+  const period = percentile(ms, 50), lost = (x) => (x > 1.5 * period ? Math.round(x / period) - 1 : 0);
+  if (!period) return 0;
+  let s = lost(times[0] - from) + lost(to - times[n - 1]);
+  for (const x of ms) s += lost(x);
+  return s;
+}
+/* 平均，σ，最大の偏り */
+function spread(v, circle) {
+  const m = circle ? circMean(v) : mean(v), off = new Float64Array(m == null ? 0 : v.length);
+  let max = 0;
+  for (let i = 0; i < off.length; i++) {
+    off[i] = circle ? diffDeg(v[i], m) : v[i] - m;
+    max = Math.max(max, Math.abs(off[i]));
+  }
+  return { mean: m, sd: sd(off), max: off.length ? max : null };
+}
 class Static {
-  constructor() { this.on = false; }
-  start(t) { this.on = true; }
-  add(rx) {}
-  stop(t) { this.on = false; }
+  constructor() { this._clear(null); }
+  /* 値は項目ごとの数の列でためる（1時間20 Hzで約5 MB） */
+  _clear(t) {
+    Object.assign(this, { on: false, _from: t, _to: t, _gga: null, _hdg: null, _tg: [], _th: [], _v: { hdg: [], pitch: [], len: [], lat: [], lon: [], alt: [] } });
+  }
+  start(t) { this._clear(t); this.on = true; }
+  stop(t) { if (this.on) { this.on = false; this._to = t; } }
+  add({ gga, hdg }) {
+    if (!this.on) return;
+    const v = this._v;
+    if (gga && gga !== this._gga && gga.t >= this._from) {
+      this._tg.push(gga.t);
+      if (gga.lat != null && gga.lon != null) {
+        v.lat.push(gga.lat);
+        v.lon.push(gga.lon);
+        if (gga.alt != null) v.alt.push(gga.alt);
+      }
+    }
+    if (hdg && hdg !== this._hdg && hdg.t >= this._from) {
+      this._th.push(hdg.t);
+      if (hdg.ok) for (const key of ['hdg', 'pitch', 'len']) if (hdg[key] != null) v[key].push(hdg[key]);
+    }
+    this._gga = gga;
+    this._hdg = hdg;
+  }
   result(t) {
-    return { on: this.on, dur: 0, lat: null, lon: null, items: ITEMS.map(([key, label, unit]) => ({ key, label, unit, n: 0, mean: null, sd: null, max: null, miss: 0 })) };
+    const to = this.on ? t : this._to, { hdg, pitch, len, lat, lon, alt } = this._v, a = around(lat, lon);
+    const v = { hdg, pitch, len, e: a ? a.e : [], n: a ? a.n : [], u: alt };
+    const lost = [this._th, this._tg].map((times) => times.length + gaps(times, this._from, to)); // 届くはずだった回数
+    const items = ITEMS.map(([key, label, unit], i) => {
+      const s = spread(v[key], key === 'hdg'), n = v[key].length;
+      return { key, label, unit, n, ...s, mean: key === 'e' || key === 'n' ? null : s.mean, miss: lost[i < 3 ? 0 : 1] - n };
+    });
+    return { on: this.on, dur: Math.max(0, to - this._from) / 1000, lat: a && a.at.lat, lon: a && a.at.lon, items };
   }
 }
-const staticCsv = (result) => '\ufeff';
-const twoPointCsv = (result) => '\ufeff';
+
+/* ---- CSV ---- */
+const fix = (v, digits) => (v == null ? '' : v.toFixed(digits));
+const turn = (v) => v && wrap(Math.round(v * 1e4) / 1e4); // 359.99996°を360.0000と書かない
+/* 先頭のBOMは，Excelで日本語が化けないようにするため．欄にカンマと改行は入らない */
+const csv = (rows) => '\ufeff' + rows.map((r) => r.join(',') + '\r\n').join('');
+/* 項目ごとに1行．緯度と経度は平均位置 */
+function staticCsv(r) {
+  const row = (label, unit, x, digits) => [label, unit, x.n, fix(x.mean, digits), fix(x.sd, digits), fix(x.max, digits), fix(x.miss, 0), fix(r.dur, 1)];
+  const { n } = r.items.find((x) => x.key === 'e');
+  return csv([['項目', '単位', '点数', '平均', 'σ', '最大の偏り', '欠落 [回]', '経過時間 [s]'],
+    ...r.items.map((x) => row(x.label, x.unit, x.key === 'hdg' ? { ...x, mean: turn(x.mean) } : x, 4)), row('緯度', '°', { n, mean: r.lat }, 9), row('経度', '°', { n, mean: r.lon }, 9)]);
+}
+const TWO = [['e', '東西 [m]'], ['n', '南北 [m]'], ['u', '高さ [m]'], ['h', '水平距離 [m]'], ['d', '距離 [m]'], ['az', '方位 [°]'], ['sh', '水平σ [m]']];
+const twoPointCsv = (r) => csv([TWO.map(([, label]) => label), TWO.map(([key]) => fix(key === 'az' ? turn(r[key]) : r[key], 4))]);
 
 const api = { mean, sd, circMean, circSd, unwrap, diffDeg, percentile, enu, scatter, avgPos, twoPoint, Static, staticCsv, twoPointCsv };
 if (typeof module !== 'undefined') module.exports = api; else root.STATS = api;
