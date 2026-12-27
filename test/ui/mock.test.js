@@ -7,7 +7,8 @@ const { pathToFileURL } = require('node:url');
 const { open, sleep, pixels } = require('./_page.js');
 
 const HTML = path.join(__dirname, '../../docs/ui/mock.html'), BLUE = [0, 80, 180], WHITE = [255, 255, 255];
-let ui, p, mock, want, got, marks;
+const KEEP = path.join(__dirname, '../../artifacts/mock'); // 違ったときに，見本と今の画面を残す所
+let ui, p, mock, want, got, marks, shots;
 before(async () => {
   ui = await open({ size: [1440, 860], boot: "window.src = hand('serial', 'COM3'); APP.boot({ source: src });" });
   p = ui.page;
@@ -27,8 +28,9 @@ before(async () => {
     APP.act('base', 0.5);
   }, lines);
   await sleep(300);
-  want = await pixels(p, await mock.screenshot());
-  got = await pixels(p, await p.screenshot());
+  shots = { want: await mock.screenshot(), got: await p.screenshot() };
+  want = await pixels(p, shots.want);
+  got = await pixels(p, shots.got);
   marks = await p.evaluate(() => stroked.slice(-APP.rx.live('m', APP.t).length));
 });
 after(() => ui.close());
@@ -43,6 +45,7 @@ for (const [name, [x0, y0, w, h]] of Object.entries(AREAS)) {
   test(`${name}：見本と同じ`, () => {
     let n = 0;
     for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) { const a = want.at(x, y), b = got.at(x, y); if (a.some((v, i) => Math.abs(v - b[i]) > 64)) n++; }
+    if (n > w * h * 0.005) { fs.mkdirSync(KEEP, { recursive: true }); for (const k in shots) fs.writeFileSync(path.join(KEEP, `${k}.png`), shots[k]); }
     A.ok(n <= w * h * 0.005, `${n}画素（${((100 * n) / w / h).toFixed(2)}%）違う`);
   });
 }
