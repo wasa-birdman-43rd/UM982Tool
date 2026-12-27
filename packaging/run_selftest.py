@@ -43,6 +43,11 @@ def start(command, cwd, env, output):
     return process.returncode, seconds, result
 
 
+def in_folder(result, env):
+    """exeの展開先が，渡したTEMPの下か．"""
+    return Path(result['base_dir']).resolve().is_relative_to(Path(env.get('TEMP') or tempfile.gettempdir()).resolve())
+
+
 def summary(seconds, result):
     page = result['page']
     trip = result['roundtrip']
@@ -51,7 +56,8 @@ def summary(seconds, result):
         f'画面 {page["screen"][0]}×{page["screen"][1]} 倍率 {page["scale"]}，'
         f'窓の中 {page["inner"][0]}×{page["inner"][1]}，'
         f'往復 {trip["count"]}回 中央値 {trip["median_ms"]} ms 最大 {trip["max_ms"]} ms，'
-        f'起動から終了まで {seconds:.1f}秒（うち窓の処理 {result["seconds"]}秒）'
+        f'起動から終了まで {seconds:.1f}秒（うち窓の処理 {result["seconds"]}秒），'
+        f'UTF-8モード {result["utf8_mode"]}，展開先 {result["base_dir"]}'
     )
 
 
@@ -77,6 +83,8 @@ def main(target):
             code, seconds, result = start(command, cwd, case_env, cwd / 'selftest.json')
             print(f'---- {label}：終了コード {code}，{seconds:.1f}秒')
             print(json.dumps(result, ensure_ascii=False, indent=1))
+            if result['ok'] and target != 'source' and (not result['frozen'] or not in_folder(result, case_env)):
+                result.update(ok=False, error='exeの中身から，指定したTEMPに展開して動いた，という証拠がない')
             if code != 0 or not result['ok']:
                 text = f'終了コード {code}，{seconds:.1f}秒\n' + digest(json.dumps(result, ensure_ascii=False, indent=1), 12000)
                 annotate('error', f'{label}の --selftest が失敗', text)
