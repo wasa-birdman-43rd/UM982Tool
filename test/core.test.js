@@ -13,3 +13,490 @@ test('更新周期：複数行のGSVを1回と数える',()=>{const {r,t}=run('o
 for(const [scn,want] of Object.entries({ok:'ok ok ok ok ok off',weak:'ok ok ok warn warn off',noslave:'ok ok ok bad bad off',noant:'ok bad bad ok bad off',mute:'bad off off off off off',rtk:'ok ok ok ok ok ok'}))
   test('診断：'+scn,()=>{const {r,dg}=run(scn);A.equal(r.bad,0);A.equal(dg.map(x=>x.st).join(' '),want)});
 test('出力の停止と再開がデモに効く',()=>{const {d}=run('ok');d.command('UNLOG UNIHEADINGA');A.equal(d.per.UNIHEADINGA,0);d.command('UNIHEADINGA 0.05');A.equal(d.per.UNIHEADINGA,.05)});
+
+/* ======== 出典のある実例の行 ========
+   SF＝SparkFun Unicore GNSS Arduino Library 2.0.3（UM980の例．cpp，structs.h，Ex番号のあとは行の番号）
+   PX＝PX4-GPSDrivers 7c04b48（BSD-3-Clause）．nmea.cppとashtech.cppの注釈の行は一般のNMEAの例で，Unicore製とは限らない
+   検索＝ウェブ検索の要約に出てきた行．原文は読んでいない
+   どれも検査の値が合う（下の xorOf と crcOf で，core.js とは別に計算する）．実機で確かめた行は1つもない */
+const EXAMPLES=[ // [行，出典，種類（nmea，uni，rs返事）]
+  ['$GNGGA,181535.00,,,,,0,00,9999.0,,,,,,*43','SF cpp:1382','nmea'],
+  ['$GNGGA,055234.00,4004.73879510,N,11614.19821957,E,1,28,0.7,61.8089,M,-8.4923,M,,*50','R1.2','nmea'],
+  ['$GPGGA,172814.0,3723.46587704,N,12202.26957864,W,2,6,1.2,18.893,M,-25.669,M,2.0,0031*4F','PX nmea.cpp:216','nmea'],
+  ['$GNGGA,092721.00,2926.688113,N,11127.771644,E,2,08,1.11,106.3,M,-20,M,1.0,3721*53','PX nmea.cpp:217','nmea'],
+  ['$GNRMC,092721.00,A,2926.688113,N,11127.771644,E,0.780,,200520,,,D,V*1D','PX nmea.cpp:430','nmea'],
+  ['$GPGST,172814.0,0.006,0.023,0.020,273.6,0.023,0.020,0.031*6A','PX nmea.cpp:541','nmea'],
+  ['$GNGST,091200.54,45,,,,1.2,0.77,2.2*70','PX nmea.cpp:542','nmea'],
+  ['$GNGST,092720.50,43,,,,2.6,2.6,5.9*49','PX nmea.cpp:543','nmea'],
+  ['$GPGSV,2,1,08,03,29,287,33,04,14,313,23,32,37,141,44,31,65,039,46,1*63','R1.2','nmea'],
+  ['$GPGSVH,2,1,08,16,28,217,38,32,39,140,45,03,29,290,32,31,66,033,50,1*2F','R1.2','nmea'],
+  ['$GQGSV,1,1,02,02,70,095,50,07,42,163,47,8*64','検索（中国語版R1.1）','nmea'],
+  ['$GPGSV,4,1,13,02,02,213,,03,-3,000,,11,00,121,,14,13,172,05*67','PX nmea.cpp:654','nmea'],
+  // ツールで値を使わない種類
+  ['$GNGNS,092721.00,2926.68811,N,11127.77164,E,DNNN,08,1.11,106.3,-20,1.0,3721,V*0D','PX nmea.cpp:340','nmea'],
+  ['$GNGSA,A,3,82,67,74,68,73,80,83,,,,,,0.99,0.53,0.84,2*09','PX nmea.cpp:601','nmea'],
+  ['$GNGSA,A,3,12,19,06,17,02,09,28,05,,,,,2.38,1.10,2.11,1*05','PX nmea.cpp:602','nmea'],
+  ['$GNGSA,A,3,27,04,16,08,09,26,31,11,,,,,1.96,1.05,1.65,1*08','PX nmea.cpp:603','nmea'],
+  ['$PASHR,POS,2,10,125410.00,5525.8138702,N,03833.9587380,E,131.555,1.0,0.0,0.007,-0.001,2.0,1.0,1.7,1.0,*34','PX ashtech.cpp:250','nmea'],
+  [REAL,'PX tests/gps-parser-test.cpp:82','uni'],
+  ['#UNIHEADINGA,88,GPS,FINE,2251,175391000,0,0,18,13;SOL_COMPUTED,NARROW_INT,0.3500,88.4714,-1.5969,0.0000,1.0175,2.8484,"999",28,18,18,12,3,01,3,f3*2888f737','PX tests/gps-parser-test.cpp:103','uni'],
+  ['#AGRICA,68,GPS,FINE,2063,454587000,0,0,18,38;GNSS,236,19,7,26,6,16,9,4,4,12,10,9,306.7191,10724.0176,-16.4796,0.0089,0.0070,0.0181,67.9651,29.3584,0.0000,0.003,0.003,0.001,-0.002,0.021,0.039,0.025,40.07896719907,116.23652055432,67.3108,-2160482.7849,4383625.2350,4084735.7632,0.0140,0.0125,0.0296,0.0107,0.0198,0.0128,40.07627310896,116.11079363322,65.3740,0.00000000000,0.00000000000,0.0000,454587000,38.000,16.723207,-9.406086,0.000000,0.000000,8,0,0,0*e9402e02','PX tests/gps-parser-test.cpp:123','uni'],
+  ['#VERSION,92,GPS,FINE,2289,167126600,0,0,18,155;UM980,R4.10Build7923,HRPT00-S10C-P,2310415000001-MD22B1224961040,ff3bd496fd7ca68b,2022/09/28*45d62771','SF cpp:1866','uni'],
+  ['#VERSION,98,GPS,UNKNOWN,1,711000,0,0,18,144;UM980,R4.10Build7923,HRPT00-S10C-P,2310415000001-MD22B1224961040,ff3bd496fd7ca68b,2022/09/28*55f61e51','SF structs.h:83','uni'],
+  ['$command,MODE,response: OK*5D','SF cpp:428','rs'],
+  ['$command,VERSION,response: OK*04','SF cpp:1865','rs'],
+  ['$command,config,response: OK*54','SF cpp:2008','rs'],
+  ['$command,badResponse,response: PARSING FAILD NO MATCHING FUNC  BADRESPONSE*40','SF cpp:1162','rs'],
+  ['$command,CONFIG BASEANTENNAMODEL "ADVNULLANTENNA" "Unknown" 123 NO,response: OK*1F','SF Ex22:50','rs'],
+  ['$command,CONFIG BASEANTENNAMODEL "ADVNULLANTENNA" "a0001" 0 NO,response: OK*37','SF Ex22:56','rs'],
+  ['$command,CONFIG BASEANTENNAMODEL 0123456789012345678901234567890 0123456789012345678901234567890 123 USER,response: OK*50','SF Ex22:62','rs'],
+  ['$command,CONFIG BASEANTENNAMODEL "0123456789012345678901234567" "0123456789012345678901234567" 123 USER,response: OK*50','SF Ex22:71','rs'],
+  ['$command,config eth1 dhcp,response: OK*03','検索（s-taka.org）','rs'],
+  ['$devicename,COM3*65','SF cpp:174','rs'],
+  ['#MODE,97,GPS,FINE,2389,337235000,0,0,18,969;MODE ROVER SURVEY,*18','SF cpp:484','rs'],
+  ['#MODE,97,GPS,FINE,2389,338172000,0,0,18,968;MODE BASE TIME 60,*72','SF cpp:485','rs'],
+  ['#MODE,97,GPS,FINE,2283,499142000,0,0,18,22;MODE BASE -1280206.5680 -4716804.4030 4086665.4840,*60','SF cpp:486','rs'],
+  ['#MODE,81,GPS,FINE,2230,547967000,0,0,18,518;MODE ROVER SURVEY,*1B','検索（公式資料）','rs'],
+  ...['ANTENNA,CONFIG ANTENNA POWERON*7A','NMEAVERSION,CONFIG NMEAVERSION V410*47','RTK,CONFIG RTK TIMEOUT 120*6C','RTK,CONFIG RTK RELIABILITY 3 1*76','PPP,CONFIG PPP TIMEOUT 120*6C',
+    'DGPS,CONFIG DGPS TIMEOUT 300*6C','RTCMB1CB2A,CONFIG RTCMB1CB2A ENABLE*25','ANTENNADELTAHEN,CONFIG ANTENNADELTAHEN 0.0000 0.0000 0.0000*3A','PPS,CONFIG PPS ENABLE GPS POSITIVE 500000 1000 0 0*6E',
+    'SIGNALGROUP,CONFIG SIGNALGROUP 2*16','ANTIJAM,CONFIG ANTIJAM AUTO*2B','AGNSS,CONFIG AGNSS DISABLE*70','BASEOBSFILTER,CONFIG BASEOBSFILTER DISABLE*70','COM1,CONFIG COM1 115200*23','COM2,CONFIG COM2 115200*23',
+    'COM3,CONFIG COM3 115200*23','BASEANTENNAMODEL,CONFIG BASEANTENNAMODEL "ADVNULLANTENNA NULL" "1234" 123 NO*1D'].map((x)=>['$CONFIG,'+x,'SF cpp:2009〜2025','rs']),
+  ['$CONFIG,MASK,MASK 5.0*25','SF cpp:772','rs'],
+];
+// 推測の形．実例ではない．擬似UM982と同じ形で，検査の値だけ計算したもの（docs/UM982.md）
+const GUESSED=['$CONFIG,SIGNALGROUP,CONFIG SIGNALGROUP 3 6*01','$CONFIG,SIGNALGROUP,CONFIG SIGNALGROUP 4 5*05','$CONFIG,HEADING,CONFIG HEADING FIXLENGTH*6F','$CONFIG,HEADING,CONFIG HEADING OFFSET 0.0 0.0*29',
+  '$CONFIG,UNDULATION,CONFIG UNDULATION AUTO*2B','$CONFIG,COM1,CONFIG COM1 460800*2E','$command,UNLOG,response: OK*01','$command,SAVECONFIG,response: OK*55','$command,RESET,response: OK*0B',
+  '$command,FRESET,response: OK*4D','$command,UNILOGLIST,response: OK*4A','$command,GPGSVH 1,response: OK*52'];
+// 出典に書いてあるが，どちらの計算でも検査が合わない行．資料の誤記か，作りかけの例とみて，読まない
+const WRONG=['$CONFIG,COM1,CONFIG COM1 460800*65'/*公式資料（検索）*/,'$GPZDA,172809.456,12,07,1996,00,00*45'/*PX nmea.cpp:130*/,'$GNGLL,3150.712345,N,11711.912345,E,062735.00,A,A*76'/*PX nmea.cpp:170*/,
+  '$GPGNS,091547.00,5114.50897,N,00012.28663,W,AA,10,0.83,111.1,45.6,,,V*71'/*PX nmea.cpp:339*/,'$GNVTG,,T,,M,0.683,N,1.265,K*30'/*PX nmea.cpp:764*/];
+
+// 検査の計算．core.jsの表を使う計算とは別に，1ビットずつ計算する
+const xorOf=(s)=>[...s].reduce((x,c)=>x^c.charCodeAt(0),0);
+const crcOf=(s)=>{let c=0;for(const ch of s){c^=ch.charCodeAt(0);for(let k=0;k<8;k++)c=c&1?(c>>>1)^0xedb88320:c>>>1}return c>>>0};
+/* 1つの文の検査が，約束のどれかで合っているか */
+const sound=(text)=>{
+  const m=/^([$#])(.*)\*([0-9a-fA-F]+)$/s.exec(text);
+  if(!m)return false;
+  const [,mark,body,sum]=m,v=parseInt(sum,16);
+  if(sum.length===8)return mark==='#'&&crcOf(body)===v;
+  const reply=mark==='$'?/^(command|config|devicename),/i.test(body):/^(MODE|UNILOGLIST),/i.test(body);
+  return sum.length===2&&((mark==='$'&&xorOf(body)===v)||(reply&&(xorOf(body)===v||xorOf(mark+body)===v)));
+};
+const near=(a,b,eps=1e-9)=>A.ok(a!==null&&Math.abs(a-b)<=eps,`${a} と ${b}`);
+const feed=(...lines)=>{const r=new U.Rx();lines.forEach((l)=>r.feed(l,1000));return r};
+const pick=(o,...keys)=>keys.map((k)=>o[k]);
+const nmeaOf=(b)=>`$${b}*${(xorOf(b)&255).toString(16).toUpperCase().padStart(2,'0')}`;
+const uniOf=(b)=>`#${b}*${crcOf(b).toString(16).padStart(8,'0')}`;
+const heading=(ms,{sol='SOL_COMPUTED',type='NARROW_INT',len='0.5000',hdg='10.0000',pitch='1.0000',hs='0.2000',ps='0.4000',state='FINE',leap=18}={})=>
+  uniOf(`UNIHEADINGA,89,GPS,${state},2251,${ms},0,0,${leap},11;${sol},${type},${len},${hdg},${pitch},0.0000,${hs},${ps},"999",31,21,21,18,3,01,3,f3`);
+const gga=(utc,{lat='3517.71200000',ns='N',lon='13614.76600000',ew='E',q=1,alt='86.4000'}={})=>nmeaOf(`GNGGA,${utc},${lat},${ns},${lon},${ew},${q},28,0.7,${alt},M,37.1000,M,,`);
+const hhmmss=(ms)=>{const d=new Date(ms).toISOString();return d.slice(11,13)+d.slice(14,16)+d.slice(17,22)};
+
+test('実例の行：全部読める．検査の値は別の計算でも合う',()=>{
+  for(const [line,from,kind] of EXAMPLES){
+    const r=feed(line),name=/^.([^,]+)/.exec(line)[1];
+    A.ok(sound(line),from);
+    A.equal(r.feed(line,1001),name,from);
+    A.deepEqual([r.lines,r.bad,r.last],[2,0,1001],from);
+    A.deepEqual(r.raw.map((x)=>[x.kind,x.text]),Array(2).fill([kind==='rs'?'rs':'',line]),from);
+    A.deepEqual(Object.keys(r.msgs),kind==='rs'?[]:[name],from);
+    if(kind!=='rs')A.deepEqual([r.msgs[name].kind,r.msgs[name].n],[kind,2],from);
+  }
+  for(const line of GUESSED){A.ok(sound(line),line);A.equal(feed(line).bad,0,line)}
+});
+test('実例の行：1つのRxに続けて読ませても同じ．全部を1行につなげても同じ',()=>{
+  const lines=EXAMPLES.map(([l])=>l),n=(k)=>EXAMPLES.filter((e)=>e[2]!=='rs'&&e[0].startsWith(k)).length;
+  for(const r of [feed(...lines),feed(lines.slice(0,30).join(''),lines.slice(30).join(''))]){
+    A.equal(r.bad,0);
+    A.deepEqual(r.raw.map((x)=>x.text),lines);
+    A.deepEqual([r.msgs.GNGGA.n,r.msgs.UNIHEADINGA.n,r.msgs.GNGSA.n],[n('$GNGGA'),2,3]);
+    A.deepEqual([r.port,r.ver.model,r.ver.date],['COM3','UM980','2022/09/28']);
+  }
+});
+test('実例の行：検査が合わないものは読まない',()=>{
+  for(const line of WRONG){A.ok(!sound(line),line);const r=feed(line);A.deepEqual([r.bad,r.last,r.raw[0].kind],[1,null,'er'],line)}
+});
+test('実例の値：GGA，RMC，GST',()=>{
+  const g=feed(EXAMPLES[3][0]).gga;
+  near(g.lat,29+26.688113/60);near(g.lon,111+27.771644/60);
+  A.deepEqual(pick(g,'utc','q','n','hdop','alt','age','stn'),['092721.00',2,8,1.11,106.3,1,'3721']);
+  const m=feed(EXAMPLES[4][0]).rmc;
+  A.deepEqual([m.kt,m.crs,m.date],[0.78,null,'200520']);near(m.ms,0.40126666666666666);
+  const s=feed(EXAMPLES[6][0]).gst;
+  A.deepEqual([s.lat,s.lon,s.alt],[1.2,0.77,2.2]);near(s.h,Math.sqrt(2.0329)); // 1.44+0.5929
+  A.equal(U.lineTime(EXAMPLES[6][0]),(9*60+12)*60e3+540);
+});
+test('実例の値：GSV．受信強度が空の衛星，負の仰角，QZSSの2桁の番号',()=>{
+  const r=feed(EXAMPLES[11][0],EXAMPLES[10][0]);
+  A.deepEqual(r.live('m',1000).map(([k,o])=>[k,o.el,o.az,o.cn]),[['G14',13,172,5],['J02',70,95,50],['J07',42,163,47]]);
+  near(r.avg('m',1000),34);
+});
+test('実例の値：設定の一覧から入る項目',()=>{
+  const r=feed(...EXAMPLES.filter((e)=>e[0].startsWith('$CONFIG')).map((e)=>e[0]),EXAMPLES[35][0]);
+  A.deepEqual(U.values(r.cfg),{SIGNALGROUP:'2',COM1:115200,COM2:115200,COM3:115200,MODE:'ROVER SURVEY'});
+  A.equal(feed(EXAMPLES[34][0]).cfg.MODE.value,'BASE -1280206.5680 -4716804.4030 4086665.4840');
+  A.equal(feed(EXAMPLES[33][0]).cfg.MODE.value,'BASE TIME 60');
+});
+test('実例：途中までしか分からない行は，読めない行にする．形を推測して補えば，解なしになる',()=>{
+  // 検索（R1.15）．資料の要約が途中で切れている
+  const cut='#UNIHEADINGA,97,GPS,FINE,2190,365174000,0,0,18,12;INSUFFICIENT_OBS,NONE,0.0000,0.0000,0.0000,0.0';
+  A.deepEqual([feed(cut).bad,feed(cut).hdg],[1,null]);
+  const h=feed(uniOf(cut.slice(1)+'000,0.0000,0.0000,"",0,0,0,0,0,00,0,0')).hdg; // 続きは推測の形
+  A.deepEqual(pick(h,'sol','type','ok','len','hdg','pitch','hs','ps','stn','used'),['INSUFFICIENT_OBS','NONE',false,null,null,null,null,null,null,0]);
+});
+test('実例：出力の一覧．検査のない1行目，数，行',()=>{
+  // 検索（bettellam/GNSS_lowcost，公式資料）．1行目と，数23と，行の形だけが分かっている．行の数は減らしてある
+  for(const head of ['#UNILOGLIST,92,GPS,FINE,2353,142915000,0,0,18,296;','#UNILOGLIST,66,GPS,FINE,2203,447089000,0,0,18,33;']){
+    const r=feed(head,'2','GNGGA COM1 1','HWSTATUSA COM1 1');
+    A.equal(r.bad,0);A.deepEqual([r.cfg['OUT.GPGGA'].value,r.cfg['OUT.UNIHEADINGA'].value],[1,0]);
+  }
+});
+
+/* ======== 壊れた行 ======== */
+const CORE=EXAMPLES.filter((e)=>e[2]!=='rs').map((e)=>e[0]);
+test('1文字だけ違う行は，どこがどの文字に化けても読まない',()=>{
+  // 検査の値は，1文字の違いなら必ず見つけられる．0x00〜0xFFを全部試す（16進の大文字と小文字は同じ値）
+  const same=(a,b)=>/[0-9a-f]/i.test(b)&&a.toLowerCase()===b.toLowerCase();
+  let n=0;
+  for(const line of CORE.filter((l)=>l.length<200))for(let i=0;i<line.length;i++)for(let c=0;c<256;c++){
+    const ch=String.fromCharCode(c),star=line.indexOf('*');
+    if(ch===line[i]||(i>star&&same(line[i],ch)))continue;
+    const r=new U.Rx();n++;
+    if(r.feed(line.slice(0,i)+ch+line.slice(i+1),1)!==null||r.bad!==1)A.fail(`${i}文字目を${c}に：${line}`);
+  }
+  A.ok(n>4e5,`${n}通り`);
+});
+test('途中で切れた行：頭が欠けても，尻が欠けても読まない．次の行は読める',()=>{
+  for(const [line] of EXAMPLES)for(let i=1;i<line.length;i++)for(const part of [line.slice(0,i),line.slice(i)]){
+    const r=feed(part);
+    if(r.last!==null)A.fail(`${part}`);
+    A.equal(r.bad,1);A.equal(r.feed(REAL,2),'UNIHEADINGA');
+    A.equal(r.feed(part+REAL,3),'UNIHEADINGA',part); // 改行が落ちて，次の行がくっついた
+    A.deepEqual([r.lines,r.bad,r.msgs.UNIHEADINGA.n],[3,2,2]);
+  }
+});
+test('2行，3行がくっついた行：間にゴミがあっても，全部の文を読む',()=>{
+  const two=[EXAMPLES[1][0],EXAMPLES[18][0]],three=[...two,EXAMPLES[8][0]];
+  for(const [lines,gap,bad] of [[two,'',0],[three,'',0],[three,' ',0],[three,'\xff\x00',1],[three,'$GNGGA,0552',1],[three,'#',1],[three,'*50',1],[three,'\xd3\x00\x13>\xd0',1]]){
+    const r=feed(lines.join(gap));
+    A.deepEqual([r.lines,r.bad,r.gga.alt,r.hdg.hdg],[1,bad,61.8089,88.4714],JSON.stringify(gap));
+    A.deepEqual(r.raw.filter((x)=>x.kind==='').map((x)=>x.text),lines);
+  }
+});
+test('前後のゴミ：0xFF，0x00，0xA0もエラーに数える．空白と改行は数えない',()=>{
+  const g=EXAMPLES[1][0];
+  for(const junk of ['\xff','\x00','\xa0','\x85','\x7f'])for(const line of [junk+g,g+junk]){
+    const r=feed(line);A.deepEqual([r.gga.alt,r.bad,r.raw.find((x)=>x.kind==='er').text],[61.8089,1,junk]);
+  }
+  for(const line of [' '+g,'\t'+g+' \r\n'])A.equal(feed(line).bad,0);
+  A.equal(feed('\x00\x00').bad,1);
+});
+test('検査が合っても，形がおかしい文は読まない',()=>{
+  const bad=['','GNGGA','55,1','GNGGA,055234.00,4004.7,N,11614.1,E,1,28,0.7,61.8,M,-8.4,M,'/*欄が1つ足りない*/,'GNRMC,092721.00,A','GPGST,172814.0,0.006,0.023,0.020,273.6,0.023,0.020','GPGSV,2,1','GPGSV,2,1,08,03,29','GNGGA\x01,1,2',
+    'GNGSA,A,3,\xff'];
+  for(const b of bad){const r=feed(nmeaOf(b));A.deepEqual([r.last,r.bad,Object.keys(r.msgs)],[null,1,[]],b)}
+  for(const b of ['','X','UNIHEADINGA','5A,1;2'])A.equal(feed(uniOf(b)).last,null,b);
+});
+test('知らない名前：数えるだけで，ほかの値は変えない．JavaScriptの中の名前でも壊れない',()=>{
+  for(const name of ['constructor','toString','hasOwnProperty','valueOf','GNXYZ','PUBX','PMTK220'])for(const line of [uniOf(name+',1,GPS,FINE,2251,1000,0,0,18,1;1,2'),nmeaOf(name+',1,2')]){
+    if(line[0]==='$'&&/[a-z]/.test(name)){A.deepEqual([feed(line).last,feed(line).bad],[null,1],line);continue} // NMEAの名前は大文字だけ
+    const r=feed(line,line);
+    A.deepEqual([r.bad,Object.keys(r.msgs),r.msgs[name].n],[0,[name],2],line);
+    A.equal(U.fieldNames(name,r.msgs[name].f).length,2);
+    A.deepEqual([r.gga,r.hdg,r.rmc,r.gst,r.agc,r.ver,r.rows.length],[null,null,null,null,null,null,0]);
+  }
+  A.equal(feed(nmeaOf('__proto__,1')).last,null);
+  A.equal(feed(nmeaOf('UNIHEADINGA,89,GPS;SOL_COMPUTED,NARROW_INT,0.5,10,1,0,0.2,0.4')).hdg,null); // $で始まる方位の行はない
+});
+test('空の欄，数でない欄は，0ではなく値なしにする',()=>{
+  const g=feed(nmeaOf('GNGGA,,,,,,1,,,,M,,M,,')).gga;
+  A.deepEqual(g,{t:1000,utc:null,lat:null,lon:null,q:1,n:null,hdop:null,alt:null,age:null,stn:null});
+  const x=feed(nmeaOf('GNGGA,055234.00,4004.7,E,11614.1,N,1.5, ,0x1f,1e3,M,,M,nan,')).gga; // 北と東の取り違え，整数でない種類，空白だけ，16進，指数
+  A.deepEqual(x,{t:1000,utc:'055234.00',lat:null,lon:null,q:0,n:null,hdop:null,alt:null,age:null,stn:null});
+  A.deepEqual(feed(nmeaOf('GNRMC,,A,,,,,,,,,,A,V')).rmc,{t:1000,kt:null,ms:null,crs:null,date:null});
+  A.deepEqual(feed(nmeaOf('GNGST,,,,,,,,')).gst,{t:1000,lat:null,lon:null,alt:null,h:null});
+  const s=feed(nmeaOf('GPGSV,1,1,03,,45,100,40,00,45,100,40,05,,,41,1')).live('m',1000);
+  A.deepEqual(s.map(([k,o])=>[k,o.el,o.az,o.cn]),[['G05',null,null,41]]);
+});
+test('欄が足りないUnicoreの行：例外を出さず，値なしにする',()=>{
+  const names=['UNIHEADINGA','AGCA','FREQJAMSTATUSA','VERSIONA','VERSION','MODE','UNILOGLIST'];
+  for(const name of names)for(const head of [',89',',89,GPS,FINE,2251,1000,0,0,18,1',',,,,,,,,,'])for(const body of ['',';',';,',';,,,,,,,,,,',';SOL_COMPUTED,NARROW_INT,0.5',';SOL_COMPUTED,NARROW_INT,0.5,400,1,0,0.2,0.4',';-1,-1,-1']){
+    const line=uniOf(name+head+body),r=feed(line);
+    A.equal(r.bad,0,line);
+    if(r.hdg)A.deepEqual(pick(r.hdg,'ok','len','hdg','pitch','hs','ps'),[false,null,null,null,null,null],line);
+    if(r.agc&&!body.startsWith(';SOL'))A.deepEqual([r.agc.m,r.agc.s],[[null,null,null],[null,null,null]],line);
+    A.equal(U.diagnose(r,{now:1000,state:'open',base:0.5}).length,6);
+    U.csv(r.rows);U.lineTime(line);
+  }
+});
+test('長すぎる行：読まずに1件．コンソールに残すのは16384文字まで',()=>{
+  const long='x'.repeat(16384)+EXAMPLES[1][0],r=feed(long);
+  A.deepEqual([r.lines,r.bad,r.gga,r.raw[0].text.length],[1,1,null,16384]);
+  A.equal(U.lineTime(long),null);
+  A.equal(r.feed(EXAMPLES[1][0],2),'GNGGA');
+});
+test('意地の悪い行でも，時間がかからない',()=>{
+  for(const unit of ['$','#','*','$*','#a*','$command,',',response:','$command,a,response:','#UNILOGLIST,','#MODE,;*','$GNGGA,',' ','\x00','<'])for(const tail of ['','x','*00',',response: OK*00']){
+    const line=(unit.repeat(16384/unit.length|0)).slice(0,16384-tail.length)+tail,t0=performance.now(),r=feed(line),ms=performance.now()-t0;
+    A.ok(ms<1000,`${JSON.stringify(unit)} ${ms|0} ms`); // 手元では，どれも20 ms以下
+    A.equal(r.last,null);
+  }
+});
+test('返事の中の命令に，$，#，* が入っていても読む',()=>{
+  // 命令に検査を付ける形（$RESET*55）は検索から．返事の形は推測（送った綴りのまま返る，という SF cpp:1162 の例から）
+  const re=(cmd,text='OK')=>{const b=`$command,${cmd},response: ${text}`;return `${b}*${xorOf(b).toString(16).toUpperCase().padStart(2,'0')}`};
+  for(const cmd of ['$RESET*55','#abc','a*b','$GPGGA 1*7F']){
+    const r=feed(re(cmd),re(cmd,'PARSING FAILD NO MATCHING FUNC  '+cmd.toUpperCase()));
+    A.deepEqual([r.bad,Object.keys(r.msgs),r.replies.map((x)=>[x.cmd,x.ok])],[0,[],[[cmd,true],[cmd,false]]],cmd);
+  }
+  const g=EXAMPLES[1][0],broken=re('$RESET*55').slice(0,-1)+'x';
+  A.deepEqual([feed(broken+g).gga.alt,feed(broken+g).bad],[61.8089,1]); // 返事が壊れていても，後ろの文は読む
+  // 乱数の試験で見つけた，切れた返事に次の返事がくっついて，全体の検査がたまたま合う行（種982と9）．後ろの返事を落とさない
+  for(const [line,cmd] of [
+    ['$GPGSV,4,1,13,02,02,213,,03,-3,000,,11,00,121,,14,13,172,05*67$command,CONFIG BASEANTENNAMODEL "ADVNULLANTENNA" "Unknown" 123 NO,resp,213,,03,-3,000,,11,00,121,,14,13,172,05*67$command,CONFIG BASEANTENNAMODEL "ADVNULLANTENNA" "Unknown" 123 NO,response: OK*1F','CONFIG BASEANTENNAMODEL "ADVNULLANTENNA" "Unknown" 123 NO'],
+    ['$command,badResponse,response: PARSING FAILDM1,CONFIG COM1 115200*23$CONFIG,SIGNALGROUG SIGNALGROUP 2*16$command,badResponse,response: PARSING FAILD NO MATCHING FUNC  BADRESPONSE*40','badResponse'],
+  ]){const r=feed(line);A.deepEqual([r.bad,r.replies.map((x)=>x.cmd)],[1,[cmd]],line)}
+  const cfg=(cmd)=>Object.keys(feed(GUESSED[3],EXAMPLES[35][0],re(cmd)).cfg).length;
+  A.deepEqual([cfg('CONFIG'),cfg('$RESET*55'),cfg('$MODE ROVER UAV*12')],[3,0,2]);
+});
+test('MODEの返事は，新しい版がCRC-32で送ってきても設定として読む（推測の形）',()=>{
+  const r=feed(uniOf('MODE,97,GPS,FINE,2389,337235000,0,0,18,969;MODE ROVER UAV,'));
+  A.deepEqual([r.bad,r.cfg.MODE.value,Object.keys(r.msgs)],[0,'ROVER UAV',[]]);
+});
+test('出力の一覧：数の行が化けて小さくなっていたら，入れた値を取り消す',()=>{
+  const head='#UNILOGLIST,92,GPS,FINE,2353,142915000,0,0,18,296;';
+  const r=feed(head,'1','GPGGA COM1 1');
+  A.equal(Object.keys(r.cfg).length,8);
+  r.feed('UNIHEADINGA COM1 0.1',1010);
+  A.deepEqual([r.cfg,r.bad],[{},0]);
+  A.deepEqual(feed(head,'2','GPGGA COM1 1','GPGSV C0M1 1').cfg,{}); // 1行が化けた．数がそろわない
+  A.equal(feed(head,'2','GPGGA COM1 1','GPGSV C0M1 1').bad,1);
+  const o=feed(head,'2','GPGGA COM1 ONCHANGED','GPGSV COM1 1'); // ONCHANGEDは推測の形
+  A.deepEqual([o.bad,'OUT.GPGGA' in o.cfg,o.cfg['OUT.GPGSV'].value],[0,false,1]);
+  const bad=head.slice(0,-1)+';*00';
+  A.equal(feed(bad,'1','GPGGA COM1 1').bad,3); // *XXがあるのに合わない
+  A.equal(feed(head+EXAMPLES[1][0]).gga.alt,61.8089); // 後ろに文がくっついた
+});
+
+/* 種を固定した乱数（mulberry32） */
+const random=(seed)=>()=>{seed=(seed+0x6d2b79f5)|0;let x=Math.imul(seed^(seed>>>15),1|seed);x=(x+Math.imul(x^(x>>>7),61|x))^x;return((x^(x>>>14))>>>0)/4294967296};
+test('乱数で壊した行：例外を出さない．合わないものを読まない．壊れていない文と，次の行を取りこぼさない',()=>{
+  const rnd=random(982),int=(n)=>Math.floor(rnd()*n),any=(a)=>a[int(a.length)],bytes=(n)=>Array.from({length:n},()=>String.fromCharCode(int(256))).join('').replace(/\n/g,'x');
+  const garble=[ // 壊し方
+    (s)=>{const a=[...s];for(let n=1+int(6);n--;)a[int(a.length)]=String.fromCharCode(int(256));return a.join('')}, // 化ける
+    (s)=>{const a=[...s];for(let n=2+int(3);n--;)a[int(a.length)]=String.fromCharCode(33+int(94));return a.join('')}, // 表示できる文字に化ける
+    (s)=>{const i=int(s.length);return s.slice(0,i)+s.slice(i+1+int(12))}, // 途中が落ちる
+    (s)=>s.slice(0,int(s.length)),(s)=>s.slice(int(s.length)), // 切れる
+    (s)=>{const i=int(s.length);return s.slice(0,i)+bytes(1+int(30))+s.slice(i)}, // バイナリが混じる
+    (s)=>{const i=int(s.length);return s.slice(0,i)+any(['$','#','*','$GNGGA,','*50','\r','\x00',',',';','"'])+s.slice(i)},
+    (s)=>{const i=int(s.length),j=int(s.length);return s.slice(0,i)+s.slice(j)}, // くり返し，抜け
+  ];
+  const fresh=()=>{const n=int(EXAMPLES.length+20);return n<EXAMPLES.length?EXAMPLES[n][0]:any([
+    ()=>gga(hhmmss(int(86400e3/50)*50),{lat:`${String(int(90)).padStart(2,'0')}${(rnd()*59.9).toFixed(8).padStart(11,'0')}`,alt:(rnd()*3000).toFixed(4),q:int(6),ns:any(['N','S']),ew:any(['E','W'])}),
+    ()=>heading(int(604800e3/50)*50,{hdg:(rnd()*359.9).toFixed(4),len:rnd().toFixed(4),pitch:(rnd()*20-10).toFixed(4)}),
+    ()=>nmeaOf(`GPGSV,1,1,02,${1+int(32)},45,${int(360)},${int(60)},${1+int(32)},45,${int(360)},${int(60)},1`)])()};
+  const value=(x)=>x.replace(/\*[^*]*$/,(c)=>c.toLowerCase()); // 検査の値の大文字と小文字だけの違いは，同じ文
+  const r=new U.Rx();
+  let t=0,lines=0,broken=0,passed=0,seq=0;
+  for(let k=0;k<40000;k++){
+    t+=20;
+    const good=Array.from({length:1+int(3)},fresh),all=good.join(''),known=new Set(good.map(value));
+    let s=all;
+    for(let n=1+int(2);n--;)s=any(garble)(s);
+    r.feed(s,t);
+    lines+=2+/[^\t-\r ]/.test(s); // 中身のない行は数えない
+    const texts=[];
+    for(let i=r.raw.length-1;i>=0&&r.raw[i].seq>seq;i--)if(r.raw[i].kind!=='er')texts.push(r.raw[i].text);
+    seq=r.raw.at(-1).seq;
+    for(const x of texts){
+      if(!sound(x))A.fail(`検査が合わない文を読んだ：${JSON.stringify(x)}`);
+      if(!known.has(value(x))){passed++;if(/\*[0-9a-f]{8}$/i.test(x)&&x[0]==='#')A.fail(`CRC-32をすり抜けた：${x}`)}
+    }
+    // 壊れずに残っている文は，必ず読む
+    for(const g of good)if(s.includes(g)&&!texts.includes(g))A.fail(`読み落とし：${JSON.stringify(g)}\n${JSON.stringify(s)}`);
+    if(s!==all)broken++;
+    // すぐ次の正しい行
+    const alt=(k%5000)+0.25,az=((k*7)%3600)/10,ms=(k*50)%86400e3;
+    A.equal(r.feed(gga(hhmmss(ms),{alt:alt.toFixed(4)}),t+1),'GNGGA');
+    A.equal(r.feed(heading(ms+18000,{hdg:az.toFixed(4)}),t+2),'UNIHEADINGA');
+    if(r.gga.alt!==alt||r.hdg.hdg!==az||r.gga.t!==t+1)A.fail('次の行の値が違う');
+    seq=r.raw.at(-1).seq;
+    if(k%50)continue;
+    // 値はいつも，範囲の中か，値なし
+    for(const [key,o] of r.live('m',t+2))A.ok(/^..?\d+$/.test(key)&&o.cn>0&&o.cn<=99&&(o.az===null||(o.az>=0&&o.az<360))&&(o.el===null||Math.abs(o.el)<=90),key);
+    A.equal(U.diagnose(r,{now:t+2,state:'open',base:0.5}).length,6);
+    A.ok(!/NaN|undefined/.test(U.csv(r.rows.slice(-200))));
+  }
+  A.equal(r.lines,lines);
+  A.ok(broken>39000,`${broken}`);
+  // NMEAの検査は1文字ぶんなので，2文字以上化けると256回に1回は合ってしまう．返事は2通りの計算を受けるので，その2倍まで
+  A.ok(passed<broken*2/256,`すり抜け ${passed} / ${broken}`);
+});
+test('補正データの断片とゴミが混じった流れ：正しい行を1つも落とさない',()=>{
+  const rnd=random(1005),int=(n)=>Math.floor(rnd()*n),sent=[];
+  let stream='';
+  for(let k=0;k<3000;k++){
+    if(k%3===0){ // RTCMの枠の形をした乱数．途中に改行や$や#が入ることもある．行の前にだけ入る
+      const n=int(300);
+      stream+=String.fromCharCode(0xd3,n>>8,n&255,...Array.from({length:n+3},()=>int(256)));
+    }
+    const line=k%2?heading(k*50+18000):gga(hhmmss(k*50),{alt:(k/4).toFixed(4)});
+    sent.push(line);stream+=line+'\r\n';
+  }
+  const r=new U.Rx(),got=[];
+  let seq=0;
+  stream.split('\n').forEach((l,i)=>{r.feed(l.replace(/\r$/,''),i*50);for(const x of r.raw.slice(-20))if(x.seq>seq&&x.kind==='')got.push(x.text);seq=r.raw.at(-1).seq});
+  A.deepEqual(got,sent);
+  A.ok(r.bad>=990&&r.bad<r.lines,`${r.bad} / ${r.lines}`);
+});
+
+/* ======== 時刻 ======== */
+/* fromから20 Hzで流す．GGAと方位は同じ時刻．leapはその時刻のうるう秒 */
+const stream=(from,ms,{leap=()=>18,label=hhmmss}={})=>{
+  const r=new U.Rx(),truth=[];
+  for(let i=0;i<ms;i+=50){
+    const at=from+i,k=i/50,alt=100+k/100,az=(350+k/10)%360,week=(at-Date.UTC(1980,0,6)+leap(at)*1000)%604800e3;
+    r.feed(gga(label(at),{alt:alt.toFixed(4)}),i+1);
+    r.feed(heading(week,{hdg:az.toFixed(4),leap:leap(at)}),i+9);
+    truth.push([at,alt,az]);
+  }
+  return{r,truth};
+};
+const paired=({r,truth},eps=1e-9)=>{
+  A.equal(r.rows.length,truth.length);
+  r.rows.forEach((row,i)=>{A.equal(row.utc,truth[i][0]%86400e3);near(row.alt,truth[i][1],eps);near(row.hdg,truth[i][2],eps)});
+};
+test('0時，週の変わり目をまたいでも，GGAと方位が同じ行にまとまる',()=>{
+  for(const from of [Date.UTC(2026,11,27,23,59,55),Date.UTC(2026,11,26,23,59,37)/*土曜．GPSの週は23:59:42に変わる*/,Date.UTC(2026,11,31,23,59,55),Date.UTC(2026,11,27,3)]){
+    const s=stream(from,10000);
+    paired(s);
+    for(const i of [0,99,100,199])near(s.r.utc(i*50+9),(from+i*50)%86400e3,8); // GGAと方位は，届く時刻が8 ms違う
+  }
+});
+test('GPSの週の変わり目：週の始まりからのmsが0に戻る',()=>{
+  A.equal(U.lineTime(heading(604799950)),86400e3-18050);
+  A.equal(U.lineTime(heading(0)),86400e3-18000);
+  A.equal(U.lineTime(heading(17950)),86400e3-50);
+  A.equal(U.lineTime(heading(18000)),0);
+});
+test('うるう秒：23:59:60の1秒を，次の日の0秒の行と混ぜない',()=>{
+  // うるう秒が2026-12-31の終わりに入ったとする（作り話．予定はない）．UTCは23:59:60.00〜.95を通り，GPSとの差は18秒から19秒になる
+  const midnight=Date.UTC(2027,0,1),r=new U.Rx(),utc=[];
+  for(let i=0;i<60;i++){ // 23:59:59から3秒
+    const s=['235959','235960','000000'][Math.floor(i/20)],frac=String(i%20*5).padStart(2,'0'),gps=midnight-1000+i*50+18000-Date.UTC(1980,0,6);
+    r.feed(gga(`${s}.${frac}`,{alt:`${i}.0000`}),i*50);
+    r.feed(heading(gps%604800e3,{leap:i<40?18:19,hdg:`${i}.0000`}),i*50+8);
+    utc.push([86399e3,0,0][Math.floor(i/20)]+i%20*50);
+  }
+  A.deepEqual(r.rows.map((x)=>[x.utc,x.alt,x.hdg]),utc.map((u,i)=>[u,i,i]));
+  A.equal(r.gga.utc,'000000.95');
+  A.deepEqual([U.lineTime(gga('235960.50')),U.lineTime(gga('125960.00'))],[500,null]);
+});
+test('時刻としておかしい値は使わない',()=>{
+  for(const v of ['240000.00','126000.00','125961.00','12345.00','1234567.0','05:52:34','-15234.00','055234.','']){
+    const r=feed(gga(v));
+    A.deepEqual([U.lineTime(gga(v)),r.gga.utc,r.rows.length,r.utc(1000)],[null,null,0,null],v);
+    A.equal(r.gga.alt,86.4); // 値そのものは出す
+  }
+  for(const [v,ms] of [['000000',0],['235959.99',86399990],['235959.9996',0],['055234.050',21154050]])A.equal(U.lineTime(gga(v)),ms,v);
+  for(const [ms,o] of [[-1,{}],[604800000,{}],['',{}],[1000,{leap:''}],[1000,{state:'UNKNOWN'}]])A.equal(U.lineTime(heading(ms,o)),null);
+  A.equal(U.lineTime(heading(18000).replace('GPS','BDS')),null); // 検査が合わない
+  A.equal(U.lineTime(uniOf(heading(18000).slice(1,-9).replace('GPS','BDS'))),null); // GPS時刻でなければ，差が分からない
+});
+test('時刻が決まる前（UNKNOWN）：値は出すが，CSVの行と時計には使わない',()=>{
+  const r=feed(heading(5000,{state:'UNKNOWN'}));
+  A.deepEqual([r.hdg.hdg,r.rows.length,r.utc(1000),r.series('hdg').length],[10,0,null,1]);
+});
+test('CSV：周期の違う出力が，それぞれの時刻の行に入る',()=>{
+  const r=new U.Rx(),day=Date.UTC(2026,11,27,3);
+  for(let i=0;i<200;i++){ // 10秒．GGA 20 Hz，方位10 Hz，RMCとGSTとGSVは1 Hz．方位は40 ms遅れて届く
+    const t=1000+i*50,at=day+i*50,u=hhmmss(at),week=(at-Date.UTC(1980,0,6)+18000)%604800e3;
+    r.feed(gga(u,{alt:`${i}.5000`}),t);
+    if(i%2===0)r.feed(heading(week,{hdg:`${i}.2500`}),t+40);
+    if(i%20===0){r.feed(nmeaOf(`GNRMC,${u},A,,,,,${i}.0,${i}.5,271226,,,A,V`),t+41);r.feed(nmeaOf(`GNGST,${u},1,1,1,0,0.${i+100},0.2,0.3`),t+42);r.feed(nmeaOf(`GPGSV,1,1,01,05,45,100,${20+i/20},1`),t+43)}
+  }
+  const [head,...lines]=U.csv(r.rows).slice(1).trimEnd().split('\r\n').map((l)=>l.split(',')),at=(l,w)=>l[head.findIndex((h)=>h.startsWith(w))];
+  A.equal(lines.length,200);
+  lines.forEach((l,i)=>{
+    const one=i%20===0;
+    A.deepEqual([at(l,'UTC'),at(l,'標高 ['),at(l,'方位 ['),at(l,'方位の解'),at(l,'対地速度'),at(l,'進路'),at(l,'緯度σ'),at(l,'主 平均')],
+      [`03:00:${String(Math.floor(i/20)).padStart(2,'0')}.${String(i%20*50).padStart(3,'0')}`,`${i}.5000`,i%2?'':`${i}.2500`,i%2?'':'NARROW_INT',one?(i*1852/3600).toFixed(3):'',one?`${i}.50`:'',one?`0.${i+100}0`:'',one?(20+i/20).toFixed(1):''],`${i}行目`);
+  });
+});
+test('衛星だけが届き続けても，古いCSVの行を書き替えない',()=>{
+  const r=new U.Rx(),sat=(cn)=>nmeaOf(`GPGSV,1,1,01,05,45,100,${cn},1`);
+  r.feed(gga('030000.00'),1000);r.feed(sat(40),1050);r.feed(sat(30),3950);
+  A.equal(r.rows[0].cm,30);
+  r.feed(sat(20),4000);
+  A.equal(r.rows[0].cm,30);
+});
+
+/* ======== 角度と位置 ======== */
+test('方位の0°と360°：0以上360未満にそろえる',()=>{
+  const h=(v)=>feed(heading(18000,{hdg:v})).hdg;
+  A.deepEqual(['359.9999','360.0000','0.0000','0.0001','-0.0000'].map((v)=>[h(v).ok,h(v).hdg]),[[true,359.9999],[true,0],[true,0],[true,0.0001],[true,0]]);
+  A.ok(Object.is(h('-0.0000').hdg,0));
+  // 丸めて360になる値は0と書く
+  const text=(v)=>U.diagnose(feed(heading(18000,{hdg:v})),{now:1000,state:'open'})[4].text.split('　')[0];
+  A.deepEqual(['359.9400','359.9600','0.0400'].map(text),['359.9°','0.0°','0.0°']);
+  A.match(U.csv(feed(nmeaOf('GNRMC,030000.00,A,,,,,1.0,359.996,271226,,,A,V')).rows),/,0\.514,0\.00,/);
+  for(const v of ['360.0001','-0.0001','','abc'])A.deepEqual([h(v).ok,h(v).hdg,h(v).len],[false,null,null],v); // 読めない方位を，解ありとしない
+  A.deepEqual(feed(heading(18000,{pitch:'-90.0000'})).hdg.pitch,-90);
+  A.equal(feed(heading(18000,{pitch:'90.0001'})).hdg.ok,false);
+  const m=feed(nmeaOf('GNRMC,030000.00,A,,,,,1.0,360.0,271226,,,A,V')).rmc;A.equal(m.crs,0);
+  A.equal(feed(nmeaOf('GPGSV,1,1,01,05,45,360,40,1')).live('m',1000)[0][1].az,0);
+});
+test('方位が北をまたぐ間も，1点ずつそのまま残る',()=>{
+  const r=new U.Rx(),deg=[359.8,359.9,360,0.1,0.2,0,359.9];
+  deg.forEach((d,i)=>r.feed(heading(18000+i*100,{hdg:d.toFixed(4)}),i*100));
+  A.deepEqual(r.series('hdg').map(([,v])=>v),[359.8,359.9,0,0.1,0.2,0,359.9]);
+  A.deepEqual(r.rows.map((x)=>x.hdg),[359.8,359.9,0,0.1,0.2,0,359.9]);
+});
+test('南緯と西経は負．度分から度への変換の境目',()=>{
+  const at=(o)=>{const g=feed(gga('030000.00',o)).gga;return[g.lat,g.lon]};
+  const [lat,lon]=at({lat:'3345.67890000',ns:'S',lon:'07012.34560000',ew:'W'});
+  near(lat,-33.761315,1e-12);near(lon,-70.20576,1e-12);
+  // [緯度の欄，度]．59.99999999分の次は，次の度の0分
+  for(const [v,want] of [['3459.99999',34+59.99999/60],['3459.99999999',34+59.99999999/60],['3500.00000000',35],['3500.00000001',35+1e-8/60],['0000.00000000',0],['0000.00000001',1e-8/60],['8959.99999999',90-1e-8/60],['9000.00000000',90],['3517',35+17/60],['3517.',35+17/60]]){
+    near(at({lat:v})[0],want,1e-12);near(at({lat:v,ns:'S'})[0],-want,1e-12);
+  }
+  near(at({lat:'3500.00000000'})[0]-at({lat:'3459.99999999'})[0],1e-8/60,1e-13);
+  for(const [v,want] of [['17959.99999999',180-1e-8/60],['18000.00000000',180],['00000.00000000',0],['00759.99999999',8-1e-8/60]]){near(at({lon:v})[1],want,1e-11);near(at({lon:v,ew:'W'})[1],-want,1e-11)}
+  A.ok(Object.is(at({lat:'0000.00000000',ns:'S'})[0],0)); // −0にしない
+  // 分が60以上，90°と180°を超える，桁が落ちた，南北と東西の取り違え
+  for(const v of ['3460.00000000','3499.99999999','9000.00000001','517.71200000','35177.12','3517,712','-3517.712','35 7.712'])A.equal(at({lat:v})[0],null,v);
+  for(const v of ['18000.00000001','17960.00','3614.76600000','136147.66'])A.equal(at({lon:v})[1],null,v);
+  A.deepEqual([at({ns:'E'})[0],at({ew:'N'})[1],at({ns:''})[0]],[null,null,null]);
+  // CSVの9桁で，8桁の分が区別できる（1e-8分は約1.7e-10°なので，最後の桁は1つ分より粗い）
+  A.equal(U.csv(feed(gga('030000.00',{lat:'3459.99999000',ns:'S'})).rows).split('\r\n')[1].split(',')[2],'-34.999999833');
+});
+
+/* ======== 長いログ ======== */
+test('長いログ：20 Hzで20分．ためる量は決まりのとおりで，新しい方が残る',()=>{
+  const r=new U.Rx({maxRows:10000}),day=Date.UTC(2026,11,27,3),n=24000,t0=performance.now();
+  let lines=0;
+  for(let i=0;i<n;i++){
+    const at=day+i*50,u=hhmmss(at),t=i*50;
+    for(const l of [gga(u,{alt:`${i}.0000`}),nmeaOf(`GNGST,${u},1,1,1,0,0.1,0.2,0.3`),heading((at-Date.UTC(1980,0,6)+18000)%604800e3,{hdg:`${i%360}.5000`})]){r.feed(l,t);lines++}
+  }
+  const end=(n-1)*50;
+  A.deepEqual([r.lines,r.bad,r.raw.length,r.pos.length,r.rows.length],[lines,0,2000,3600,10000]);
+  A.deepEqual([r.raw[0].seq,r.raw.at(-1).seq],[lines-1999,lines]);
+  A.deepEqual([r.pos[0].alt,r.pos.at(-1).alt,r.rows[0].alt,r.rows.at(-1).alt],[n-3600,n-1,n-10000,n-1]);
+  for(const k of ['hdg','sh','alt']){const s=r.series(k);A.deepEqual([s.length,s[0][0],s.at(-1)[0]],[12001,end-600e3,end],k)}
+  A.equal(r.rows[0].hdg,(n-10000)%360+0.5);
+  A.ok(performance.now()-t0<20e3); // 手元では1秒以下．桁で遅くなったら気づくため
+});
+test('ためた配列は，読むたびに同じもの．読んだあとも続けてたまる',()=>{
+  const r=new U.Rx({maxRows:2});
+  for(let i=0;i<5;i++)r.feed(gga(hhmmss(i*1000),{alt:`${i}.0000`}),i*1000);
+  A.deepEqual(r.rows.map((x)=>x.alt),[3,4]);
+  A.ok(r.rows===r.rows&&r.raw===r.raw&&r.pos===r.pos);
+  r.feed(heading(4000+18000),4010); // 古い行を捨てたあとも，同じ時刻の行に入る
+  A.deepEqual(r.rows.map((x)=>[x.alt,x.hdg]),[[3,undefined],[4,10]]);
+});
+test('危険な命令は，改行でつないであっても見つける',()=>{
+  A.equal(U.danger('GPGGA 1\r\nfreset').name,'FRESET');
+  A.equal(U.danger('GPGGA 1\r\nGPGSV 1'),null);
+});

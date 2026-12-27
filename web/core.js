@@ -8,13 +8,15 @@ const SAT_STALE = 4000; // ms．衛星だけ
 const MAXLINE = 16384; // 文字．これを超える行は読まない（観測値の行は数千文字になる）
 const MAXRAW = 2000, MAXPOS = 3600, MAXREPLY = 200, SERIES_MS = 600e3, WINDOW = 300;
 const DAY = 86400e3;
+const SLACK = 1000; // ためる配列は，これだけ余分にたまってから，古い分をまとめて捨てる（1つずつ捨てると遅い）
 
 /* ---- 検査の計算 ---- */
-const nmeaSum = (s) => {
+const xor = (s, i, end) => {
   let x = 0;
-  for (let i = 0; i < s.length; i++) x ^= s.charCodeAt(i);
-  return (x & 255).toString(16).toUpperCase().padStart(2, '0');
+  for (; i < end; i++) x ^= s.charCodeAt(i);
+  return x & 255;
 };
+const nmeaSum = (s) => xor(s, 0, s.length).toString(16).toUpperCase().padStart(2, '0');
 const CRC = Uint32Array.from({ length: 256 }, (_, c) => {
   for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xedb88320 : c >>> 1;
   return c >>> 0;
@@ -54,66 +56,118 @@ function fieldNames(name, f) {
 }
 
 /* ---- 1行を文に分ける ---- */
+const NUMBER = /^ *[-+]?(?:\d+\.?\d*|\.\d+) *$/; // 空白だけの欄や0x1fは数ではない
 const num = (v, lo = -Infinity, hi = Infinity) => {
-  const x = v === '' || v == null ? NaN : +v;
-  return Number.isFinite(x) && x >= lo && x <= hi ? x : null;
+  if (!v || !NUMBER.test(v)) return null;
+  const x = +v;
+  return x >= lo && x <= hi ? x : null;
 };
-const HEX2 = /^[0-9a-f]{2}$/i, HEX8 = /^[0-9a-f]{8}$/i;
+const int = (v, lo, hi) => { const x = num(v, lo, hi); return Number.isInteger(x) ? x : null; };
+const circle = (v) => { const x = num(v, 0, 360); return x === null ? null : x % 360 + 0; }; // 0以上360未満．360.0000は0
+
+const NAME = /^[A-Z][A-Z0-9]{2,}$/, UNAME = /^[A-Z]\w{2,}$/i; // NMEAの名前は大文字と数字だけ．小文字なら化けている
+const LEAST = { GGA: 14, RMC: 9, GST: 8 }; // 欄の数．これより少ない行は，検査が合っても読まない（検査は1文字ぶんなので，壊れた行も256回に1回は合う）
+const HEX = (c) => (c >= 48 && c <= 57 ? c - 48 : (c |= 32) >= 97 && c <= 102 ? c - 87 : NaN);
+/* s[i]からn文字の16進の値．16進でなければNaN */
+function hex(s, i, n) {
+  let x = 0;
+  for (const end = i + n; i < end; i++) x = x * 16 + HEX(s.charCodeAt(i));
+  return x;
+}
+const unquote = (x) => x.replace(/^"|"$/g, '');
 
 /* s[i] の $ か # から始まる文を1つ読む．検査が合わなければ null */
 function sentence(s, i) {
-  const mark = s[i], end = s.slice(i + 1).search(/[$#*]/), star = end < 0 ? -1 : i + 1 + end;
-  if (mark === '#' && /^UNILOGLIST,[^;$#*]*;/i.test(s.slice(i + 1, i + 200))) {
-    // 出力の一覧の1行目．検査の値があるとは限らない（docs/UM982.md）
-    const text = (end < 0 || s[star] === '*' ? s.slice(i) : s.slice(i, star)).trimEnd();
-    return { kind: 'rs', name: 'UNILOGLIST', text, head: [], f: [] };
+  const n = s.length, unicore = s.charCodeAt(i) === 35;
+  let j = i + 1, star = false, x = 0, c = 0, low = 255, high = 0;
+  for (; j < n; j++) {
+    const k = s.charCodeAt(j);
+    if (k === 42) { star = true; break; }
+    if (k === 36 || k === 35) break; // 次の文の始まり
+    x ^= k;
+    if (unicore) c = CRC[(c ^ k) & 255] ^ (c >>> 8);
+    if (k < low) low = k;
+    if (k > high) high = k;
   }
-  if (star < 0 || s[star] !== '*') return null;
-  const body = s.slice(i + 1, star), two = s.slice(star + 1, star + 3), eight = s.slice(star + 1, star + 9);
-  const xor = HEX2.test(two) && two.toUpperCase();
-  if (mark === '$') {
-    const rs = /^(command|CONFIG|devicename),/i.test(body);
-    if (xor !== nmeaSum(body) && !(rs && xor === nmeaSum('$' + body))) return null;
+  if (unicore && !star && /^#UNILOGLIST,[^;]*;/i.test(s.slice(i, Math.min(j, i + 200))))
+    return { kind: 'rs', name: 'UNILOGLIST', text: s.slice(i, j).trimEnd(), head: [], f: [] }; // 出力の一覧の1行目．検査の値がないことがある（docs/UM982.md）
+  if (!star || low < 32 || high > 255) return null;
+  const body = s.slice(i + 1, j), sum = hex(s, j + 1, 2);
+  if (!unicore) {
+    const rs = /^(command|config|devicename),/i.test(body);
+    if (sum !== x && !(rs && sum === (x ^ 36))) return null;
     const f = body.split(','), name = f.shift();
-    return { kind: rs ? 'rs' : '', name, f, head: null, text: s.slice(i, star + 3) };
+    if (!rs && (high > 126 || !shape(name, f))) return null;
+    return { kind: rs ? 'rs' : '', name, f, head: null, text: cut(s, i, j + 3) };
   }
-  const crc = HEX8.test(eight) && eight.toLowerCase() === crc32(body);
-  const mode = !crc && /^MODE,/i.test(body) && (xor === nmeaSum('#' + body) || xor === nmeaSum(body));
-  if (!crc && !mode) return null;
+  const rs = /^(MODE|UNILOGLIST),/i.test(body), crc = hex(s, j + 1, 8) === c >>> 0;
+  if (!crc && !(rs && (sum === x || sum === (x ^ 35)))) return null;
   const semi = body.indexOf(';'), head = (semi < 0 ? body : body.slice(0, semi)).split(',');
-  const f = semi < 0 ? [] : body.slice(semi + 1).split(',').map((x) => x.replace(/^"|"$/g, ''));
-  return { kind: mode ? 'rs' : '', name: head[0], f, head, text: s.slice(i, star + (crc ? 9 : 3)) };
+  if (!UNAME.test(head[0]) || head.length < 2) return null;
+  let f = semi < 0 ? [] : body.slice(semi + 1).split(',');
+  if (body.includes('"')) f = f.map(unquote);
+  return { kind: rs ? 'rs' : '', name: head[0], f, head, text: cut(s, i, j + (crc ? 9 : 3)) };
+}
+const cut = (s, i, j) => (i === 0 && j === s.length ? s : s.slice(i, j));
+/* NMEAの文の名前と欄の数がおかしくないか */
+function shape(name, f) {
+  if (!NAME.test(name) || !f.length) return false;
+  const type = name.slice(2);
+  if (type === 'GSV' || type === 'GSVH') return f.length >= 3 && (f.length - 3) % 4 < 2;
+  return !(f.length < LEAST[type]);
+}
+/* 返事には送ったままの命令が入るので，$RESET*55 のように $，#，* が混じることがある．
+   行の終わりまでが1つの返事で，OKか，同じ命令をくり返す断りの文のときだけ読む */
+function echoed(s, i) {
+  const end = s.length - 3, at = s.indexOf(',response:', i);
+  if (at < 0 || s[end] !== '*' || !/^\$command,$/i.test(s.slice(i, i + 9))) return null;
+  const cmd = s.slice(i + 9, at).toUpperCase(), text = s.slice(at + 10, end).trim();
+  if (!cmd || (text !== 'OK' && !text.endsWith(cmd)) || /[\x00-\x1f]|\$command,/i.test(s.slice(i + 1))) return null; // 切れた返事に，次の返事がくっついたものは除く
+  const sum = hex(s, end + 1, 2), x = xor(s, i + 1, end);
+  return sum === x || sum === (x ^ 36) ? { kind: 'rs', name: 'command', f: s.slice(i + 9, end).split(','), head: null, text: s.slice(i) } : null;
 }
 
+const blank = (c) => c === 32 || (c >= 9 && c <= 13); // 0xA0などは，文字化けかもしれないので消さない
+function trim(s) {
+  let i = 0, j = s.length;
+  while (i < j && blank(s.charCodeAt(i))) i++;
+  while (j > i && blank(s.charCodeAt(j - 1))) j--;
+  return cut(s, i, j);
+}
 /* 読めた文と，読めなかった部分（kind:'er'）を，並んでいる順に返す */
 function split(s) {
   const parts = [];
   let from = 0, i = 0;
-  const junk = (to) => { const text = s.slice(from, to).trim(); if (text) parts.push({ kind: 'er', text }); };
+  const junk = (to) => { const text = trim(s.slice(from, to)); if (text) parts.push({ kind: 'er', text }); };
   while (i < s.length) {
-    const p = s[i] === '$' || s[i] === '#' ? sentence(s, i) : null;
+    const c = s.charCodeAt(i), p = c === 36 || c === 35 ? sentence(s, i) || (c === 36 ? echoed(s, i) : null) : null;
     if (!p) { i++; continue; }
-    junk(i);
+    if (from < i) junk(i);
     parts.push(p);
     from = i = i + p.text.length;
   }
-  junk(s.length);
+  if (from < i) junk(i);
   return parts;
 }
 
 /* 文の時刻．その日のUTCでのms．分からなければ null */
 function timeOf(p) {
-  if (p.head && p.head.length >= 9) {
-    if (p.head[3] === 'UNKNOWN') return null;
-    const ms = num(p.head[5]), leap = num(p.head[8]);
-    return ms == null || leap == null ? null : (((ms - leap * 1000) % DAY) + DAY) % DAY;
+  if (p.head) {
+    const h = p.head, ms = h[2] === 'GPS' && h[3] !== 'UNKNOWN' ? int(h[5], 0, 7 * DAY - 1) : null, leap = int(h[8], 0, 99);
+    return ms === null || leap === null ? null : (ms - leap * 1000 + DAY) % DAY;
   }
-  if (p.kind || !/^..(GGA|RMC|GST)$/.test(p.name)) return null;
-  const m = /^(\d\d)(\d\d)(\d\d(?:\.\d+)?)$/.exec(p.f[0]);
-  return m ? Math.round((m[1] * 3600 + m[2] * 60 + +m[3]) * 1000) : null;
+  if (p.kind) return null;
+  const type = p.name.slice(2);
+  return type === 'GGA' || type === 'RMC' || type === 'GST' ? clockTime(p.f[0]) : null;
+}
+/* '055234.00' → ms．うるう秒の60秒は，次の日の0秒と同じになる */
+function clockTime(v) {
+  const m = /^([01]\d|2[0-3])([0-5]\d)([0-5]\d|60)(\.\d+)?$/.exec(v);
+  return m && (m[3] !== '60' || v.startsWith('2359')) ? ((m[1] * 3600 + m[2] * 60 + +m[3]) * 1000 + Math.round((m[4] || 0) * 1000)) % DAY : null;
 }
 function lineTime(line) {
-  for (const p of split(line)) if (p.kind !== 'er') { const t = timeOf(p); if (t != null) return t; }
+  if (line.length > MAXLINE) return null;
+  for (const p of split(line)) if (p.kind !== 'er') { const t = timeOf(p); if (t !== null) return t; }
   return null;
 }
 
@@ -188,6 +242,11 @@ function valid(key, v) {
   if (key === 'SIGNALGROUP') return /^\d+ \d+$/.test(v);
   return /^(ROVER|BASE)\b[\w .+-]*$/.test(v);
 }
+/* 基板から読めた値として，ありうるか．検査が1文字ぶんなので，115200が11520000に化けても合うことがある */
+const sane = (key, v) => {
+  const s = BY_KEY[key];
+  return s.type === 'number' ? v >= s.min && v <= s.max : s.type === 'read' ? v >= 9600 && v <= 921600 : true;
+};
 const FILE_HEAD = '# UM982Tool 設定';
 function exportConfig(v) {
   return [FILE_HEAD, ...commands({}, v).list].join('\r\n') + '\r\n';
@@ -210,11 +269,22 @@ const DANGER = [ // 名前，形，再起動するか，何が起きるか
   ['CONFIG SIGNALGROUP', /^\$?CONFIG SIGNALGROUP\b/, true, '信号の組を変える．基板が自動で保存し，再起動する'],
 ];
 function danger(cmd) {
-  const s = cmd.trim().toUpperCase().replace(/\s+/g, ' '), hit = DANGER.find(([, re]) => re.test(s));
-  return hit ? { name: hit[0], text: hit[3], restart: hit[2] } : null;
+  for (const one of cmd.toUpperCase().split(/[\r\n]+/)) { // 改行で2つ以上つないであっても見つける
+    const s = one.trim().replace(/\s+/g, ' '), hit = DANGER.find(([, re]) => re.test(s));
+    if (hit) return { name: hit[0], text: hit[3], restart: hit[2] };
+  }
+  return null;
 }
 
 /* ---- 受信 ---- */
+const LAT = [/^(\d\d)(\d\d(?:\.\d*)?)$/, 90, 'N', 'S'], LON = [/^(\d{3})(\d\d(?:\.\d*)?)$/, 180, 'E', 'W'];
+/* ddmm.mmmm → 度．南と西は負．桁の数が違うものは読まない（1桁落ちると，別の場所になる） */
+function degrees(v, side, [form, max, plus, minus]) {
+  const m = form.exec(v);
+  if (!m || !(m[2] < 60) || (side !== plus && side !== minus)) return null;
+  const d = +m[1] + m[2] / 60;
+  return d > max ? null : side === minus && d ? -d : d;
+}
 const signal = (f) => (f.length % 4 === 0 ? f[f.length - 1] : ''); // GSVの信号ID．古い形の行にはない
 const COLUMNS = [ // CSVの列．[rowsの欄, 列名, 小数の桁]
   ['utc', 'UTC'], ['q', '解（0なし 1単独 2DGNSS 4Fix 5Float）', 0], ['lat', '緯度 [°]', 9], ['lon', '経度 [°]', 9], ['alt', '標高 [m]', 4],
@@ -223,10 +293,14 @@ const COLUMNS = [ // CSVの列．[rowsの欄, 列名, 小数の桁]
   ['hdg', '方位 [°]', 4], ['pitch', 'ピッチ [°]', 4], ['hs', '方位σ [°]', 4], ['ps', 'ピッチσ [°]', 4], ['len', '基線長 [m]', 4], ['type', '方位の解'],
   ['cm', '主 平均受信強度 [dB-Hz]', 1], ['cs', '副 平均受信強度 [dB-Hz]', 1],
 ];
-const LIST_ROW = /^<?\s*([A-Z]\w+)\s+(COM\d)\s+([\d.]+)$/i, LIST_COUNT = /^<?\s*(\d{1,3})$/;
+const LIST_ROW = /^<?\s*([A-Z]\w+)\s+(COM\d)\s+([\d.]+|ON[A-Z]+)$/i, LIST_COUNT = /^<?\s*(\d{1,3})$/; // <とONCHANGEDは推測の形
 
 const period = (a) => (a.length < 2 ? 0 : (a[a.length - 1] - a[0]) / (a.length - 1)); // 平均の周期[ms]
 const pause = (ms) => Math.max(STALE, 2.5 * ms); // これだけあいたら，止まったとみなす[ms]
+const keep = (a, max) => { if (a.length > max) a.splice(0, a.length - max); return a; }; // 新しい方からmax個だけ残す
+/* CSVの1行．はじめから全部の欄を作っておくと，速くて小さい */
+const newRow = (utc) => ({ utc, q: undefined, lat: undefined, lon: undefined, alt: undefined, n: undefined, hdop: undefined, sn: undefined, se: undefined, su: undefined,
+  v: undefined, crs: undefined, age: undefined, hdg: undefined, pitch: undefined, hs: undefined, ps: undefined, len: undefined, type: undefined, cm: undefined, cs: undefined });
 
 class Rx {
   constructor({ maxRows = 72000 } = {}) {
@@ -236,40 +310,44 @@ class Rx {
   }
   reset() {
     Object.assign(this, { last: null, gga: null, rmc: null, gst: null, hdg: null, agc: null, jam: null, ver: null, port: null,
-      msgs: {}, raw: [], rows: [], cfg: {}, replies: [], _sats: { m: {}, s: {} }, _list: null, _clocks: [] });
+      msgs: Object.create(null), cfg: {}, replies: [], _raw: [], _rows: [], _rowT: [], _sats: { m: new Map(), s: new Map() }, _list: null, _clocks: [], _types: new Map() });
     this.clear();
   }
   /* 途切れてつなぎ直したとき．別の基板かもしれないので，基板の中身だけを忘れる */
   renew() { Object.assign(this, { last: null, cfg: {}, ver: null, port: null, _list: null }); }
   /* 「統計を消去」．今の値，設定，CSVの行は残す */
   clear() {
-    Object.assign(this, { lines: 0, bad: 0, bytes: 0, pos: [], _series: {}, _win: [], _winBad: 0 });
+    Object.assign(this, { lines: 0, bad: 0, bytes: 0, _pos: [], _series: {}, _win: new Uint8Array(WINDOW), _winBad: 0 });
   }
+  /* 余分にたまった分は，読むときに捨てる */
+  get raw() { return keep(this._raw, MAXRAW); }
+  get pos() { return keep(this._pos, MAXPOS); }
+  get rows() { this._oldRows(); return this._rows; }
   note(kind, text, t) {
-    this.raw.push({ seq: ++this._seq, kind, text, t });
-    if (this.raw.length > MAXRAW) this.raw.splice(0, this.raw.length - MAXRAW);
+    this._raw.push({ seq: ++this._seq, kind, text, t });
+    if (this._raw.length > MAXRAW + SLACK) keep(this._raw, MAXRAW);
   }
   feed(line, t) {
-    const s = line.trim();
+    const s = trim(line);
     if (!s) return null;
-    this.lines++;
     this.bytes += line.length + 2;
-    let name = null, broken = false;
-    const parts = s.length > MAXLINE ? [{ kind: 'er', text: s }] : this._listRow(s, t) || split(s);
+    let name = null, broken = 0;
+    const parts = s.length > MAXLINE ? [{ kind: 'er', text: s.slice(0, MAXLINE) }] : this._listRow(s, t) || split(s);
     for (const p of parts) {
       this.note(p.kind, p.text, t);
-      if (p.kind === 'er') { broken = true; continue; }
+      if (p.kind === 'er') { broken = 1; continue; }
       this.last = t;
       name = p.name;
       if (p.kind === 'rs') this._reply(p, t);
       else this._message(p, t);
     }
-    if (broken) this.bad++;
-    this._win.push(broken);
-    this._winBad += broken - (this._win.length > WINDOW && this._win.shift());
+    const i = this.lines++ % WINDOW; // 直近300行の輪
+    this.bad += broken;
+    this._winBad += broken - this._win[i];
+    this._win[i] = broken;
     return name;
   }
-  badRate() { return this._win.length ? this._winBad / this._win.length : 0; }
+  badRate() { return this.lines ? this._winBad / Math.min(this.lines, WINDOW) : 0; }
   fresh(x, t) { return x && t - x.t < STALE ? x : null; }
   rate(name, t) {
     const m = this.msgs[name], ms = m ? period(m.t) : 0;
@@ -281,43 +359,61 @@ class Rx {
     return c ? (((t + c.off) % DAY) + DAY) % DAY : null;
   }
   live(ant, t) {
-    const order = (k) => SYS.findIndex(([c]) => c === k[0]) + 1 || 9;
-    return Object.entries(this._sats[ant]).filter(([, o]) => t - o.t < SAT_STALE && o.cn > 0)
-      .sort(([a], [b]) => order(a) - order(b) || +a.slice(1) - +b.slice(1) || (a < b ? -1 : 1));
+    const order = (o) => SYS.findIndex(([c]) => c === o.sys) + 1 || 9;
+    return [...this._sats[ant]].filter(([, o]) => t - o.t < SAT_STALE && o.cn > 0)
+      .sort(([a, x], [b, y]) => order(x) - order(y) || x.id - y.id || (a < b ? -1 : 1));
   }
   avg(ant, t) {
-    const a = this.live(ant, t);
-    return a.length ? a.reduce((s, [, o]) => s + o.cn, 0) / a.length : null;
+    let n = 0, sum = 0;
+    for (const o of this._sats[ant].values()) if (t - o.t < SAT_STALE && o.cn > 0) { n++; sum += o.cn; }
+    return n ? sum / n : null;
   }
-  series(key) { return this._series[key] || []; }
+  series(key) {
+    const a = this._series[key];
+    return a ? this._drop(a) : [];
+  }
 
   /* ---- ここから下は，外から呼ばない ---- */
   _add(key, t, v) {
     const a = this._series[key] || (this._series[key] = []), last = a[a.length - 1];
     if (last && t - last[0] >= STALE && last[1] != null) a.push([t, null]);
     a.push([t, v]);
-    while (a.length && t - a[0][0] > SERIES_MS) a.shift();
+    if (t - a[0][0] > SERIES_MS * 1.1) this._drop(a);
   }
-  /* 受信元の時計とUTCの差．続いている間は最新の差に直し，1秒を超えて飛んだら（0時も）新しい区切りにする */
+  /* 最後の点から600秒より前を捨てる */
+  _drop(a) {
+    const from = a[a.length - 1][0] - SERIES_MS;
+    let i = 0;
+    while (a[i][0] < from) i++;
+    if (i) a.splice(0, i);
+    return a;
+  }
+  /* 受信元の時計とUTCの差．続いている間は最新の差に直し，1秒を超えて飛んだら新しい区切りにする．0時をまたいでも続き */
   _sync(t, utc) {
-    const c = this._clocks[this._clocks.length - 1], off = utc - t;
-    if (c && Math.abs(off - c.off) <= 1000) c.off = off;
-    else if (this._clocks.push({ t, off }) > 1000) this._clocks.shift();
+    const c = this._clocks[this._clocks.length - 1];
+    let d = c ? utc - t - c.off : Infinity;
+    if (c) d -= Math.round(d / DAY) * DAY;
+    if (Math.abs(d) <= 1000) c.off += d;
+    else if (this._clocks.push({ t, off: utc - t }) > 1000) this._clocks.shift();
   }
-  _row(utc) {
-    if (utc == null) return {};
-    for (let i = this.rows.length - 1; i >= 0 && i > this.rows.length - 40; i--) if (this.rows[i].utc === utc) return this.rows[i];
-    const row = { utc };
-    this.rows.push(row);
-    if (this.rows.length > this.maxRows) this.rows.shift();
+  /* CSVの，同じUTCの行．なければ足す．900 ms以上前に届いた行は別の行（うるう秒の1秒は，次の日の0秒と同じ時刻になる） */
+  _row(utc, t) {
+    const a = this._rows, b = this._rowT;
+    if (utc === null) return {};
+    for (let i = a.length - 1; i >= 0 && t - b[i] < 900; i--) if (a[i].utc === utc) return a[i];
+    const row = newRow(utc);
+    a.push(row);
+    b.push(t);
+    if (a.length > this.maxRows + SLACK) this._oldRows();
     return row;
   }
-  _message({ name, f, head, kind, ...rest }, t) {
-    const m = this.msgs[name] || (this.msgs[name] = { kind: head ? 'uni' : 'nmea', n: 0, t: [], f: [], last: null });
+  _oldRows() { for (const a of [this._rows, this._rowT]) keep(a, this.maxRows); }
+  _message(p, t) {
+    const { name, f, head } = p, m = this.msgs[name] || (this.msgs[name] = { kind: head ? 'uni' : 'nmea', n: 0, t: [], f: [], last: null });
     m.n++;
     m.f = f;
     m.last = t;
-    const type = head ? name : name.slice(2), gsv = !head && /^GSVH?$/.test(type);
+    const type = head ? name : name.slice(2), gsv = !head && (type === 'GSV' || type === 'GSVH');
     // GSVは，組の1つ目だけを数える．同じ周期に信号IDごとの組が続いても1回
     let count = !gsv || f[1] === '1';
     if (gsv && count) {
@@ -331,73 +427,96 @@ class Rx {
       m.t.push(t);
       if (m.t.length > 12) m.t.shift();
     }
-    const utc = timeOf({ name, f, head, kind });
-    if (utc != null) this._sync(t, utc);
-    if (type === 'GGA' && !head) this._gga(f, t, utc);
-    else if (type === 'RMC' && !head) {
-      const ok = f[1] === 'A', kt = ok ? num(f[6], 0) : null;
-      const r = this.rmc = { t, kt, ms: kt == null ? null : kt * (1852 / 3600), crs: ok ? num(f[7], 0, 360) : null, date: f[8] || null };
-      if (ok) Object.assign(this._row(utc), { v: r.ms, crs: r.crs });
-    } else if (type === 'GST' && !head) {
-      const lat = num(f[5], 0), lon = num(f[6], 0), alt = num(f[7], 0), h = lat == null || lon == null ? null : Math.hypot(lat, lon);
-      this.gst = { t, lat, lon, alt, h };
-      this._add('sh', t, h);
-      if (h != null) Object.assign(this._row(utc), { sn: lat, se: lon, su: alt });
-    } else if (gsv) this._gsv(name.slice(0, 2), type === 'GSVH' ? 's' : 'm', f, t);
-    else if (name === 'UNIHEADINGA') this._heading(f, t, utc);
+    const utc = timeOf(p);
+    if (utc !== null) this._sync(t, utc);
+    if (gsv) this._gsv(name.slice(0, 2), type === 'GSVH' ? 's' : 'm', f, t);
+    else if (!head) {
+      if (type === 'GGA') this._gga(f, t, utc);
+      else if (type === 'RMC') this._rmc(f, t, utc);
+      else if (type === 'GST') this._gst(f, t, utc);
+    } else if (name === 'UNIHEADINGA') this._heading(f, t, utc);
     else if (name === 'AGCA') this.agc = { t, m: [0, 1, 2].map((i) => num(f[i], 0)), s: [5, 6, 7].map((i) => num(f[i], 0)) };
-    else if (name === 'FREQJAMSTATUSA') this.jam = { t, r: [1, 3, 5].map((i) => num(f[i], 0)), f: [2, 4, 6].map((i) => num(f[i])) };
-    else if (/^VERSIONA?$/.test(name)) this.ver = { t, model: f[0], fw: f[1], date: f[5] || null, sim: /^SIM/.test(f[1]) };
+    else if (name === 'FREQJAMSTATUSA') this.jam = { t, r: [1, 3, 5].map((i) => num(f[i], 0, 255)), f: [2, 4, 6].map((i) => num(f[i])) };
+    else if (name === 'VERSIONA' || name === 'VERSION') this.ver = { t, model: f[0] || null, fw: f[1] || null, date: f[5] || null, sim: /^SIM/.test(f[1]) };
   }
   _gga(f, t, utc) {
-    const deg = (v, h, max) => { // ddmm.mmmm → 度．南と西は負
-      const m = /^(\d{1,3})(\d\d(?:\.\d*)?)$/.exec(v || '');
-      const d = m && +m[2] < 60 ? num(+m[1] + m[2] / 60, 0, max) : null;
-      return d == null || !/^[NSEW]$/.test(h) ? null : h === 'S' || h === 'W' ? -d : d;
-    };
-    const q = num(f[5], 0, 8) || 0, is = (v) => (q ? v : null);
-    const g = this.gga = { t, utc: f[0] || null, lat: is(deg(f[1], f[2], 90)), lon: is(deg(f[3], f[4], 180)), q, n: num(f[6], 0) || 0,
-      hdop: is(num(f[7], 0)), alt: is(num(f[8])), age: num(f[12], 0), stn: f[13] || null };
-    this._add('alt', t, g.alt);
+    const q = int(f[5], 0, 8) || 0, is = (v) => (q ? v : null);
+    const lat = is(degrees(f[1], f[2], LAT)), lon = is(degrees(f[3], f[4], LON)), n = int(f[6], 0), hdop = is(num(f[7], 0)), alt = is(num(f[8])), age = num(f[12], 0);
+    this.gga = { t, utc: utc === null ? null : f[0], lat, lon, q, n, hdop, alt, age, stn: f[13] || null };
+    this._add('alt', t, alt);
     this._add('q', t, q);
-    this._add('age', t, g.age);
-    if (g.lat != null && g.lon != null) {
-      this.pos.push({ t, lat: g.lat, lon: g.lon, alt: g.alt, q });
-      if (this.pos.length > MAXPOS) this.pos.shift();
+    this._add('age', t, age);
+    if (lat !== null && lon !== null) {
+      this._pos.push({ t, lat, lon, alt, q });
+      if (this._pos.length > MAXPOS + SLACK) keep(this._pos, MAXPOS);
     }
-    const { lat, lon, alt, n, hdop, age } = g;
-    Object.assign(this._row(utc), { q, lat, lon, alt, n, hdop, age });
+    const r = this._row(utc, t);
+    r.q = q; r.lat = lat; r.lon = lon; r.alt = alt; r.n = n; r.hdop = hdop; r.age = age;
+  }
+  _rmc(f, t, utc) {
+    const ok = f[1] === 'A', kt = ok ? num(f[6], 0) : null, ms = kt === null ? null : kt * (1852 / 3600), crs = ok ? circle(f[7]) : null;
+    this.rmc = { t, kt, ms, crs, date: /^\d{6}$/.test(f[8]) ? f[8] : null };
+    if (!ok) return;
+    const r = this._row(utc, t);
+    r.v = ms; r.crs = crs;
+  }
+  _gst(f, t, utc) {
+    const lat = num(f[5], 0), lon = num(f[6], 0), alt = num(f[7], 0), h = lat === null || lon === null ? null : Math.sqrt(lat * lat + lon * lon);
+    this.gst = { t, lat, lon, alt, h };
+    this._add('sh', t, h);
+    if (h === null) return;
+    const r = this._row(utc, t);
+    r.sn = lat; r.se = lon; r.su = alt;
   }
   _heading(f, t, utc) {
-    const hs = num(f[6], 0), ok = f[0] === 'SOL_COMPUTED' && f[1] !== 'NONE' && hs > 0, is = (v) => (ok ? v : null);
-    const h = this.hdg = { t, sol: f[0], type: f[1], len: is(num(f[2], 0)), hdg: is(num(f[3], 0, 360)), pitch: is(num(f[4], -90, 90)), hs: is(hs), ps: is(num(f[7], 0)),
-      stn: f[8] || null, trk: num(f[9], 0), used: num(f[10], 0), ok };
-    const row = this._row(utc);
-    row.type = h.type;
-    for (const k of ['hdg', 'pitch', 'hs', 'ps', 'len']) { this._add(k, t, h[k]); row[k] = h[k]; }
+    let len = num(f[2], 0), hdg = circle(f[3]), pitch = num(f[4], -90, 90), hs = num(f[6], 0), ps = num(f[7], 0);
+    // 解があっても，読めない欄が1つでもあれば使わない
+    const ok = f[0] === 'SOL_COMPUTED' && f[1] !== 'NONE' && hs > 0 && len !== null && hdg !== null && pitch !== null && ps !== null;
+    if (!ok) len = hdg = pitch = hs = ps = null;
+    const type = this._name(f[1]);
+    this.hdg = { t, sol: f[0] || null, type, len, hdg, pitch, hs, ps, stn: f[8] || null, trk: int(f[9], 0), used: int(f[10], 0), ok };
+    this._add('hdg', t, hdg);
+    this._add('pitch', t, pitch);
+    this._add('hs', t, hs);
+    this._add('ps', t, ps);
+    this._add('len', t, len);
+    const r = this._row(utc, t);
+    r.type = type; r.hdg = hdg; r.pitch = pitch; r.hs = hs; r.ps = ps; r.len = len;
+  }
+  /* 同じ文字列を1つにまとめる．行から切り出したままだと，CSVの行ごとに元の行が残る */
+  _name(v) {
+    if (!v) return null;
+    if (!this._types.has(v) && this._types.size < 100) this._types.set(v, v);
+    return this._types.get(v) || v;
   }
   _gsv(talker, ant, f, t) {
-    const sys = TALKER[talker] || talker, sig = signal(f), n = Math.floor((f.length - 3) / 4);
-    for (let i = 0; i < n; i++) {
-      const [id, el, az, cn] = f.slice(3 + i * 4, 7 + i * 4);
-      if (!/^\d+$/.test(id)) continue;
-      const key = sys + id.padStart(2, '0'), o = this._sats[ant][key] || (this._sats[ant][key] = { sys, id: +id, sig: {} });
-      Object.assign(o, { el: num(el, -90, 90), az: num(az, 0, 360), t });
-      o.sig[sig] = [num(cn, 0, 99), t];
-      o.cn = Math.max(0, ...Object.values(o.sig).filter((x) => t - x[1] < SAT_STALE).map((x) => x[0] || 0)) || null;
+    const sys = TALKER[talker] || talker, sig = signal(f), sats = this._sats[ant];
+    for (let i = 3; i + 4 <= f.length; i += 4) {
+      const id = f[i];
+      if (!/^\d{1,3}$/.test(id) || !+id) continue;
+      const key = sys + id.padStart(2, '0');
+      let o = sats.get(key);
+      if (!o) sats.set(key, o = { sys, id: +id, el: null, az: null, cn: null, t, sig: new Map() });
+      o.el = num(f[i + 1], -90, 90);
+      o.az = circle(f[i + 2]);
+      o.t = t;
+      o.sig.set(sig, { cn: num(f[i + 3], 0, 99), t });
+      o.cn = null; // 信号のうち一番強いもの．0は受けていない
+      for (const x of o.sig.values()) if (t - x.t < SAT_STALE && x.cn > o.cn) o.cn = x.cn;
     }
     // 1つの周期で何行も届くので，150 ms以内に続けて届いた分は同じ点を書き直す
-    const key = ant === 'm' ? 'cm' : 'cs', a = this.series(key), last = a[a.length - 1], v = this.avg(ant, t);
+    const key = ant === 'm' ? 'cm' : 'cs', a = this._series[key], last = a && a[a.length - 1], v = this.avg(ant, t);
     if (last && t - last[0] < 150) last[1] = v;
     else this._add(key, t, v);
-    if (this.rows.length) this.rows[this.rows.length - 1][key] = v;
+    const row = this._rows.length - 1;
+    if (row >= 0 && t - this._rowT[row] < STALE) this._rows[row][key] = v;
   }
 
   /* 出力の一覧（UNILOGLIST）の2行目から先．検査の値がない */
   _listRow(s, t) {
     const l = this._list;
-    if (!l || t - l.t > 2000 || !(LIST_ROW.test(s) || LIST_COUNT.test(s))) return null;
-    return [{ kind: 'rs', name: 'UNILOGLIST', text: s, f: [s] }];
+    if (!l || t - l.t > 2000 || !(LIST_ROW.test(s) || (l.count === null && LIST_COUNT.test(s)))) return null;
+    return [{ kind: 'rs', name: 'UNILOGLIST', text: s, head: null, f: [s] }];
   }
   _set(vals, raw, t) {
     for (const [key, value] of Object.entries(vals)) this.cfg[key] = { value, t, raw };
@@ -412,31 +531,36 @@ class Rx {
       if (this.replies.length > MAXREPLY) this.replies.shift();
       if (!ok) return;
       // 変わったはずの項目は，読み直すまで分からないことにする
-      const c = parseCommand(cmd), d = danger(cmd);
+      const c = parseCommand(cmd.replace(/^\$|\*[0-9A-F]{2}$/gi, '')), d = danger(cmd); // $GPGGA 1*XX の形で送ることもできる
       if (d && d.restart) this.cfg = {};
       else if (c) for (const k of Object.keys(c.values)) delete this.cfg[k];
     } else if (name === 'DEVICENAME') {
-      this.port = p.f[0] || null;
+      this.port = (p.f[0] || '').toUpperCase() || null;
       this.cfg = {};
     } else if (name === 'CONFIG' || name === 'MODE') {
-      const text = name === 'MODE' ? p.f[0] : p.f.slice(1).join(','), c = parseCommand(text);
-      if (c) this._set(c.values, p.text, t);
+      const text = name === 'MODE' ? p.f[0] : p.f.slice(1).join(','), c = text && parseCommand(text);
+      if (!c) return;
+      for (const [k, v] of Object.entries(c.values)) if (!sane(k, v)) delete c.values[k];
+      this._set(c.values, p.text, t);
     } else if (name === 'UNILOGLIST') {
-      if (!p.f.length) { this._list = { t, count: null, rows: [] }; return; }
+      if (p.head) { this._list = { t, count: null, rows: [] }; return; }
       const l = this._list, row = LIST_ROW.exec(p.f[0]);
-      if (row) l.rows.push({ key: outKey(row[1]), port: row[2].toUpperCase(), period: +row[3], raw: p.f[0] });
-      else l.count = +p.f[0];
-      if (l.count !== null && l.rows.length === l.count) { this._outputs(l.rows, t); this._list = null; }
+      if (row) l.rows.push({ key: outKey(row[1]), port: row[2].toUpperCase(), period: num(row[3], 0.01, 3600), raw: p.f[0] });
+      else l.count = +LIST_COUNT.exec(p.f[0])[1];
+      if (l.count === null || l.rows.length < l.count) return;
+      if (l.rows.length === l.count) this._outputs(l.rows, t);
+      else for (const [name] of OUTPUTS) delete this.cfg['OUT.' + name]; // 数より多く届いた．数の行が化けている
     }
   }
   /* 数がそろった出力の一覧．どのポートにつないでいるか決められなければ，何も入れない */
   _outputs(rows, t) {
     const ports = [...new Set(rows.map((r) => r.port))], port = this.port || (ports.length === 1 ? ports[0] : null);
     if (rows.length && !port) return;
-    OUTPUTS.forEach(([name]) => {
-      const r = rows.find((x) => x.key === 'OUT.' + name && x.port === port);
-      this._set({ ['OUT.' + name]: r ? r.period : 0 }, r ? r.raw : '', t);
-    });
+    for (const [name] of OUTPUTS) {
+      const key = 'OUT.' + name, r = rows.find((x) => x.key === key && x.port === port);
+      if (r && r.period === null) delete this.cfg[key]; // 周期が数でない
+      else this._set({ [key]: r ? r.period : 0 }, r ? r.raw : '', t);
+    }
   }
 }
 
@@ -445,12 +569,13 @@ const cell = (v, digits) => {
   const s = v == null ? '' : typeof v === 'number' && digits != null ? v.toFixed(digits) : String(v);
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
+const turn = (v, digits) => (+v.toFixed(digits) === 360 ? 0 : v).toFixed(digits); // 359.96°を360.0°と書かない
 const clock = (ms) => new Date(ms).toISOString().slice(11, 23);
 const hms = (ms) => (ms == null ? '—' : clock(ms).slice(0, 10)); // 14:18:49.3
 /* 先頭のBOMは，Excelで日本語が化けないようにするため */
 function csv(rows) {
   const lines = [COLUMNS.map(([, label]) => cell(label))];
-  for (const r of rows) lines.push(COLUMNS.map(([key, , digits]) => (key === 'utc' ? clock(r.utc) : cell(r[key], digits))));
+  for (const r of rows) lines.push(COLUMNS.map(([key, , digits]) => (key === 'utc' ? clock(r.utc) : (key === 'crs' || key === 'hdg') && r[key] != null ? turn(r[key], digits) : cell(r[key], digits))));
   return '\ufeff' + lines.map((a) => a.join(',')).join('\r\n') + '\r\n';
 }
 
@@ -504,7 +629,7 @@ function diagnose(rx, { now, state, since = null, base = null, corr = null }) {
   else if (!h.ok) add('heading', 'bad', h.sol === 'INSUFFICIENT_OBS' ? '解なし　観測不足' : '解なし', '副アンテナの接続，上空の見通し', '解なし');
   else if (gap && gap.over) add('heading', 'warn', `基線長 ${gap.diff > 0 ? '+' : ''}${(gap.diff * 100).toFixed(1)} cm`, '巻尺の値，両アンテナの受信', '基線長の差');
   else if (h.hs > TH.hs) add('heading', 'warn', `σ ${h.hs.toFixed(2)}°`, '両アンテナの受信，基線長の設定', 'σが大きい');
-  else add('heading', 'ok', `${h.hdg.toFixed(1)}°　σ ${h.hs.toFixed(2)}°`);
+  else add('heading', 'ok', `${turn(h.hdg, 1)}°　σ ${h.hs.toFixed(2)}°`);
 
   const link = corr ? corr.state : 'closed';
   if (link === 'lost') add('corr', 'bad', '切断', '補正データの接続先，ネット接続', '切断');
