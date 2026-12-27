@@ -104,12 +104,10 @@ class ApiTest(unittest.TestCase):
     def test_info(self):
         self.assertEqual(self.api.info(), {'version': __version__})
 
-    @unittest.expectedFailure
     def test_quit(self):
         self.assertEqual(self.api.quit(), OK)
         self.assertEqual(self.window.closed, 1)
 
-    @unittest.expectedFailure
     def test_passes_through(self):
         self.assertEqual(self.api.ports(), self.link.ports())
         self.assertEqual(self.api.open('COM3', 'auto'), {'ok': True, 'baud': 115200, 'error': ''})
@@ -119,7 +117,6 @@ class ApiTest(unittest.TestCase):
         self.assertEqual((self.api.close(), self.api.corr_open({}), self.api.corr_close(), self.api.save({})), (OK, OK, OK, OK))
         self.assertEqual(self.api.load(), {'version': 1})
 
-    @unittest.expectedFailure
     def test_write_adds_crlf(self):
         self.assertEqual(self.api.write('VERSIONA'), OK)
         self.assertEqual(self.link.calls, [('write', b'VERSIONA\r\n')])
@@ -128,11 +125,9 @@ class ApiTest(unittest.TestCase):
         self.assertTrue(result['error'])
         self.assertEqual(len(self.link.calls), 1)
 
-    @unittest.expectedFailure
     def test_poll(self):
         self.assertEqual(self.api.poll(), {**self.link.poll(), 'corr': FakeCorr.state, 'rtcm': [[1.5, '0wAT'], [1.75, '/w==']]})
 
-    @unittest.expectedFailure
     def test_files(self):
         with tempfile.TemporaryDirectory() as folder:
             self.assertEqual(self.api.save_file('a.csv', 'x'), {'ok': False, 'path': '', 'text': '', 'error': ''})  # やめた

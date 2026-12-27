@@ -4,13 +4,16 @@
     python -m app.main --selftest [出力.json]   窓と，画面とPythonの往復だけを確かめて終わる
 
 --selftest の終了コード：0 = 成功，1 = 失敗，3 = 時間切れ
+環境変数 UM982TOOL_DEBUG_PORT に番号を入れて起動したときだけ，画面を外から動かす口を，このPCの中に開く（試験用）．
 """
 
 import argparse
+import ctypes
 import json
 import logging
 import os
 import platform
+import re
 import sys
 import threading
 import time
@@ -21,9 +24,34 @@ if __package__ in (None, ''):  # python app/main.py と直接起動したとき
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app import __version__
+from app.api import Api
+from app.link import Link
+from app.ntrip import Corr
+from app.store import Store, documents_folder, log_folder
 
 TITLE = 'UM982Tool'
+SIZE = (1440, 860)
+MIN_SIZE = (1024, 600)
+LOAD_LIMIT = 30  # 秒．画面が出るのを待つ
 SELFTEST_LIMIT = 60  # 秒
+
+DEBUG_PORT = 'UM982TOOL_DEBUG_PORT'
+# 最小化したときと，ほかの窓に隠れたときも，画面のタイマーを間引かせない（ふつうは1秒に1回，5分後は1分に1回になる）．
+# --disable-features は，あとから書いた方だけが効くことがあるので，pywebviewが切っている ElasticOverscroll も書く．
+BROWSER = (
+    '--disable-background-timer-throttling'
+    ' --disable-renderer-backgrounding'
+    ' --disable-backgrounding-occluded-windows'
+    ' --disable-features=ElasticOverscroll,CalculateNativeWinOcclusion'
+)
+
+EVERY = 'すべてのファイル (*.*)'
+OPEN_TYPES = {
+    'log': ('ログ (*.log;*.txt;*.nmea)', EVERY),
+    'config': ('設定ファイル (*.txt)', EVERY),
+    'rtcm': ('RTCM (*.rtcm;*.rtcm3;*.bin;*.dat)', EVERY),
+}
+SAVE_TYPES = {'.csv': ('CSV (*.csv)', EVERY), '.txt': ('テキスト (*.txt)', EVERY)}
 
 
 def base_dir():
@@ -67,17 +95,157 @@ def show_error(text):
         print(text, file=sys.stderr)
 
 
+def set_browser(webview):
+    """WebView2の起動引数．
+
+    pywebviewには引数を足す設定がないので，WebView2が読む環境変数を使う．pywebviewの引数の後ろに足される．
+    このプロセスの中だけの値で，利用者のほかのアプリには届かない．前からあった値は，遠隔操作の口を開くものかもしれないので捨てる．
+    """
+    os.environ['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = BROWSER
+    os.environ.pop('WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER', None)
+    port = os.environ.get(DEBUG_PORT, '')
+    use = re.fullmatch('[0-9]{4,5}', port) and 1024 <= int(port) <= 65535
+    webview.settings['REMOTE_DEBUGGING_PORT'] = int(port) if use else None
+
+
+def work_area():
+    """主な画面の，タスクバーを除いた場所 (x, y, 幅, 高さ)．表示倍率100%のときの長さに直した値．分からなければNone．"""
+    if sys.platform != 'win32':
+        return None
+    try:
+        user32 = ctypes.WinDLL('user32')
+        user32.SetProcessDPIAware()  # pywebviewも，窓を作る前に呼ぶ．先に呼ばないと，倍率が1になる
+        area = (ctypes.c_int32 * 4)()  # 左，上，右，下
+        if not user32.SystemParametersInfoW(0x30, 0, ctypes.byref(area), 0):  # SPI_GETWORKAREA
+            return None
+        left, top, right, bottom = (v * 96 / user32.GetDpiForSystem() for v in area)
+        return left, top, right - left, bottom - top
+    except Exception:
+        return None
+
+
+def placement(area):
+    """窓の大きさと位置．画面に入らないときは最大化で始め，元に戻したときも，はみ出さない大きさにする．"""
+    if area is None:
+        return {'width': SIZE[0], 'height': SIZE[1], 'min_size': MIN_SIZE}
+    left, top, *room = (int(v) for v in area)
+    width, height = (min(pair) for pair in zip(SIZE, room))
+    return {
+        'width': width,
+        'height': height,
+        'x': left + (room[0] - width) // 2,
+        'y': top + (room[1] - height) // 2,
+        'min_size': tuple(min(pair) for pair in zip(MIN_SIZE, room)),
+        'maximized': (width, height) != SIZE,
+    }
+
+
+class WindowOps:
+    """画面から頼まれる，窓の操作．windowは，窓を作ってから入れる．"""
+
+    def __init__(self, dialogs):
+        self.window = None
+        self._dialogs = dialogs  # webview.FileDialog
+        self._last = None  # 前に選んだフォルダ
+
+    def save(self, name):
+        types = SAVE_TYPES.get(Path(name).suffix.lower(), (EVERY,))
+        return self._pick(self._dialogs.SAVE, save_filename=name, file_types=types)
+
+    def open(self, kind):
+        return self._pick(self._dialogs.OPEN, file_types=OPEN_TYPES[kind])
+
+    def quit(self):
+        self.window.destroy()
+
+    def _pick(self, dialog, **options):
+        """選んだファイルの場所．やめたら ''．最初に見せるのは，前に選んだフォルダか，記録のフォルダ．"""
+        folders = [self._last, log_folder(), documents_folder(), Path.home()]
+        start = next((str(folder) for folder in folders if folder and folder.is_dir()), '')
+        picked = self.window.create_file_dialog(dialog, directory=start, **options)
+        if not picked:
+            return ''
+        path = picked if isinstance(picked, str) else picked[0]
+        self._last = Path(path).parent
+        return path
+
+
+class Ending:
+    """窓を閉じたあとの片付け．partsを順に閉じて，プロセスを終える．
+
+    os._exitで終える．画面の返事を待つスレッドや，書き込みから戻らないスレッドが残ると，プロセスとCOMポートが残るため．
+    記録はためずに書いているので，途中で終えても，そこまでは残る．
+    """
+
+    WAIT = 3  # 秒．partsを閉じるのを待つ長さ
+    GIVE_UP = 10  # 秒．WebView2の後始末（一時フォルダの削除）も含めて，これで必ず終える
+
+    def __init__(self, *parts):
+        self._parts = parts
+        self._lock = threading.Lock()
+        self._thread = None
+        self._end = 0
+
+    def start(self):
+        """閉じ始める．待たない．何度呼んでもよい．"""
+        with self._lock:
+            if self._thread:
+                return
+            self._end = time.monotonic() + self.WAIT
+            self._thread = threading.Thread(target=self._close, name='ending', daemon=True)
+            self._thread.start()
+            guard = threading.Timer(self.GIVE_UP, os._exit, (0,))
+            guard.daemon = True
+            guard.start()
+
+    def _close(self):
+        for part in self._parts:
+            try:
+                part.close()
+            except Exception:
+                pass
+
+    def finish(self, code):
+        """閉じ終わるのを待って，プロセスを終える．戻らない．"""
+        self.start()
+        self._thread.join(max(0, self._end - time.monotonic()))
+        os._exit(code)
+
+
+def watch(window):
+    """画面が出ないまま，白い窓だけが残ったときの知らせ．"""
+    if not window.events.loaded.wait(LOAD_LIMIT) and not window.events.closed.is_set():
+        show_error('画面を開けません．WebView2ランタイムの応答なし')
+
+
 def run():
-    """通常の起動．"""
+    """通常の起動．戻らずに，プロセスを終える．"""
     # WebView2がないと，pywebviewは古いIEの部品で開こうとして，画面が崩れる．その前に止める．
     if sys.platform == 'win32' and webview2_version() is None:
         show_error('画面を開けません．WebView2ランタイムがありません')
         return 1
-    import webview
+    link = Link()
+    corr = Corr(link.write, lambda: link.last_gga)
+    ending = Ending(corr, link)
+    try:
+        import webview
 
-    webview.create_window(TITLE, page_url('web/index.html'), width=1440, height=860, min_size=(1024, 600))
-    webview.start()
-    return 0
+        set_browser(webview)
+        ops = WindowOps(webview.FileDialog)
+        window = ops.window = webview.create_window(
+            TITLE,
+            page_url('web/index.html') + '#app',  # #app：画面が，pywebviewの関数がそろうのを待つ印
+            js_api=Api(link, corr, Store(), ops),
+            background_color='#F0F0F0',
+            text_select=True,  # 選べる場所は，web/style.css で決めている
+            **placement(work_area()),
+        )
+        window.events.closed += ending.start
+        webview.start(watch, (window,), gui='edgechromium')  # 窓が閉じるまで戻らない
+    except Exception as error:
+        show_error(f'画面を開けません．{type(error).__name__}')
+        ending.finish(1)
+    ending.finish(0)
 
 
 # ---- 自己診断 ----
@@ -153,6 +321,8 @@ def selftest(output):
         'base_dir': str(base_dir()),
         'utf8_mode': sys.flags.utf8_mode,
         'webview2': None,
+        'work_area': work_area(),
+        'documents': str(documents_folder()),
         'renderer': None,
         'roundtrip': None,
         'page': None,
@@ -204,9 +374,10 @@ def selftest(output):
                 raise RuntimeError('WebView2ランタイムがない')
 
         os.environ.setdefault('PYWEBVIEW_LOG', 'DEBUG')
-        logging.getLogger('pywebview').addHandler(ListHandler(log))
         import webview
 
+        logging.getLogger('pywebview').addHandler(ListHandler(log))  # importより先に足すと，pywebviewが記録の細かさを決めない
+        set_browser(webview)
         api = SelftestApi()
         window = webview.create_window(TITLE, page_url('app/selftest.html'), js_api=api, width=1366, height=768)
 

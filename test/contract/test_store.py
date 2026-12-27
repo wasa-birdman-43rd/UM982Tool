@@ -31,13 +31,11 @@ class StoreTest(unittest.TestCase):
     def test_nothing_saved(self):
         self.assertEqual(Store(self.folder).load(), {})
 
-    @unittest.expectedFailure
     def test_round_trip(self):
         self.assertEqual(Store(self.folder).save(SETTINGS), {'ok': True, 'error': ''})
         self.assertEqual(Store(self.folder).load(), SETTINGS)
         self.assertEqual([path.name for path in self.folder.iterdir()], ['settings.json'])
 
-    @unittest.expectedFailure
     def test_password_is_never_saved(self):
         secret = 'himitsu-9713'
         corr = {**SETTINGS['corr'], 'password': secret, 'Passwd': secret, 'list': [{'pw': secret, 'mount': 'A'}]}
@@ -47,7 +45,6 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(Store(self.folder).load()['corr'], {**SETTINGS['corr'], 'list': [{'mount': 'A'}]})
         self.assertEqual(given['corr']['password'], secret)  # 渡されたものは変えない
 
-    @unittest.expectedFailure
     def test_broken_file_is_kept_aside(self):
         self.folder.mkdir(parents=True)
         for text in ('{"version": 1', '[1, 2]', '\x00\x00'):
@@ -57,7 +54,6 @@ class StoreTest(unittest.TestCase):
                 self.assertFalse(self.file.exists())
                 self.assertEqual((self.folder / 'settings.broken.json').read_text(encoding='utf-8'), text)
 
-    @unittest.expectedFailure
     def test_failed_save_keeps_the_old_one(self):
         store = Store(self.folder)
         store.save(SETTINGS)
