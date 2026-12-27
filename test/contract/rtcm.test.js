@@ -1,8 +1,7 @@
-// rtcm.js の約束（docs/CONTRACT.md 第3節）．中身ができるまでは todo．作った担当Dが印を外す
+// rtcm.js の約束（docs/CONTRACT.md 第3節）
 const { test } = require('node:test');
 const A = require('node:assert/strict');
 const R = require('../../web/rtcm.js');
-const TODO = { todo: '担当D' };
 
 /* RTCM規格書の1005の例．座標は 1114104.5999，-4850729.7108，3975521.4643．
    緯度，経度，高さは，別に書いたPythonの計算（繰り返し法）で求めた */
@@ -28,13 +27,13 @@ test('Monitorの形', () => {
   A.deepEqual([...R.fromBase64('0wAT')], [0xd3, 0, 0x13]);
   A.equal(R.title(9999), '');
 });
-test('crc24q：よく知られた検査値', TODO, () => A.equal(R.crc24q(Buffer.from('123456789')), 0xcde703));
-test('title：番号の内容', TODO, () => {
+test('crc24q：よく知られた検査値', () => A.equal(R.crc24q(Buffer.from('123456789')), 0xcde703));
+test('title：番号の内容', () => {
   A.equal(R.title(1074), 'GPS MSM4');
   A.equal(R.title(1127), 'BeiDou MSM7');
   for (const n of [1005, 1006, 1033, 1077, 1084, 1087, 1094, 1097, 1114, 1117, 1124, 1230]) A.ok(R.title(n), String(n));
 });
-test('1005の例を読む', TODO, () => {
+test('1005の例を読む', () => {
   const m = new R.Monitor();
   m.push(REF, 1000);
   A.deepEqual([m.bytes, m.frames, m.bad, m.last], [25, 1, 0, 1000]);
@@ -51,13 +50,13 @@ test('1005の例を読む', TODO, () => {
   m.reset();
   A.deepEqual([m.bytes, m.frames, m.station, m.list(1000)], [0, 0, null, []]);
 });
-test('細切れで届いても読む．番号の順に並べる', TODO, () => {
+test('細切れで届いても読む．番号の順に並べる', () => {
   const m = new R.Monitor(), all = join(frame(1084), frame(1074), REF);
   for (let i = 0; i < all.length; i += 3) m.push(all.subarray(i, i + 3), i);
   A.deepEqual([m.frames, m.bad], [3, 0]);
   A.deepEqual(m.list(100).map((x) => x.num), [1005, 1074, 1084]);
 });
-test('周期と流量', TODO, () => {
+test('周期と流量', () => {
   const m = new R.Monitor(), f = frame(1074, 94); // 100バイト
   for (let t = 0; t <= 10000; t += 1000) m.push(f, t);
   near(m.list(10000)[0].period, 1, 1e-6);
@@ -65,7 +64,7 @@ test('周期と流量', TODO, () => {
   near(m.rate(10000), 100, 21); // 直近5秒に5〜6回
   A.equal(m.rate(16000), 0);
 });
-test('止まった判定：3秒と，平均の周期の2.5倍の，長い方．止まったあとは数え直す', TODO, () => {
+test('止まった判定：3秒と，平均の周期の2.5倍の，長い方．止まったあとは数え直す', () => {
   const m = new R.Monitor(), at = (t) => { const x = m.list(t)[0]; return [x.period, x.rate]; };
   for (let t = 0; t <= 30000; t += 10000) m.push(frame(1005), t);
   A.deepEqual(at(30000 + 24999), [10, 0.1]);
@@ -76,7 +75,7 @@ test('止まった判定：3秒と，平均の周期の2.5倍の，長い方．�
   A.deepEqual(at(95000), [0.5, 0]);
   A.equal(m.list(95000)[0].n, 9);
 });
-test('壊れた枠，切れた枠，間のごみから読み直す', TODO, () => {
+test('壊れた枠，切れた枠，間のごみから読み直す', () => {
   const good = frame(1074), broken = frame(1074).map((x, i) => (i === 8 ? x ^ 1 : x));
   const m = new R.Monitor();
   m.push(join(good, broken, good), 0);
@@ -88,7 +87,7 @@ test('壊れた枠，切れた枠，間のごみから読み直す', TODO, () =>
   junk.push(join(Buffer.from('$command,MODE,response: OK*5D\r\n'), good, [0xd3, 0xff, 0xff], good), 0); // 長さの欄の異常
   A.equal(junk.frames, 2);
 });
-test('distance：水平距離', TODO, () => {
+test('distance：水平距離', () => {
   const s = { lat: 35, lon: 136, h: 500 };
   A.equal(R.distance(null, 35, 136), null);
   A.equal(R.distance(s, null, 136), null);
