@@ -516,6 +516,7 @@ config = {kind:'ntrip', host, port, mount, user, password, gga}      ggaは送�
 
 - 全部まとめて`python tools/check.py`．1つずつなら`node --test ファイル`と`python -m unittest test.test_link`の形．外部の部品を増やさない．外部のサーバーと実在のポートにつながない．
 - 1ファイルは30秒以内に終わらせる．長く待つものは，時計を渡すか，待つ秒数を縮めて早送りする．
+- 通し試験は`test/e2e/`．1つずつなら`node test/e2e/connect.js`．土台は`_kit.js`（使い方は先頭）と`_bridge.py`．本物の部品と画面をつなぎ，偽物は，pywebviewの代わりのHTTPと，窓の操作だけ．1ファイル60秒以内．同時に動かすので，ポートの番号を決め打ちしない．失敗したら，画面の写しと値を`artifacts/e2e/`に残す．
 - `--speed`で速くなるのは，擬似UM982の時計だけ．ツールの「3秒で古い」，周期の表示，配信局の間隔は実時間のまま．無音と古さの試験は`--speed 1`で行う．補正データを早送りするときは，`Caster`の`period`も倍率ぶん短くする．
 - 試験用の配信局は`test/caster.py`（担当D）．`Caster(port,mode,version,user,password,period)`をコードからも命令からも使える．形はファイルの先頭にある．最初の1行に`READY 127.0.0.1:ポート`．マウントポイントは`TEST`．基準局の座標は北緯35.3200°，東経136.2800°，楕円体高130 mで，擬似UM982から約4.1 km．
 
