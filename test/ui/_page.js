@@ -45,7 +45,8 @@ function serve(boot) {
 }
 async function open({ size = [1440, 860], scale = 1, zoom = 0, hash = '', init, arg, boot = '', hints } = {}) {
   // スクロールバーは隠さない．実際の窓では幅を取るので，隠すと字の切れを見落とす
-  const server = await serve(boot), browser = await chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'], args: zoom ? [`--force-device-scale-factor=${zoom}`, `--window-size=${size}`] : [] }), errors = [];
+  // 液晶向けの色つきの字は切る．SVGの字にだけ付き，canvasの字には付かないので，見本（SVG）と画素で比べられない
+  const server = await serve(boot), browser = await chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'], args: ['--disable-lcd-text', ...(zoom ? [`--force-device-scale-factor=${zoom}`, `--window-size=${size}`] : [])] }), errors = [];
   const page = await browser.newPage(zoom ? { viewport: null } : { viewport: { width: size[0], height: size[1] }, deviceScaleFactor: scale });
   page.setDefaultTimeout(5000);
   page.on('pageerror', (e) => errors.push(String(e)));
