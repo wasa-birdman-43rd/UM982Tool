@@ -513,7 +513,8 @@ test('baseDiff：受信機の計算値 − ツールバーの値．0.1 mmに丸�
 test('診断：しきい値の境目', () => {
   A.deepEqual(['1.0000', '1.0001'].map((hs) => row(diag(good({ hs })), 'heading').st), ['ok', 'warn']);
   const sub = (n, cn) => row(diag(rx(...sats('GPGSV', 12, 40), ...sats('GPGSVH', n, cn), GGA, HDG)), 'sub').st;
-  A.deepEqual([sub(10, 35), sub(9, 35), sub(10, 34), sub(0, 0)], ['ok', 'warn', 'warn', 'bad']);
+  A.deepEqual([sub(10, 35), sub(9, 35), sub(10, 34)], ['ok', 'warn', 'warn']);
+  A.equal(row(diag(rx(...sats('GPGSV', 12, 40), U.nmea('GPGSVH,1,1,00,1'), GGA, HDG)), 'sub').st, 'bad'); // 0機の行
   const link = (bad) => { const r = new U.Rx(); for (let i = 0; i < 300; i++) r.feed(i < bad ? 'xx' : GGA, 1000); return diag(r)[0].st; };
   A.deepEqual([link(6), link(7)], ['ok', 'warn']); // 2.0%と2.3%
 });
@@ -521,6 +522,11 @@ test('診断：古い値を使わない', () => {
   const r = good();
   r.feed(VERSION, 3500);
   A.equal(st(diag(r, { now: 4000 })), 'ok ok warn ok warn off');
+});
+test('診断：まだ届いていない項目は，衛星は4秒，ほかは3秒まで「受信待ち」．そのあと異常か注意', () => {
+  const r = rx(VERSION), at = (now) => { r.feed(VERSION, now); return st(diag(r, { now })); };
+  A.deepEqual(diag(r).slice(1, 5).map((x) => [x.st, x.text, x.note]), Array(4).fill(['off', '受信待ち', null]));
+  A.deepEqual([3999, 4000, 4999, 5000].map(at), ['ok off off off off off', 'ok off warn off warn off', 'ok off warn off warn off', 'ok bad warn bad warn off']);
 });
 test('診断：補正データの状態', () => {
   const c = (q, corr) => row(diag(rx(gga('055234.00', q)), { corr }), 'corr').st;

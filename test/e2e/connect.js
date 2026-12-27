@@ -56,7 +56,8 @@ suite(() => {
     await ui.page.locator('#base').fill('50');
     await ui.connect(board);
     const steady = await ui.watchFake();
-    await ui.until('はじめの診断', ui.states, OK);
+    // GPGSVは1秒おき．届くまでの間も，正常な基板を異常や注意と言わない
+    await ui.until('はじめの診断', ui.states, (now) => { A.ok(now.every((s) => s === '正常' || s === '—'), String(now)); return now.join() === OK.join(); });
 
     let v = await become(ui, 'WEAK', ['正常', '正常', '正常', '注意', '注意', '—']);
     A.match(v[3], /^\d+ 機　(?:[12]\d|3[0-4]) dB-Hz$/); // 35未満

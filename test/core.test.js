@@ -442,6 +442,33 @@ test('診断：終わったログは「再生終了」．異常にせず，残�
   A.equal(U.diagnose(r,{now:t,state:'closed',ended:false})[0].text,'未接続');
 });
 
+/* 通しで見つけた：つなぐたびに，GSVが届くまでの最大1秒「主アンテナ：衛星なし」（異常）と出ていた */
+test('診断：受信が始まってから，まだ1度も届いていない項目は「受信待ち」．届いたら，すぐ判定する',()=>{
+  const at=(r,now)=>U.diagnose(r,{now,state:'open'}).map((x)=>`${x.st} ${x.text}`.trim()),wait='off 受信待ち';
+  const alive=(r,t)=>r.feed(nmeaOf('GNRMC,030000.00,A,,,,,1.0,,271226,,,A,V'),t); // 通信だけを正常にしておく
+  const sats=(name,n)=>nmeaOf(n?`${name},1,1,01,05,45,100,${n},1`:`${name},1,1,00,1`);
+  const r=new U.Rx();alive(r,1000);
+  A.deepEqual(at(r,1100),['ok 0 / 1',wait,wait,wait,wait,'off']);
+  r.feed(sats('GPGSV',0),1200);r.feed(gga('030000.20',{q:0}),1200); // 主アンテナが未接続のときも，衛星0機の行は届く
+  A.deepEqual(at(r,1200),['ok 0 / 3','bad 衛星なし','bad 測位なし',wait,wait,'off']);
+  alive(r,3900);
+  A.deepEqual(at(r,3999).slice(3),[wait,wait,'off']);
+  A.deepEqual(at(r,4000).slice(3),[wait,'warn UNIHEADINGAなし','off']); // 3秒待っても届かない
+  A.deepEqual([at(r,4999)[3],at(r,5000)[3]],[wait,'bad 衛星なし']); // 衛星は4秒
+});
+test('診断：3秒以上途切れて戻ったときも，前の値が古いだけなら「受信待ち」にする',()=>{
+  const r=new U.Rx(),all=[nmeaOf('GPGSV,1,1,01,05,45,100,45,1'),nmeaOf('GPGSVH,1,1,01,05,45,100,45,1'),gga('030000.00'),heading(18000)],state=(now)=>U.diagnose(r,{now,state:'open'}).map((x)=>x.st).join(' ');
+  all.forEach((l)=>r.feed(l,1000));
+  A.equal(state(1000),'ok warn ok warn ok off'); // 1機
+  A.equal(state(4000),'bad off off off off off');
+  r.feed(gga('030009.00'),10000);
+  A.equal(state(10000),'ok off ok off off off');
+  all.forEach((l)=>r.feed(l,10100));
+  A.equal(state(10100),'ok warn ok warn ok off');
+  r.feed(gga('030002.00'),12000);r.feed(gga('030004.00'),14000);r.feed(gga('030004.10'),14100); // 途切れずに，ほかだけが止まったら，待たない
+  A.equal(state(14100),'ok bad ok bad warn off');
+});
+
 /* ======== 角度と位置 ======== */
 test('方位の0°と360°：0以上360未満にそろえる',()=>{
   const h=(v)=>feed(heading(18000,{hdg:v})).hdg;

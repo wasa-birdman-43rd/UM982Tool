@@ -318,7 +318,7 @@ class Rx {
     this.reset();
   }
   reset() {
-    Object.assign(this, { last: null, gga: null, rmc: null, gst: null, hdg: null, agc: null, jam: null, ver: null, port: null,
+    Object.assign(this, { last: null, _from: null, gga: null, rmc: null, gst: null, hdg: null, agc: null, jam: null, ver: null, port: null,
       msgs: Object.create(null), cfg: {}, replies: [], _raw: [], _rows: [], _rowT: [], _sats: { m: new Map(), s: new Map() }, _list: null, _clocks: [], _types: new Map() });
     this.clear();
   }
@@ -345,6 +345,7 @@ class Rx {
     for (const p of parts) {
       this.note(p.kind, p.text, t);
       if (p.kind === 'er') { broken = 1; continue; }
+      if (this.last === null || t - this.last >= STALE) this._from = t; // 受信が始まった，または途切れて戻った時刻
       this.last = t;
       name = p.name;
       if (p.kind === 'rs') this._reply(p, t);
@@ -622,8 +623,11 @@ function diagnose(rx, { now, state, since = null, base = null, corr = null, ende
   if (br > TH.bad) add('link', 'warn', `文字化け ${(br * 100).toFixed(1)}%`, '通信速度，ケーブル，出力の量', '文字化け');
   else add('link', 'ok', `${rx.bad} / ${rx.lines}`);
 
+  // 受信が始まったばかりで，まだ届いていない項目は，悪いと言わない
+  const soon = (ms) => now - rx._from < ms, wait = (key) => add(key, 'off', '受信待ち');
   const antenna = (key, ant, cmd) => {
     const n = rx.live(ant, now).length, v = rx.avg(ant, now), name = TITLES[key];
+    if (!n && soon(SAT_STALE) && !Object.entries(rx.msgs).some(([m, x]) => m.endsWith(cmd.slice(2)) && x.last >= rx._from)) return wait(key);
     if (!n) return add(key, 'bad', '衛星なし', `${name}の接続，給電，${cmd}の出力`, '衛星なし');
     const text = `${n} 機　${v.toFixed(0)} dB-Hz`, fix = `${name}の接続，上空の見通し`;
     if (v < TH.cn) add(key, 'warn', text, fix, '受信が弱い');
@@ -632,13 +636,15 @@ function diagnose(rx, { now, state, since = null, base = null, corr = null, ende
   };
   antenna('main', 'm', 'GPGSV');
   const g = rx.fresh(rx.gga, now);
-  if (!g) add('fix', 'warn', 'GGAなし', '基本の出力', 'GGAなし');
+  if (!g && soon(STALE)) wait('fix');
+  else if (!g) add('fix', 'warn', 'GGAなし', '基本の出力', 'GGAなし');
   else if (!g.q) add('fix', 'bad', '測位なし', '主アンテナの接続，上空の見通し', '測位なし');
   else add('fix', 'ok', QUAL[g.q]);
   antenna('sub', 's', 'GPGSVH');
 
   const h = rx.fresh(rx.hdg, now), gap = baseDiff(h, base);
-  if (!h) add('heading', 'warn', 'UNIHEADINGAなし', '基本の出力', 'UNIHEADINGAなし');
+  if (!h && soon(STALE)) wait('heading');
+  else if (!h) add('heading', 'warn', 'UNIHEADINGAなし', '基本の出力', 'UNIHEADINGAなし');
   else if (!h.ok) add('heading', 'bad', h.sol === 'INSUFFICIENT_OBS' ? '解なし　観測不足' : '解なし', '副アンテナの接続，上空の見通し', '解なし');
   else if (gap && gap.over) add('heading', 'warn', `基線長 ${gap.diff > 0 ? '+' : ''}${(gap.diff * 100).toFixed(1)} cm`, '巻尺の値，両アンテナの受信', '基線長の差');
   else if (h.hs > TH.hs) add('heading', 'warn', `σ ${h.hs.toFixed(2)}°`, '両アンテナの受信，基線長の設定', 'σが大きい');
