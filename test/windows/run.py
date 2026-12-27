@@ -119,6 +119,9 @@ def main(argv):
             failed += [[f'{result.name}：{name}', body] for name, body in failures(result.out)] or [[result.name, check.digest(result.out, ROOM)]]
         elif not result.tests:  # 1件も動かずに終わったもの
             failed.append([result.name, f'試験が1件もない\n{result.out}'])
+    photos = sorted((ROOT / 'artifacts' / 'windows').glob('*.png'))
+    if not failed and (faults := [f'{path.name}：{fault}' for path in photos if (fault := check.image_fault(path))]):
+        failed.append(['画像', '\n'.join(faults)])
     for name, body in failed[:8]:  # 注釈は，1段に10件まで
         check.annotate('error', name, cut(body))
     if len(failed) > 8:
@@ -127,8 +130,9 @@ def main(argv):
     done = [f'{result.name}　{"，".join(passes(result.out))}' for result in results]
     values = [f'{one["file"]}　{one["title"]}：{one["value"]}' for one in measured]
     seconds = f'{time.monotonic() - started:.0f}秒'
-    print('\n'.join(['通った場面', *done, '測った値', *values, f'消した記録：{made}']))
-    for number, page in enumerate(pages([f'全部で{seconds}', '通った場面', *done, '測った値', *values, f'消した記録 {len(made)}件']), 1):
+    lines = [f'全部で{seconds}', '通った場面', *done, '測った値', *values, f'画像 {len(photos)}枚　消した記録 {len(made)}件']
+    print('\n'.join([*lines, *made]))
+    for number, page in enumerate(pages(lines), 1):
         if number <= 9:
             check.annotate('notice', f'Windowsの画面の試験 {number}', page)
     print(f'失敗 {len(failed)}件（{seconds}）' if failed else f'合格（{seconds}）')

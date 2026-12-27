@@ -204,6 +204,8 @@ if os.name == 'nt':
         (user32, 'ShowWindowAsync', w.BOOL, w.HWND, ctypes.c_int),
         (user32, 'PostMessageW', w.BOOL, w.HWND, w.UINT, w.WPARAM, w.LPARAM),
         (user32, 'SendInput', w.UINT, w.UINT, P, ctypes.c_int),
+        (user32, 'SetCursorPos', w.BOOL, ctypes.c_int, ctypes.c_int),
+        (user32, 'mouse_event', None, w.DWORD, w.DWORD, w.DWORD, w.DWORD, SIZE),
         (user32, 'PrintWindow', w.BOOL, w.HWND, w.HDC, w.UINT),
         (user32, 'GetDC', w.HDC, w.HWND),
         (user32, 'ReleaseDC', ctypes.c_int, w.HWND, w.HDC),
@@ -356,7 +358,7 @@ if os.name == 'nt':
             user32.AttachThreadInput(here, there, False)
             return user32.GetForegroundWindow() == hwnd
 
-        # ---- キー．一番前の窓に届く ----
+        # ---- キーとマウス．キーは，一番前の窓に届く ----
 
         def _send(self, keys):
             events = (Input * len(keys))(*(Input(1, Key(vk, scan, flags, 0, 0)) for vk, scan, flags in keys))
@@ -373,6 +375,14 @@ if os.name == 'nt':
             data = text.encode('utf-16-le')
             units = struct.unpack(f'<{len(data) // 2}H', data)
             self._send([(0, unit, flags) for unit in units for flags in (4, 6)])  # KEYEVENTF_UNICODE，離すとき
+
+        def click(self, x, y, hwnd=None):
+            """窓の内側の1点を，本物のマウスで押す．"""
+            at = w.POINT(x, y)
+            user32.ClientToScreen(hwnd or self._main(), ctypes.byref(at))
+            user32.SetCursorPos(at.x, at.y)
+            for flags in (2, 4):  # 左を押す，離す
+                user32.mouse_event(flags, 0, 0, 0, 0)
 
         # ---- 本物の画面の画素 ----
 

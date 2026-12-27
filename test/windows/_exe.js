@@ -12,7 +12,7 @@
    動かし方    python test/windows/run.py dist/UM982Tool.exe          全部．Actionsでは注釈に出す
                python test/windows/run.py dist/UM982Tool.exe connect  test/windows/connect.js だけ
    ほかと同時に動かすと値が変わる場面（時間，メモリ，キーと一番前の窓）は，名前の終わりを .alone.js にする．ほかが終わってから，1つずつ動く．
-   場面は90秒×2まで．長いものは scene の設定に limit:ミリ秒 を足す．
+   場面は180秒まで．長いものは scene の設定に limit:ミリ秒 を足す．
 
    ==== exeの起動のしかた ====
    1. 場面ごとに，日本語と空白の入ったフォルダ（exe.root）を作る
@@ -48,7 +48,7 @@
      exe.memory()     その全部の，自分だけが使っている量（プライベート バイト）の合計[バイト]．共有の分を二重に数えない
      exe.root  exe.appdata  exe.temp  exe.documents  exe.logs（ドキュメント\UM982Tool）
      exe.win(名前, …)  _win.py の関数．processes() windows(every) children(hwnd) front() minimize() restore() maximize() activate() close()
-                      press('Ctrl+L') write('文字') pixel(x,y) picture(場所, screen)．hwndを省くと，ツールの窓
+                      press('Ctrl+L') write('文字') click(x,y) pixel(x,y) picture(場所, screen)．hwndを省くと，ツールの窓
      exe.quit()       ×で閉じる．プロセスが終わるまでのmsを返す．15秒で終わらなければ失敗
      exe.kill()       強制終了
      exe.start()      同じ設定でもう一度起動する．画面が出るまでのmsを返す．前回のポートが擬似UM982なら，一覧に足してから画面を1回読み直す（起動の直後は，まだ足せていないため）
@@ -57,7 +57,7 @@
      exe.focus(偽)    ほかの窓が前にあっても，画面を「見えていて，フォーカスがある」ことにするのをやめる．ふだんは真（場面を同時に動かすため）
      exe.session      CDPを直接使う口．exe.session.send('Emulation.setDeviceMetricsOverride', {…}) など
      exe.note(題, 値)  測った値．run.py が最後の注釈にまとめる
-     exe.photo(名前)   画面の画像を artifacts/windows/ に残す
+     exe.photo(名前)   画面の画像を artifacts/windows/ に残す．1色しかなければ，run.py が失敗にする
 
    注意：最小化したときの間引きを測るときは，測る仕掛けをページに入れてから detach() し，終わったら attach() して読む．
          つながっている間は，exe.focus(true) でなくても，ブラウザが間引きをゆるめることがある．
