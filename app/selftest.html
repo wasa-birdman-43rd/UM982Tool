@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>UM982Tool</title>
+</head>
+<body>
+<p id="result">—</p>
+<script>
+// --selftest のときだけ使うページ．外部へはつながない．
+// 画面のJS → js_api → Python → 画面 の往復を50回行い，結果をPythonへ渡す．
+window.addEventListener('pywebviewready', async () => {
+  const api = window.pywebview.api;
+  const page = {count: 0, ms: [], error: null};
+  // 引用符，改行，日本語，絵文字，制御文字が，往復で変わらないこと
+  const text = '方位 12.5° \'"\\ %s {} <\/script>\r\n$GNGGA,,*00 \u0001\u2028\u{1F6F0}';
+  try {
+    for (let i = 0; i < 50; i++) {
+      const t = performance.now();
+      const back = await api.echo({i, text, list: [null, true, -0.5]});
+      page.ms.push(performance.now() - t);
+      if (JSON.stringify(back) !== JSON.stringify({i, text, list: [null, true, -0.5]})) {
+        throw new Error('往復で中身が変わった：' + JSON.stringify(back));
+      }
+      page.count++;
+    }
+    document.getElementById('result').textContent = '往復 ' + page.count;
+  } catch (e) {
+    page.error = String(e && e.message || e);
+  }
+  page.scale = window.devicePixelRatio;
+  page.inner = [window.innerWidth, window.innerHeight];
+  page.screen = [window.screen.width, window.screen.height];
+  page.agent = navigator.userAgent;
+  await api.finish(page);
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,449 @@
+"""擬似UM982の約束（docs/CONTRACT.md 第11節）．作った担当Cが expectedFailure の印を外す．
+
+test/host/sim_host.cpp をコンパイルして動かし，127.0.0.1か擬似端末でつなぐ．
+検査の値，RTCM，時刻は，本体とは別にここで計算する．
+"""
+
+import math
+import os
+import re
+import socket
+import subprocess
+import sys
+import time
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT), str(ROOT / 'tools')]
+import check  # noqa: E402
+
+
+def program():
+    source = ROOT / 'test' / 'host' / 'sim_host.cpp'
+    if not source.is_file():
+        raise AssertionError('sim_host.cpp がまだない')
+    built = check.compile_host(source)
+    if not built.ok:
+        raise AssertionError(built.out)
+    return [str(check.host_program(source))]
+
+
+def xor(text):
+    value = 0
+    for char in text:
+        value ^= ord(char)
+    return f'{value:02X}'
+
+
+def crc32(text):  # 多項式0xEDB88320，初期値0，最後の反転なし
+    crc = 0
+    for char in text:
+        crc ^= ord(char)
+        for _ in range(8):
+            crc = crc >> 1 ^ (0xEDB88320 if crc & 1 else 0)
+    return f'{crc:08x}'
+
+
+def reply(text):  # 命令への返事．先頭の文字も含める
+    return f'{text}*{xor(text)}'
+
+
+def rtcm(number, payload=b''):
+    body = bytes([number >> 4, (number & 15) << 4]) + payload
+    data = b'\xd3' + len(body).to_bytes(2, 'big') + body
+    crc = 0
+    for byte in data:
+        crc ^= byte << 16
+        for _ in range(8):
+            crc = (crc << 1) ^ (0x1864CFB if crc & 0x800000 else 0)
+    return data + (crc & 0xFFFFFF).to_bytes(3, 'big')
+
+
+STATION = bytes.fromhex('D300133ED7D30202980EDEEF34B4BD62AC0941986F33360B98')  # 1005の例．番号2003
+
+
+class Sim:
+    """動かした擬似UM982と，そこへの1本の接続．"""
+
+    def __init__(self, test, *options, speed=1, port=0):
+        self.speed = speed
+        self._process = subprocess.Popen(
+            [*program(), '--tcp', str(port), '--speed', str(speed), *options],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        )
+        test.addCleanup(self.close)
+        ready = self._process.stdout.readline()
+        found = re.fullmatch(r'READY socket://127\.0\.0\.1:(\d+)\n', ready)
+        if not found:
+            raise AssertionError(ready)
+        self.port = int(found[1])
+        self.connect()
+
+    def connect(self):
+        if hasattr(self, '_line'):
+            self._line.close()
+        self._line = socket.create_connection(('127.0.0.1', self.port), 5)
+        self._rest = b''
+
+    def type(self, text):
+        """入れ物の標準入力に1行書く．"""
+        self._process.stdin.write(text + '\n')
+        self._process.stdin.flush()
+
+    def close(self):
+        if hasattr(self, '_line'):
+            self._line.close()
+        self._process.kill()
+        self._process.wait()
+        self._process.stdin.close()
+        self._process.stdout.close()
+
+    def send(self, data):
+        self._line.sendall(data if isinstance(data, bytes) else (data + '\r\n').encode())
+
+    def read(self, seconds, stop=None):
+        """擬似UM982の時計でseconds秒ぶんの行．stop(行)が真になったら，そこでやめる．"""
+        lines, end = [], time.monotonic() + seconds / self.speed
+        while (left := end - time.monotonic()) > 0:
+            self._line.settimeout(max(left, 0.001))
+            try:
+                part = self._line.recv(65536)
+            except TimeoutError:
+                break
+            if not part:
+                raise AssertionError('切れた')
+            *whole, self._rest = (self._rest + part).split(b'\n')
+            for raw in whole:
+                line = raw.decode('latin-1').rstrip('\r')
+                lines.append(line)
+                if stop and stop(line):
+                    return lines
+        return lines
+
+    def ask(self, command, seconds=1):
+        """命令を送り，その返事の行（$commandから先）を返す．周期の出力は混ざらない前提．"""
+        self.send(command)
+        return self.read(seconds)
+
+
+def fields(line):
+    return line[1 : line.rindex('*')].split(';')[-1].split(',')
+
+
+def only(lines, name):
+    return [line for line in lines if re.match(rf'[$#]\w*{name},', line)]
+
+
+def strength(lines, name):
+    """衛星ごとの受信強度．同じ衛星は後の値．"""
+    out = {}
+    for line in only(lines, name):
+        f = fields(line)[1:]
+        system = line[1:3]
+        for i in range(3, len(f) - 1, 4):
+            out[system + f[i]] = int(f[i + 3] or 0)
+    return out
+
+
+class FakeTest(unittest.TestCase):
+    def assertAllValid(self, lines):
+        self.assertTrue(lines)
+        for line in lines:
+            body, _, sum_ = line.rpartition('*')
+            if re.match(r'\$(command|CONFIG|devicename),|#MODE,', line):
+                self.assertEqual(sum_, xor(body), line)
+            elif line[0] == '$':
+                self.assertEqual(sum_, xor(body[1:]), line)
+            else:
+                self.assertEqual(sum_, crc32(body[1:]), line)
+
+    @unittest.expectedFailure
+    def test_silent_until_asked(self):
+        sim = Sim(self, speed=20)
+        self.assertEqual(sim.read(3), [])
+        self.assertEqual(sim.ask('UNLOG'), [reply('$command,UNLOG,response: OK')])
+
+    @unittest.expectedFailure
+    def test_replies(self):
+        sim = Sim(self, speed=20)
+        lines = sim.ask('MODE')
+        self.assertEqual(lines[0], '$command,MODE,response: OK*5D')
+        self.assertRegex(lines[1], r'^#MODE,\d+,GPS,FINE,\d+,\d+,\d+,\d+,18,\d+;MODE ROVER SURVEY,\*[0-9A-F]{2}$')
+        self.assertAllValid(lines)
+        self.assertEqual(
+            sim.ask('badResponse'), ['$command,badResponse,response: PARSING FAILD NO MATCHING FUNC  BADRESPONSE*40']
+        )
+        lines = sim.ask('config')
+        self.assertEqual(lines[0], '$command,config,response: OK*54')
+        self.assertIn('$CONFIG,COM1,CONFIG COM1 115200*23', lines)
+        self.assertAllValid(lines)
+        self.assertEqual({fields(line)[1] for line in lines[1:]}, {'COM1', 'COM2', 'COM3', 'SIGNALGROUP', 'HEADING'})
+
+    @unittest.expectedFailure
+    def test_version(self):
+        sim = Sim(self, speed=20)
+        for command in ('VERSIONA', 'VERSION'):
+            lines = sim.ask(command)
+            self.assertAllValid(lines)
+            self.assertTrue(lines[1].startswith(f'#{command},'), lines)
+            self.assertEqual(fields(lines[1])[:2], ['UM982', 'SIM-ESP32'])
+
+    @unittest.expectedFailure
+    def test_settings_are_remembered(self):
+        sim = Sim(self, speed=20)
+        for command in ('CONFIG HEADING LENGTH 50 2', 'config heading offset 90 -1.5', 'MODE ROVER UAV', 'GPGGA 0.2', 'GNRMC COM1 1'):
+            self.assertIn(reply(f'$command,{command},response: OK'), sim.ask(command, 2))
+        sim.send('CONFIG')
+        text = '\n'.join(sim.read(2))
+        self.assertIn(reply('$CONFIG,HEADING,CONFIG HEADING LENGTH 50 2'), text)
+        self.assertRegex(text, r'\$CONFIG,HEADING,CONFIG HEADING OFFSET 90(\.0+)? -1\.50*\*')
+        sim.send('MODE')
+        self.assertIn(';MODE ROVER UAV,*', '\n'.join(sim.read(2)))
+        lines = [line for line in sim.ask('UNILOGLIST', 2) if not re.match(r'\$G', line)]
+        self.assertEqual(lines[0], reply('$command,UNILOGLIST,response: OK'))
+        self.assertRegex(lines[1], r'^#UNILOGLIST,.*;$')
+        self.assertEqual(lines[2], '2')
+        self.assertEqual(lines[3], 'GPGGA COM1 0.2')
+        self.assertRegex(lines[4], r'^G[PN]RMC COM1 1$')
+
+    @unittest.expectedFailure
+    def test_output_times(self):
+        sim = Sim(self, speed=20)
+        for command in ('GPGGA 0.2', 'UNIHEADINGA 0.05', 'GPRMC 1', 'GPGST 1', 'AGCA 1', 'FREQJAMSTATUSA 1', 'GPGSV 1', 'GPGSVH 1'):
+            sim.send(command)
+        sim.read(3)
+        lines = sim.read(20)[1:]
+        self.assertAllValid(lines)
+        header = [line.split(',') for line in only(lines, 'UNIHEADINGA')]
+        ms = [int(h[5]) for h in header]
+        self.assertGreater(len(ms), 300)
+        self.assertEqual({b - a for a, b in zip(ms, ms[1:])}, {50})  # 1つも抜けない
+        utc = [fields(line)[1] for line in only(lines, 'GGA')]
+        seconds = [int(u[:2]) * 3600 + int(u[2:4]) * 60 + float(u[4:]) for u in utc]
+        self.assertEqual({round(b - a, 2) % 86400 for a, b in zip(seconds, seconds[1:])}, {0.2})
+        # ヘッダはGPS時刻，NMEAはUTC．うるう秒18秒の差
+        self.assertTrue(set(round((m / 1000 - 18) % 86400, 2) for m in ms) & {round(s, 2) for s in seconds})
+        for name in ('RMC', 'GST', 'AGCA', 'FREQJAMSTATUSA', 'GPGSV', 'GPGSVH', 'GLGSV', 'GAGSV', 'GBGSV', 'GQGSV'):
+            self.assertTrue(only(lines, name), name)
+        jam = fields(only(lines, 'FREQJAMSTATUSA')[0])  # 測位の種類，L1の強さと判定，L2，L5，予備
+        self.assertEqual(len(jam), 9)
+        self.assertRegex(jam[0], r'^[A-Z]\w+$')
+        self.assertTrue(all(0 < int(jam[i]) <= 255 for i in (1, 3, 5)), jam)
+        self.assertEqual({jam[i] for i in (2, 4, 6, 7, 8)}, {'0'})
+        gain = [int(x) for x in fields(only(lines, 'AGCA')[0])]  # 主L1，L2，L5，予約2つ，副も同じ
+        self.assertEqual((len(gain), {gain[i] for i in (3, 4, 8, 9)}), (10, {-1}))
+        self.assertTrue(all(0 <= gain[i] <= 119 for i in (0, 1, 2, 5, 6, 7)), gain)
+        sim.send('UNLOG UNIHEADINGA')
+        sim.read(2)
+        self.assertEqual(only(sim.read(3), 'UNIHEADINGA'), [])
+        sim.send('UNLOG')
+        sim.read(2)
+        self.assertEqual(sim.read(3), [])
+
+    @unittest.expectedFailure
+    def test_heading_offset(self):
+        sim = Sim(self, speed=5)
+        sim.send('UNIHEADINGA 0.1')
+        before = fields(only(sim.read(2), 'UNIHEADINGA')[-1])
+        sim.send('CONFIG HEADING OFFSET 90 40')
+        after = fields(only(sim.read(1), 'UNIHEADINGA')[-1])
+        self.assertAlmostEqual((float(after[3]) - float(before[3])) % 360, 90, delta=8)
+        self.assertAlmostEqual(float(after[4]) - float(before[4]), 40, delta=8)
+        self.assertAlmostEqual(float(before[2]), 0.5, delta=0.02)
+
+    @unittest.expectedFailure
+    def test_save_and_reset(self):
+        sim = Sim(self, speed=20)
+        sim.send('GPGGA 1')
+        sim.send('SAVECONFIG')
+        sim.send('GPGST 1')
+        sim.read(3)
+        sim.send('RESET')
+        sim.read(1, lambda line: 'RESET,response' in line)
+        sim.send('MODE')  # 再起動の間に届いた命令は捨てる
+        lines = sim.read(8)
+        self.assertEqual(lines[0], reply('$devicename,COM1'))
+        self.assertTrue(only(lines, 'GGA'))
+        self.assertEqual(only(lines, 'GST'), [])
+        self.assertFalse([line for line in lines if 'MODE' in line])
+        sim.send('CONFIG HEADING OFFSET 45 0')
+        sim.send('CONFIG SIGNALGROUP 4 5')  # 変わったら，保存して再起動する
+        self.assertIn(reply('$devicename,COM1'), sim.read(8))
+        sim.send('CONFIG')
+        text = '\n'.join(sim.read(2))
+        self.assertIn(reply('$CONFIG,SIGNALGROUP,CONFIG SIGNALGROUP 4 5'), text)
+        self.assertIn('OFFSET 45', text)
+        sim.send('FRESET')
+        sim.read(4)
+        self.assertEqual(sim.read(4), [])
+        self.assertIn(reply('$CONFIG,SIGNALGROUP,CONFIG SIGNALGROUP 3 6'), sim.ask('CONFIG'))
+
+    @unittest.expectedFailure
+    def test_states(self):
+        sim = Sim(self, speed=20)
+        for command in ('GPGGA 1', 'UNIHEADINGA 0.1', 'GPGSV 1', 'GPGSVH 1'):
+            sim.send(command)
+
+        def state(name):
+            sim.send(f'SIM {name}')
+            sim.read(3)
+            lines = sim.read(6)[1:]
+            heading = fields(only(lines, 'UNIHEADINGA')[-1])
+            main, sub = strength(lines, 'GSV'), strength(lines, 'GSVH')
+            return lines, heading, list(main.values()), list(sub.values()), fields(only(lines, 'GGA')[-1])[6]
+
+        for name in ('OK', 'WEAK', 'NOSLAVE', 'NOANT'):
+            with self.subTest(name=name):
+                lines, heading, main, sub, q = state(name)
+                self.assertAllValid(lines)
+                self.assertEqual(q, '0' if name == 'NOANT' else '1')
+                if name == 'NOANT':
+                    self.assertEqual(main, [])
+                else:
+                    self.assertGreaterEqual(len(main), 10)
+                    self.assertGreaterEqual(sum(main) / len(main), 35)
+                if name == 'NOSLAVE':
+                    self.assertEqual(sub, [])
+                elif name == 'WEAK':
+                    self.assertTrue(sub and sum(sub) / len(sub) < 35)
+                    self.assertGreater(abs(float(heading[2]) - 0.5), 0.03)
+                    self.assertGreater(float(heading[6]), 1.0)
+                else:
+                    self.assertGreaterEqual(len(sub), 10)
+                    self.assertGreaterEqual(sum(sub) / len(sub), 35)
+                if name in ('NOSLAVE', 'NOANT'):
+                    self.assertEqual(heading[:5], ['INSUFFICIENT_OBS', 'NONE', '0.0000', '0.0000', '0.0000'])
+                else:
+                    self.assertEqual(heading[0], 'SOL_COMPUTED')
+                if name == 'OK':
+                    self.assertLess(abs(float(heading[2]) - 0.5), 0.02)
+                    self.assertTrue(0 < float(heading[6]) <= 1.0)
+
+    @unittest.expectedFailure
+    def test_cut_mute_garbage(self):
+        sim = Sim(self, speed=20)
+        sim.send('UNIHEADINGA 0.1')
+        before = sim.read(2)
+        sim.send('SIM CUT')
+        sim.read(1)
+        sim.send('VERSIONA')  # 黙っている間は返事もしない
+        lines = before[-5:] + sim.read(11)
+        self.assertEqual(only(lines, 'VERSIONA'), [])
+        ms = [int(line.split(',')[5]) for line in only(lines, 'UNIHEADINGA')]
+        self.assertAlmostEqual(max(b - a for a, b in zip(ms, ms[1:])), 5000, delta=400)
+        sim.send('SIM MUTE')
+        sim.read(2)
+        for command in ('VERSIONA', 'SIM WEAK', 'UNLOG'):
+            self.assertEqual(sim.ask(command), [])
+        sim.send('SIM OK')
+        self.assertTrue(only(sim.read(3), 'UNIHEADINGA'))
+        sim.send('SIM GARBAGE')
+        sim.read(2)
+        lines = sim.read(20)
+        good = sum(crc32(line[1:-9]) == line[-8:] for line in lines)
+        self.assertGreater(len(lines), 100)
+        self.assertLess(good, len(lines) * 0.2)  # 約180文字のうち3%が化けるので，ほとんどの行が壊れる
+        sim.send('UNLOG')
+        sim.read(2)
+        for _ in range(5):  # 命令への返事と版の行は化けさせない
+            lines = sim.ask('VERSIONA')
+            self.assertAllValid(lines)
+            self.assertEqual(len(lines), 2)
+        self.assertTrue(any('PARSING FAILD' in line for line in Sim(self, speed=20).ask('SIM NAI')))
+
+    @unittest.expectedFailure
+    def test_rtcm_makes_float_then_fix(self):
+        sim = Sim(self, speed=10)
+        sim.send('GPGGA 0.2')
+
+        def feed(seconds, data):
+            """1秒ごとにdataを送り，その間の (解，古さ，基準局ID) を返す．"""
+            seen = []
+            for _ in range(seconds):
+                sim.send(data)
+                seen += [(f[6], f[13], f[14]) for f in map(fields, only(sim.read(1), 'GGA'))]
+            return seen
+
+        bad = bytearray(rtcm(1074, bytes(40)))
+        bad[10] ^= 1
+        self.assertEqual({q for q, _, _ in feed(8, bytes(bad))}, {'1'})  # CRCが合わなければ数えない
+        seen = feed(14, STATION[:4] + STATION + rtcm(1074, bytes(40)))
+        order = [q for i, (q, _, _) in enumerate(seen) if i == 0 or seen[i - 1][0] != q]
+        self.assertEqual(order, ['1', '5', '4'])
+        self.assertAlmostEqual(sum(q == '1' for q, _, _ in seen) / 5, 5, delta=1.5)
+        self.assertAlmostEqual(sum(q == '5' for q, _, _ in seen) / 5, 5, delta=1.5)
+        _, age, station = seen[-1]
+        self.assertEqual(station, '2003')
+        self.assertLess(float(age), 3)
+        after = [fields(line)[6] for line in only(sim.read(14), 'GGA')]
+        self.assertEqual((after[0], after[-1]), ('4', '1'))
+        self.assertTrue(math.isclose(after.count('4') / 5, 10, abs_tol=2), after.count('4'))
+
+    @unittest.expectedFailure
+    def test_command_after_a_broken_frame(self):
+        sim = Sim(self, speed=5)
+        for broken in (rtcm(1074, bytes(300))[:200], STATION[:10], b'\xd3\xff\xff', b'\x00\xd3', b'\x80\x91Z\xff'):
+            with self.subTest(broken=broken[:4]):
+                sim.send(broken)
+                sim.read(0.6)  # 続きが来ないまま0.2秒を過ぎた
+                sim.send('MODE')
+                self.assertIn('$command,MODE,response: OK*5D', sim.read(1))
+        self.assertEqual(sim.ask(''), [])  # 空の行には何も返さない
+
+    @unittest.expectedFailure
+    def test_unplug_and_plug(self):
+        sim = Sim(self)
+        sim.send('GPGGA 0.2')
+        self.assertTrue(only(sim.read(1), 'GGA'))
+        sim.type('drop 1')
+        with self.assertRaises((AssertionError, ConnectionError)):
+            sim.read(3)
+        with self.assertRaises(ConnectionError):
+            sim.connect()
+        time.sleep(1.2)
+        sim.connect()
+        self.assertTrue(only(sim.read(1), 'GGA'))  # 電源は切れていないので，頼んだ出力は続いている
+        sim.close()
+        again = Sim(self, port=sim.port)  # 同じ番号ですぐ起動し直せる
+        self.assertEqual(again.port, sim.port)
+
+    if os.name == 'posix':
+
+        @unittest.expectedFailure
+        def test_baud(self):
+            import termios
+            import tty
+
+            process = subprocess.Popen(
+                [*program(), '--pty', '--speed', '5'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True
+            )
+            self.addCleanup(process.stdout.close)
+            self.addCleanup(process.wait)
+            self.addCleanup(process.kill)
+            path = re.fullmatch(r'READY (/dev/\S+)\n', process.stdout.readline())[1]
+            port = os.open(path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+            self.addCleanup(os.close, port)
+            tty.setraw(port)
+
+            def ask(command, speed):
+                mode = termios.tcgetattr(port)
+                mode[4] = mode[5] = speed
+                termios.tcsetattr(port, termios.TCSANOW, mode)
+                time.sleep(0.1)
+                os.write(port, command)
+                time.sleep(0.3)
+                try:
+                    return os.read(port, 4096)
+                except BlockingIOError:
+                    return b''
+
+            self.assertIn(b'MODE,response: OK*5D', ask(b'MODE\r\n', termios.B115200))
+            self.assertNotIn(b'response', ask(b'MODE\r\n', termios.B230400))
+            self.assertIn(b'response: OK', ask(b'\r\nCONFIG COM1 230400\r\n', termios.B115200))
+            self.assertIn(b'MODE,response: OK*5D', ask(b'MODE\r\n', termios.B230400))
+            self.assertNotIn(b'response', ask(b'MODE\r\n', termios.B115200))
+
+
+if __name__ == '__main__':
+    unittest.main()
