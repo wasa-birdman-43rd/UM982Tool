@@ -331,8 +331,8 @@ class _Answer:
         name = rb'[A-Za-z][A-Za-z0-9-]*'
         if found := re.match(rb'\r?\n', self._rest):
             self._step = self._raw
-        elif not (found := re.match(name + rb':[\t -~]*\r?\n', self._rest)):
-            if len(self._rest) < LINE and re.fullmatch(rb'\r?|' + name + rb'(:[\t -~]*\r?)?', self._rest):
+        elif not (found := re.match(name + rb':[^\r\n]*\r?\n', self._rest)):
+            if len(self._rest) < LINE and re.fullmatch(rb'\r?|' + name + rb'(:[^\r\n]*\r?)?', self._rest):
                 return False  # まだどちらか分からない
             self._step = self._raw
             return True
@@ -663,10 +663,11 @@ class Corr:
                 body = answer.feed(data)
             elif data is not None:
                 raise _Lost(f'{source.name}が切れました．再接続待ち')
-            elif time.monotonic() - heard >= self.SILENCE:
-                why = '位置（GGA）の取得待ち' if source.gga and not positioned else '再接続待ち'
-                raise _Lost(f'{source.name}から{self.SILENCE:g}秒データなし．{why}')
-            run.flush(HOLD)
+            else:  # 何も届いていないときだけ見る．こちらが遅れて，続きがもう来ているのに枠を切らないため
+                run.flush(HOLD)
+                if time.monotonic() - heard >= self.SILENCE:
+                    why = '位置（GGA）の取得待ち' if source.gga and not positioned else '再接続待ち'
+                    raise _Lost(f'{source.name}から{self.SILENCE:g}秒データなし．{why}')
 
     def _position(self):
         """配信局へ送るGGA．測位していない行（位置が空，種類が0）は，まだないものとして扱う．"""

@@ -16,6 +16,7 @@ import tempfile
 import threading
 import time
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -160,6 +161,7 @@ class Reply(Case):
         'ICY，空行あり': (b'ICY 200 OK\r\n\r\n', False),
         'ICY，空行なし': (b'ICY 200 OK\r\n', False),
         'ICY，ヘッダあり': (b'ICY 200 OK\r\nServer: SIM/1.0\r\nDate: 01/Jan/2026:00:00:00 UTC\r\n\r\n', False),
+        'ICY，latin-1のヘッダ': (b'ICY 200 OK\r\nServer: Caf\xe9\r\n\r\n', False),
         'ICY，LFだけ': (b'ICY 200 OK\n\n', False),
         'HTTP/1.0': (b'HTTP/1.0 200 OK\r\nContent-Type: gnss/data\r\n\r\n', False),
         'HTTP/1.1，chunkedなし': (b'HTTP/1.1 200 OK\r\nNtrip-Version: Ntrip/2.0\r\nContent-Type: gnss/data\r\n\r\n', False),
@@ -370,6 +372,14 @@ class Trouble(Case):
         state, _ = self.until(lambda s: s['state'] == 'lost')
         self.assertEqual(state['error'], 'TESTから0.2秒データなし．位置（GGA）の取得待ち')
 
+    def test_silence_counts_from_the_last_byte(self):
+        self.corr.SILENCE = 0.4
+        caster = self.caster(period=0.1)
+        self.start(self.config(caster.port))
+        self.until(lambda s: s['state'] == 'open')
+        time.sleep(1)
+        self.assertEqual((self.corr.poll()[0]['state'], len(caster.requests)), ('open', 1))
+
     def test_open_twice(self):
         first, second = self.caster(), self.caster()
         self.start(self.config(first.port))
@@ -451,6 +461,19 @@ class Partner(Case):
             self.corr.close()
             caster.stop()
             self.assertTrue(caster.sent.startswith(self.written))
+
+    def test_epoch_times(self):
+        """MSMの時刻．期待値は手計算（GPS時はUTC＋18秒，BeiDou時はGPS時−14秒，GLONASSはUTC＋3時間．週は日曜から）．"""
+        for moment, gps, beidou, day, glonass in (
+            ((2026, 1, 4, 0, 0, 10), 28_000, 14_000, 0, 10_810_000),  # 日曜
+            ((2026, 1, 3, 23, 59, 50), 8_000, 604_794_000, 0, 10_790_000),  # 土曜の終わり．GPS時だけが次の週
+            ((2026, 1, 7, 21, 0, 0), 334_818_000, 334_804_000, 4, 0),  # 水曜．モスクワは木曜の0時
+        ):
+            clock = datetime(*moment, tzinfo=timezone.utc).timestamp()
+            with mock.patch('caster.time.time', return_value=clock):
+                frames = {int.from_bytes(f[3:5], 'big') >> 4: int.from_bytes(f[6:10], 'big') for f in epoch(1)}
+            self.assertEqual((frames[1074] >> 2, frames[1124] >> 2), (gps, beidou), moment)
+            self.assertEqual((frames[1084] >> 29, frames[1084] >> 2 & (1 << 27) - 1), (day, glonass), moment)
 
     def test_only_this_computer(self):
         caster = self.caster()
@@ -725,6 +748,29 @@ class Board(Case):
         self.assertEqual(state['sent'], sum(map(len, calls[1:])))  # 前の接続の分は数えない
 
 
+    def test_late_reader_does_not_cut_a_frame(self):
+        """こちらが0.2秒より長く止まっても，続きがもう届いていれば，枠を切らない．"""
+
+        def reply(line, *_):
+            line.sendall(b'ICY 200 OK\r\n\r\n' + REF[:4])
+            time.sleep(0.05)
+            line.sendall(REF[4:] + REF)
+            stay(line)
+
+        send = ntrip._send
+
+        def slow(line, data):
+            if data.startswith(b'$'):
+                time.sleep(0.3)
+            return send(line, data)
+
+        with mock.patch.object(ntrip, '_send', slow):
+            self.start(self.config(self.script(reply).port, gga=60))
+            self.until(lambda s: s['sent'] == 2 * len(REF))
+        self.assertEqual(b''.join(self.calls), REF * 2)
+        self.assertTrue(all(len(call) % len(REF) == 0 for call in self.calls), self.calls)
+
+
 class Cutter(unittest.TestCase):
     def test_any_split(self):
         dice, bad = random.Random(7), b'$command,OK*00\r\n\xd3\xff\xd3\xd3'
@@ -937,6 +983,23 @@ class SecondSerial(Case):
             self.assertEqual(self.written, RTCM)
             thread.join()
 
+    def test_reset_lines_stay_low(self):
+        """DTRとRTSを立てずに開く（相手がESP32の基板だと，リセットがかかることがある）．"""
+        seen = []
+
+        class Port:
+            dtr = rts = True
+
+            def open(self):
+                seen.append((self.dtr, self.rts))
+                raise ntrip.serial.SerialException('x')
+
+        with mock.patch('app.ntrip.serial.serial_for_url', lambda *_, **options: seen.append(options['do_not_open']) or Port()):
+            self.start(self.config_)
+            self.until(lambda s: s['error'])
+            self.corr.close()
+        self.assertEqual(seen[:2], [True, (False, False)])
+
     def test_errors(self):
         for error, want in (
             (ntrip.serial.SerialException("could not open port 'COM5': PermissionError(13, 'アクセスが拒否されました。', None, 5)"), '使用中'),
@@ -973,7 +1036,7 @@ class File(Case):
     def test_loop(self):
         data = REF * 3 + REF[:7]  # 最後が途中で切れている
         self.file(data, rate=20000, loop=True)
-        self.until(lambda s: s['bytes'] > 5 * len(data))
+        self.until(lambda s: s['sent'] > 5 * len(data))
         self.assertEqual(self.corr.poll()[0]['state'], 'open')
         self.corr.close()
         self.assertTrue(self.written.startswith(data * 4))
@@ -992,6 +1055,14 @@ class File(Case):
             self.start({'kind': 'file', 'path': str(path), 'rate': 100, 'loop': False})
             state, _ = self.until(lambda s: s['state'] == 'closed')
             self.assertIn(want, state['error'])
+
+    def test_end_without_a_board(self):
+        """基板へ書けないまま流し終えても，errorは空．sentは0のまま．"""
+        self.corr = self.make(lambda _: {'ok': False, 'error': '接続していません'})
+        self.file(REF * 20, rate=2000)
+        self.until(lambda s: s['error'] == '接続していません')
+        state, copy = self.until(lambda s: s['state'] == 'closed')
+        self.assertEqual((state['error'], state['sent'], copy[-3:]), ('', 0, REF[-3:]))
 
     def test_slow_board_loses_nothing(self):
         def sink(data):
