@@ -1,0 +1,291 @@
+// ヘルプの文：番号の漏れと余り，文の形，ヒントの大きさ，目安の出典
+const { test, before, after } = require('node:test');
+const A = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { open } = require('./ui/_page.js');
+const HELP = require('../web/help.js');
+const UM = require('../web/core.js');
+
+const read = (name) => fs.readFileSync(path.join(__dirname, '..', name), 'utf8');
+const isChapter = (id) => !!HELP[id].text;
+const ITEMS = Object.keys(HELP).filter((id) => !isChapter(id)), CHAPTERS = Object.keys(HELP).filter(isChapter);
+
+/* 枠の番号．docs/SPEC.md の16枠 */
+const PANES = ['message', 'diag', 'level', 'series', 'console', 'heading', 'sky', 'nav', 'corr', 'rtcm', 'static', 'scatter', 'twopoint', 'config', 'fields', 'manual'];
+/* 時系列の段．docs/SPEC.md の順 */
+const BANDS = ['hdg', 'pitch', 'hs', 'ps', 'len', 'alt', 'sh', 'q', 'age', 'cn'];
+
+/* ---- 目安の出典 ----
+   [目安の文, [[ファイル, その中の行], …], [番号, …]]．ここにない目安は書けない．docs/UI.md：目安は出典か docs/SPEC.md にある値だけ */
+const SPEC = 'docs/SPEC.md', TITLE = [SPEC, '### 診断のしきい値（仮）'];
+const LINK = [SPEC, '| 受信なし | 3秒以上 |'], BAD = [SPEC, '| チェックサムの不一致 | 2%を超える |'], CN = [SPEC, '| 平均受信強度 | 35 dB-Hz未満 |'], SAT = [SPEC, '| 衛星数 | 10機未満 |'];
+const HS = [SPEC, '| 方位の推定誤差 | 1.0°を超える |'], LEN = [SPEC, '| 基線長の計算値と設定値の差 | 3 cmを超える |'];
+const GUIDES = [
+  ['10機以上，平均35 dB-Hz以上（仮）', [TITLE, SAT, CN], ['diag.main', 'diag.sub']],
+  ['10機以上（仮）', [TITLE, SAT], ['level.main', 'level.sub']],
+  ['平均35 dB-Hz以上（仮）', [TITLE, CN], ['level.unit']],
+  ['35 dB-Hz以上（仮）', [TITLE, CN], ['series.cn']],
+  ['1.0°まで（仮）', [TITLE, HS], ['series.hs', 'heading.sigma']],
+  ['±0.03 mまで（仮）', [TITLE, LEN], ['heading.diff']],
+  ['巻尺の値との差は±0.03 mまで（仮）', [TITLE, LEN], ['series.len', 'heading.len']],
+  ['σは1.0°まで，差は±3 cmまで（仮）', [TITLE, HS, LEN], ['diag.heading']],
+  ['エラーは2%まで，途切れは3秒未満（仮）', [TITLE, BAD, LINK], ['diag.link']],
+  ['エラーは，直近300行の2%まで（仮）', [TITLE, BAD, ['web/core.js', 'WINDOW = 300;']], ['status.lines']],
+  ['3秒以上で「受信なし」（仮）', [TITLE, LINK], ['status.last']],
+  ['ふだんは60前後．アンテナの回路が開くと110くらい（資料の要約）', [['docs/UM982.md', 'ふだんは60前後で，アンテナの回路が開くと110くらいまで上がることがある（検索，公式資料）']], ['message.AGCA', 'nav.agcMain', 'nav.agcSub']],
+];
+
+/* ---- 画面 ---- */
+/* 500 msの待ちだけを飛ばす．ほかの待ちはそのまま */
+const QUICK = () => { const real = window.setTimeout; window.setTimeout = (f, ms, ...a) => { if (ms !== 500 || !window.quick) return real(f, ms, ...a); f(...a); return 0; }; };
+const REF = 'D300133ED7D30202980EDEEF34B4BD62AC0941986F33360B98'; // RTCM 1005（test/rtcm.test.js）
+const BOOT = `
+window.nums = new Set(); window.charts = new Map(); window.quick = false;
+const tip = APP.tip; APP.tip = (node, fn) => { charts.set(node, fn); tip(node, fn); };
+/* 今の画面にある番号を集める．図は，中を細かく見て，値と番号の両方を集める */
+window.grab = () => { for (const n of document.querySelectorAll('[data-help]')) nums.add(n.dataset.help);
+  for (const [n, fn] of charts) for (let x = -3; x < n.clientWidth; x += 9) for (let y = 0; y < n.clientHeight; y += 9) { const v = fn(x, y); if (v && v.help) nums.add(v.help); else if (v && v.title && v.rows.length) n.dataset.values = 'yes'; } };
+/* 要素の番号．画面と同じく，自分，親，列の見出しの順に探す */
+window.numOf = (n) => { for (let m = n; m && !m.matches('.p'); m = m.parentElement) { if (m.dataset.help) return m.dataset.help; const top = m.tagName === 'TD' && !m.parentNode.dataset.help && m.closest('table').rows[0].cells[m.cellIndex]; if (top && top.dataset.help) return top.dataset.help; } return ''; };
+const ok = { ok: true, error: '' };
+window.api = { load: async () => ({}), save: async () => ok, info: async () => ({ version: '1' }), ports: async () => [{ device: 'COM3', name: 'CH340', id: 'A' }], record: async () => ok, corr_open: async () => ok, corr_close: async () => ok, quit: async () => ok,
+  corr_list: async () => ({ ok: true, error: '', list: [{ mount: 'TEST', name: '試験', format: 'RTCM 3', nav: 'GPS', lat: 35.3, lon: 136.2 }] }) };
+SRC.poller = () => ({ start() {}, stop() {}, async tick() {} });
+SRC.serial = (poller, port) => (window.src = hand('serial', port));
+SRC.log = (text, name) => (window.src = Object.assign(hand('log', name), { speed: 1, state: { pos: 0, total: 9, playing: true, ended: false }, pause() {}, resume() {}, step() {}, seek() {} }));
+/* 記録中，取りこぼしあり，補正データの送信に失敗している，の全部が出た状態 */
+window.busy = () => APP.poller.onStatus({ ok: true, state: 'open', opens: 1, port: 'COM3', baud: 115200, dropped: 3, now: src.t, error: '', rec: { on: true, path: 'a', bytes: 5 }, corr: { state: 'open', kind: 'ntrip', name: 'TEST', bytes: 1, sent: 1, rate: 1, age: 1, sent_age: 1, error: '試験' } });
+APP.boot({ api }).then(async () => {
+  await APP.act('port', { device: 'COM3', id: 'A' });
+  await APP.act('connect');
+  busy();
+  const m = new UM.Demo();
+  src.feed('ok', 3);
+  src.lines([UM.nmea('GNZDA,1'), ...m.command('VERSIONA')]);
+  APP.poller.onRtcm(Uint8Array.from('${REF}'.match(/../g), (x) => parseInt(x, 16)), src.t);
+  src.feed('ok', 3);
+  window.done = true;
+});`;
+const LAYOUTS = ['std', 'head', 'corr', 'conf'];
+let ui, p, seen;
+const ev = (f, a) => p.evaluate(f, a);
+const drawn = () => ev(() => new Promise((r) => { requestAnimationFrame(() => setTimeout(r, 120)); })); // 描画の1回ぶん
+before(async () => { ui = await open({ size: [1366, 768], init: QUICK, boot: BOOT }); p = ui.page; await p.waitForFunction(() => window.done); });
+after(() => ui.close());
+
+/* 下に開いた一覧の番号．行の数だけ返す */
+const menu = async () => { const r = await p.locator('.pop [role^=menuitem]').evaluateAll((a) => a.map((n) => n.dataset.help || '')); await ev(() => grab()); await p.keyboard.press('Escape'); return r; };
+
+test('画面を動かして番号を集める：付ける範囲の全部に番号がある', async () => {
+  const count = (sel) => ev((s) => [...document.querySelectorAll(s)].map((n) => n.dataset.help || ''), sel);
+  const all = (list, n, what) => { A.equal(list.length, n, what); A.ok(list.every(Boolean), `${what}：${JSON.stringify(list)}`); };
+  const own = (list, n, what) => { all(list, n, what); A.equal(new Set(list).size, n, `${what}：番号が重なっている`); };
+  own(await count('#tb button, #tb input'), 11, 'ツールバー'); // docs/SPEC.md：接続，ポート，速度，記録，再生，一時停止，1行送り，倍率，位置，配置，基線長
+  own(await count('#sb > span'), 9, 'ステータスバー');
+  own(await count('#menu > *'), 7, 'メニューの見出し');
+  const rows = { file: 6, view: 6, device: 6, corr: 3, analysis: 3, window: 15, help: 3 };
+  for (const [i, [id, n]] of Object.entries(rows).entries()) { await p.locator('#menu span').nth(i).click(); all(await menu(), n, `メニュー ${id}`); }
+  for (const id of LAYOUTS) { await ev((l) => APP.act('layout', l), id); await drawn(); await ev(() => grab()); }
+  for (const id of PANES) {
+    await ev((x) => (x === 'manual' ? APP.act('manual') : APP.act('show', x)), id);
+    await drawn();
+    await ev(() => grab());
+    A.equal(await p.locator(`#p-${id} > h2`).getAttribute('data-help'), `${id}.pane`);
+    await p.locator(`#p-${id} > h2`).click({ button: 'right' });
+    all(await menu(), id === 'manual' ? 1 : 17, `右クリック ${id}`);
+    if (id === 'manual') await p.keyboard.press('Escape');
+  }
+  // 表の見出しと欄，ボタン，入力欄．使い方の枠の表は，説明そのものなので除く
+  const lack = await ev((ids) => ids.flatMap((id) => [...document.querySelectorAll(`#p-${id} :is(th, td, button, input)`)].filter((n) => !numOf(n)).map((n) => `${id} ${n.outerHTML.slice(0, 80)}`)), PANES.filter((x) => x !== 'manual'));
+  A.deepEqual(lack, []);
+  A.ok(await ev(() => document.querySelectorAll('#w :is(th, td)').length) > 300, '表が空のまま見ていない');
+  await ev(() => APP.act('layout', 'std'));
+  await drawn();
+  await p.locator('#p-series canvas').click({ button: 'right' });
+  A.deepEqual(await menu(), BANDS.map((x) => `series.${x}`));
+  for (const half of [BANDS.slice(0, 5), BANDS.slice(5)]) {
+    await ev((b) => { APP.view.bands = b; APP.keep(); }, half);
+    await drawn();
+    A.deepEqual(await count('.band'), half.map((x) => `series.${x}`));
+  }
+  A.deepEqual(await count('#dial circle[fill="#0050b4"], #dial path[fill="#d04000"]').then((a) => a.sort()), ['heading.main', 'heading.sub']);
+  A.deepEqual(await count('#diag tr:has(td)'), ['link', 'main', 'fix', 'sub', 'heading', 'corr'].map((x) => `diag.${x}`));
+  own(await count('#config tr:has(td):not(.g)'), UM.SETTINGS.length, '設定の項目');
+  A.equal(UM.SETTINGS.length, 17); // docs/SPEC.md：出力8，方位4，モード，信号の組，通信速度3
+  own(await count('.pane-corr > table.fix:first-of-type tr'), 12, '補正データの欄'); // 受け取り方，NTRIP 6，シリアル 2，ファイル 3
+  own(await count('#stages tr:has(td)'), 5, '補正データの4行と距離');
+  A.deepEqual(await ev(() => [...charts.keys()].map((n) => [n.closest('.p').id, n.dataset.values])), ['level', 'series', 'sky', 'scatter'].map((x) => [`p-${x}`, 'yes']).sort((a, b) => order(a) - order(b)), '図は，乗せた場所の値を出す');
+  // ログを開いた状態とデモ
+  await ev(() => { APP.openFile = async () => ({ ok: true, text: '', name: 'a.log' }); return APP.act('logOpen'); });
+  await ev(() => src.feed('ok', 1));
+  await drawn();
+  A.equal(await p.locator('#fake').textContent(), '再生');
+  await ev(() => grab());
+  seen = new Set(await ev(() => [...nums]));
+  const demo = await open({ boot: "window.src = hand(); APP.boot({ source: src }).then(() => src.feed('ok', 1));" });
+  try {
+    await demo.page.locator('#menu span').nth(2).click();
+    const list = await demo.page.locator('.pop [role^=menuitem]').evaluateAll((a) => a.map((n) => n.dataset.help || ''));
+    A.deepEqual(list.slice(6), Array(8).fill('menu.scene'));
+    A.deepEqual(demo.errors, []);
+    for (const x of list) seen.add(x);
+  } finally { await demo.close(); }
+});
+const order = ([id]) => ['p-level', 'p-series', 'p-sky', 'p-scatter'].indexOf(id);
+
+test('番号と文が，過不足なく合う', () => {
+  A.deepEqual([...seen].filter((id) => !HELP[id]).sort(), [], '文のない番号');
+  A.deepEqual(ITEMS.filter((id) => !seen.has(id)), [], '画面にない番号の文');
+  // 動かして集めた番号に漏れがないか，コードの中の番号とも比べる
+  const files = ['web/shell.js', ...fs.readdirSync(path.join(__dirname, '../web/panes')).map((f) => `web/panes/${f}`)], re = new RegExp(`['"\`]((?:tool|menu|status|${PANES.join('|')})\\.[a-zA-Z]\\w*)['"\`]`, 'g');
+  const written = files.flatMap((f) => [...read(f).matchAll(re)].map((m) => m[1]));
+  A.ok(new Set(written).size > 50 && written.includes('message.rtcmRow'), '読み取れていない');
+  A.deepEqual(written.filter((id) => !seen.has(id)), [], '集められていない番号');
+});
+
+/* ---- 文の形 ---- */
+const KEYS = ['title', 'what', 'guide', 'change', 'src'];
+test('文の形：項目', () => {
+  for (const id of ITEMS) {
+    const h = HELP[id];
+    A.deepEqual(Object.keys(h), KEYS.filter((k) => k in h), `${id}：欄の名前と順`);
+    A.ok(h.title && h.what, `${id}：題と，表すもの`);
+    A.ok((h.what.match(/．/g) || []).length <= 4, `${id}：長い`);
+    A.match(h.what, /．$/, id);
+    if (h.change) A.match(h.change, /．$/, id);
+    A.doesNotMatch(h.title, /．/, id);
+  }
+});
+test('文の形：全部', () => {
+  for (const id of Object.keys(HELP)) for (const s of [HELP[id].text || KEYS.map((k) => HELP[id][k]).filter((v) => v !== undefined)].flat()) {
+    A.ok(typeof s === 'string' && s === s.trim() && s, `${id}：空`);
+    A.doesNotMatch(s, /[、。]|ましょう|ください|\*\*|undefined|  /, id);
+    A.equal(s.split('`').length % 2, 1, `${id}：バッククォートの対　${s}`);
+    A.doesNotMatch(s, /``/, id);
+    for (const [a, b] of ['「」', '（）']) A.equal(s.split(a).length, s.split(b).length, `${id}：括弧の対　${s}`);
+  }
+});
+test('使い方の章', () => {
+  for (const id of CHAPTERS) {
+    A.match(id, /^manual\.\w+$/);
+    A.deepEqual(Object.keys(HELP[id]), ['title', 'text']);
+    A.ok(HELP[id].title && HELP[id].text.length, id);
+    for (const s of HELP[id].text) A.match(s, /．$/, id);
+  }
+  A.equal(new Set(CHAPTERS.map((id) => HELP[id].title)).size, CHAPTERS.length);
+  // 要る章と，必ず入れる注意
+  const has = { start: /`F2`/, demo: /擬似UM982/, look: /通信：.*/, sub: /信号の組/, record: /CSV：/, config: /基板に保存/, corr: /2台目のシリアル：/, static: /途中で，出力の周期を変えない/, twopoint: /1 kmあたり約2 cm短く/, trouble: /画面の値を信用しない/, danger: /`FRESET`/ };
+  for (const [id, re] of Object.entries(has)) A.match(HELP[`manual.${id}`].text.join('\n'), re, id);
+  A.match(HELP['manual.trouble'].text.join('\n'), /COMポートが出ない[^]*使用中[^]*文字化け/);
+  // 章が，診断の6行の順と，診断の境目の値に合っている
+  const { cn, sat, hs, len, bad } = UM.TH, look = HELP['manual.look'].text;
+  A.deepEqual(look.flatMap((s) => (/^\d\. (.+?)：/.exec(s) || []).slice(1)), ['通信', '主アンテナ', '測位', '副アンテナ', '方位', '補正データ']);
+  A.ok(look.some((s) => s.includes(`${sat}機以上`) && s.includes(`${cn} dB-Hz以上`)));
+  A.ok(look.some((s) => s.includes(`${hs.toFixed(1)}°まで`) && s.includes(`${len * 100} cmまで`)));
+  A.ok(HELP['manual.trouble'].text.some((s) => s.includes(`直近300行の${bad * 100}%を超えて`)));
+  A.ok(HELP['manual.unsure'].text.some((s) => s.includes(`${sat}機，${cn} dB-Hz，σ ${hs.toFixed(1)}°，基線長の差 ${len * 100} cm，エラー${bad * 100}%`)));
+});
+test('変えられる項目には，変えるとどうなるかがある', () => {
+  const fields = [...UM.SETTINGS.filter((s) => s.type !== 'read').map((s) => `config.${s.key.replace('OUT.', '').replace('.', '_')}`), ...['kind', 'host', 'port', 'mount', 'user', 'password', 'gga', 'device', 'baud', 'path', 'rate', 'loop'].map((x) => `corr.${x}`),
+    'tool.port', 'tool.baud', 'tool.speed', 'tool.seek', 'tool.layout', 'tool.base', 'series.span', 'console.filter', 'menu.hints', 'menu.layout', 'menu.scene'];
+  A.deepEqual(fields.filter((id) => !HELP[id].change), []);
+  // 設定は，保存しないと消えること．信号の組だけは，自動で保存される
+  for (const s of UM.SETTINGS.filter((x) => x.type !== 'read')) A.match(HELP[`config.${s.key.replace('OUT.', '').replace('.', '_')}`].change, s.key === 'SIGNALGROUP' ? /自動で保存し，再起動/ : /「基板に保存」をしないと，電源を切ったときに消える/);
+});
+
+/* ---- 目安 ---- */
+test('目安は，出典の表にあるものだけ', () => {
+  const listed = new Map(GUIDES.flatMap(([guide, , ids]) => ids.map((id) => [id, guide])));
+  A.deepEqual(Object.fromEntries(ITEMS.filter((id) => HELP[id].guide).map((id) => [id, HELP[id].guide]).sort()), Object.fromEntries([...listed].sort()));
+  for (const [guide, from] of GUIDES) {
+    for (const [file, line] of from) A.ok(read(file).split('\n').some((l) => l.includes(line)), `${file} に「${line}」がない`);
+    // 目安の数字は，出典の行にある数字だけ．mとcmは読み替える
+    const base = from.flatMap(([, line]) => (line.match(/\d+(?:\.\d+)?/g) || []).map(Number));
+    for (const n of (guide.match(/\d+(?:\.\d+)?/g) || []).map(Number)) A.ok(base.includes(n) || base.includes(Math.round(n * 100)), `${guide}：${n} の出典がない`);
+    if (from.includes(TITLE)) A.match(guide, /（仮）$/); else A.match(guide, /（資料の要約）$/);
+  }
+});
+
+/* ---- 大きさ ---- */
+/* 全部の文を，窓の四隅と中央の小さい項目に出して測る */
+const measure = () => {
+  window.quick = true;
+  const spot = document.createElement('div'), out = [], move = (n, x, y) => n.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: x, clientY: y }));
+  document.body.append(spot);
+  const [W, H] = [innerWidth, innerHeight], w = 40, h = 17;
+  for (const id of Object.keys(HELP).filter((k) => !HELP[k].text)) for (const [x, y] of [[0, 0], [W - w, 0], [0, H - h], [W - w, H - h], [W / 2, H / 2]]) {
+    spot.style.cssText = `position:fixed;z-index:9;left:${x}px;top:${y}px;width:${w}px;height:${h}px`;
+    move(document.body, 1, 1);
+    delete spot.dataset.help;
+    if (document.querySelector('#tip')) out.push(`${id}：前のヒントが残っている`);
+    spot.dataset.help = id;
+    move(spot, x + 2, y + 2);
+    const tip = document.querySelector('#tip');
+    if (!tip) { out.push(`${id}：出ない`); continue; }
+    const r = tip.getBoundingClientRect(), [b, ...rest] = tip.children, c = getComputedStyle(b), line = parseFloat(getComputedStyle(tip).lineHeight);
+    const lines = (b.clientHeight - parseFloat(c.paddingTop) - parseFloat(c.paddingBottom) + rest.reduce((s, n) => s + n.getBoundingClientRect().height, 0)) / line;
+    if (b.textContent !== HELP[id].title.replaceAll('`', '')) out.push(`${id}：違う文 ${b.textContent}`);
+    if (r.width > 300) out.push(`${id}：幅 ${r.width}`);
+    if (lines > 7.01 || r.height > 7 * line + 20) out.push(`${id}：${lines.toFixed(1)}行 ${r.height}px`);
+    if ([tip, ...tip.querySelectorAll('*')].some((n) => n.scrollWidth > n.clientWidth && n.clientWidth)) out.push(`${id}：横にはみ出す`);
+    if (r.left < 0 || r.top < 0 || r.right > W || r.bottom > H) out.push(`${id}：窓の外`);
+    if (r.left < x + w && r.right > x && r.top < y + h && r.bottom > y) out.push(`${id}：項目に重なる`);
+  }
+  spot.remove();
+  window.quick = false;
+  return out;
+};
+for (const [w, h] of [[1366, 768], [911, 512]]) test(`ヒントの大きさと場所：${w}×${h}`, async () => {
+  await p.setViewportSize({ width: w, height: h });
+  await ev(() => { const s = document.activeElement; if (s) s.blur(); });
+  await drawn();
+  A.deepEqual(await ev(measure), []);
+});
+test('ヒントの場所：実際の項目', async () => {
+  await p.setViewportSize({ width: 1366, height: 768 });
+  const bad = [];
+  let n = 0;
+  for (const id of LAYOUTS) {
+    await ev((l) => APP.act('layout', l), id);
+    await drawn();
+    const r = await ev(() => {
+      window.quick = true;
+      const out = [], move = (e, x, y) => e.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: x, clientY: y }));
+      let count = 0;
+      for (const e of document.querySelectorAll('[data-help]')) {
+        const a = e.getBoundingClientRect();
+        if (!a.width || !a.height || a.bottom < 0 || a.top > innerHeight) continue;
+        move(document.body, 1, 1);
+        move(e, a.left + a.width / 2, a.top + a.height / 2);
+        const tip = document.querySelector('#tip');
+        if (!tip) { out.push(`${e.dataset.help}：出ない`); continue; }
+        count++;
+        const r = tip.getBoundingClientRect();
+        if (r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight) out.push(`${e.dataset.help}：窓の外`);
+        if (r.left < a.right && r.right > a.left && r.top < a.bottom && r.bottom > a.top) out.push(`${e.dataset.help}：項目に重なる`);
+      }
+      move(document.body, 1, 1);
+      window.quick = false;
+      return { out, count };
+    });
+    n += r.count;
+    bad.push(...r.out.map((s) => `${id} ${s}`));
+  }
+  A.deepEqual(bad, []);
+  A.ok(n > 300, String(n));
+});
+test('使い方：章と項目が並び，字が切れない', async () => {
+  for (const [w, h] of [[911, 512], [1366, 768]]) {
+    await p.setViewportSize({ width: w, height: h });
+    await ev(() => APP.act('manual'));
+    await drawn();
+    const r = await ev(() => ({ nav: [...document.querySelectorAll('#p-manual nav div')].map((n) => n.textContent), rows: document.querySelectorAll('#pages tr:has(td)').length,
+      cut: [...document.querySelectorAll('#p-manual nav div, #pages, #pages p, #pages td, #pages th')].filter((n) => n.scrollWidth > n.clientWidth).map((n) => n.textContent.slice(0, 40)) }));
+    A.deepEqual(r.nav.slice(0, CHAPTERS.length), CHAPTERS.map((id) => HELP[id].title));
+    A.equal(r.nav.length, CHAPTERS.length + 3 + PANES.length);
+    A.equal(r.rows, ITEMS.length);
+    A.deepEqual(r.cut, [], `${w}×${h}`);
+  }
+});
+test('画面の中で例外が出ていない', () => A.deepEqual(ui.errors, []));

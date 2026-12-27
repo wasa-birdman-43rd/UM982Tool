@@ -45,7 +45,8 @@ test('項目のヘルプ：0.5秒，離れる，押す，Esc，Tab，文がな�
   await p.keyboard.press('Escape');
   A.equal(await tip.count(), 0);
   await p.mouse.move(700, 5);
-  await over('[data-help="nav.utc"]'); // 文がまだない
+  await p.evaluate(() => { delete HELP['nav.utc']; }); // 文がない番号
+  await over('[data-help="nav.utc"]');
   await sleep(650);
   A.equal(await tip.count(), 0);
   // 押せないボタンの上でも出る
