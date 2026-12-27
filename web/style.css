@@ -1,0 +1,236 @@
+/* 寸法と色は docs/ui/mock.html の値．規則は docs/UI.md */
+:root{--face:#f0f0f0;--pane:#fff;--cap:#e2e2e2;--act:#c9d7e8;--pick:#cfe0f3;--line:#a8a8a8;--grid:#d9d9d9;--ink:#000;--sub:#555;--off:#888;--main:#0050b4;--slave:#d04000;--warn:#fff0b8;--bad:#ffd9d6;
+  --ui:"Yu Gothic UI","Meiryo UI","Noto Sans CJK JP",sans-serif;--mono:Consolas,"DejaVu Sans Mono",monospace}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;overflow:hidden;background:var(--face);color:var(--ink);font:12px/16px var(--ui);font-variant-numeric:tabular-nums;display:grid;grid-template-rows:22px 32px 1fr 22px;user-select:none;cursor:default}
+button,input{font:inherit;font-variant-numeric:inherit;color:inherit;margin:0;border-radius:0}
+button{background:none;border:0;padding:0}
+:focus{outline:0}
+:focus-visible{outline:1px dotted #000;outline-offset:-2px}
+.mono,code{font-family:var(--mono)}
+td .mono,code{line-height:0}
+h2 .mono{line-height:21px}
+.main{color:var(--main)}.slave{color:var(--slave)}
+
+/* メニューと，下に開く一覧 */
+#menu{display:flex;padding-left:4px}
+#menu span{padding:3px 8px}
+#menu span:hover,#menu span:focus,#menu span.on{background:var(--pick);outline:0}
+.pop{position:fixed;z-index:20;background:#fff;border:1px solid #767676;max-height:calc(100vh - 4px);overflow:auto}
+.pop>div{display:flex;height:21px;line-height:20px;padding-right:12px;white-space:nowrap}
+.pop>div:focus{background:var(--pick);outline:0}
+.pop>hr{border:0;border-top:1px solid var(--grid);margin:2px 0}
+.pop i{width:22px;text-align:center;font-style:normal}
+.pop span{flex:1}
+.pop em{font-style:normal;color:var(--sub);padding-left:24px}
+.pop [aria-disabled=true],.pop [aria-disabled=true] em{color:#a0a0a0}
+
+/* ツールバー */
+#tb{display:flex;align-items:center;gap:3px;border-top:1px solid #fff;border-bottom:1px solid var(--line);padding:0 6px;white-space:nowrap;overflow:hidden}
+#tb>i{width:1px;height:20px;background:#bdbdbd;margin:0 5px;flex:none}
+#tb>span{flex:none}
+.ib{width:24px;height:24px;display:grid;place-items:center;border:1px solid transparent;flex:none}
+.ib:hover:enabled{border-color:var(--line)}
+.ib.on{background:#d3dfec;border-color:#7d9cbf}
+.ib svg{display:block;width:22px;height:22px}
+.ib:disabled svg{stroke:#b0b0b0}
+.ib:disabled path[fill]{fill:#b0b0b0}
+.ib:disabled circle{fill:#e3a3a3}
+.cb{height:21px;border:1px solid #8a8a8a;background:#fff;padding:1px 18px 1px 5px;position:relative;white-space:nowrap;text-align:left;overflow:hidden;text-overflow:ellipsis;flex:none}
+.cb::after{content:"";position:absolute;right:5px;top:8px;border:4px solid transparent;border-top-color:#333}
+.cb:disabled{color:var(--off);background:var(--face);border-color:#b5b5b5}
+.cb:disabled::after{border-top-color:#a0a0a0}
+#port{max-width:240px;min-width:48px;flex:0 1 auto}
+.fd{height:21px;border:1px solid #8a8a8a;background:#fff;padding:0 5px 2px;user-select:text}
+.fd:disabled{color:var(--off);background:var(--face);border-color:#b5b5b5}
+.fd.bad{background:var(--bad)}
+#base{width:46px;text-align:right}
+#seek{appearance:none;width:120px;min-width:40px;flex:0 1 120px;height:21px;background:none;margin:0 2px}
+#seek::-webkit-slider-runnable-track{height:3px;background:#fff;border:1px solid #8a8a8a}
+#seek::-webkit-slider-thumb{appearance:none;width:8px;height:16px;margin-top:-8px;background:#e2e2e2;border:1px solid #555;border-radius:0}
+#seek:disabled::-webkit-slider-runnable-track{border-color:#c4c4c4;background:var(--face)}
+#seek:disabled::-webkit-slider-thumb{border-color:#b5b5b5;background:var(--face)}
+
+/* 枠 */
+#w{position:relative;overflow:hidden;min-height:0}
+.p{position:absolute;border:1px solid var(--line);background:var(--pane);display:flex;flex-direction:column}
+.p>h2{margin:0;font-size:12px;font-weight:400;height:20px;line-height:19px;background:var(--cap);border-bottom:1px solid var(--line);padding:0 6px;display:flex;justify-content:space-between;gap:8px;flex:none;white-space:nowrap;overflow:hidden}
+.p.a>h2{background:var(--act)}
+.p>h2 em{font-style:normal;color:var(--sub);display:flex;gap:12px}
+.p>div{flex:1;min-height:0;position:relative;overflow:hidden}
+.gut{position:absolute;z-index:2}
+.gut.v{cursor:col-resize}
+.gut.h{cursor:row-resize}
+.gut:hover,.gut.on{background:#c4c4c4}
+.lk{height:19px;padding:0 4px}
+.lk:last-child{margin-right:-4px}
+.lk:hover{background:#d3dfec}
+.lk.on{background:#d3dfec;color:var(--ink)}
+/* スクロールバーも角を丸めない．幅はどのPCでも同じにする */
+::-webkit-scrollbar{width:14px;height:14px;background:var(--face)}
+::-webkit-scrollbar-thumb{background:#c4c4c4;border:1px solid var(--face)}
+::-webkit-scrollbar-thumb:hover{background:#a0a0a0}
+::-webkit-scrollbar-corner{background:var(--face)}
+canvas{position:absolute;left:0;top:0;width:100%;height:100%;display:block}
+
+/* 表 */
+table{border-collapse:collapse;width:100%}
+td,th{border:1px solid var(--grid);border-width:0 1px 1px 0;padding:1px 5px;height:19px;white-space:nowrap;text-align:left;font-weight:400}
+th{background:#f6f6f6;color:var(--sub)}
+td:last-child,th:last-child{border-right:0}
+td{user-select:text}
+.r{text-align:right}
+.W td{background:var(--warn)}
+.B td{background:var(--bad)}
+.O td{color:var(--off)}
+.btn{height:21px;border:1px solid #8a8a8a;background:var(--face);padding:1px 12px;white-space:nowrap}
+.btn:hover:enabled{border-color:var(--main)}
+.btn:disabled{color:#a0a0a0;border-color:#c4c4c4}
+
+/* ステータスバー．偽データの表示は，ほかが長くても押し出されない */
+#sb{display:flex;border-top:1px solid #fff;overflow:hidden}
+#sb span{border-right:1px solid #bdbdbd;padding:2px 10px 3px;white-space:nowrap;flex:none;overflow:hidden;text-overflow:ellipsis}
+#sb #s-port{max-width:38%}
+#sb #s-model,#sb #s-lines,#sb #s-last{flex-shrink:1}
+#sb #s-say{flex-shrink:1000;min-width:96px}
+#sb .x{background:var(--warn)}
+#sb .bad{background:var(--bad)}
+#sb #fake{border:0;margin-left:auto;flex:none}
+
+/* ヘルプ */
+#tip{position:fixed;z-index:30;max-width:300px;background:#ffffe1;border:1px solid #767676;padding:4px 7px;line-height:17px;pointer-events:none}
+#tip b{font-weight:400;display:block;border-bottom:1px solid #d8d8b0;margin-bottom:3px;padding-bottom:2px}
+#tip div{display:flex}
+#tip p{margin:0;word-break:auto-phrase}
+#tip div>span{color:var(--sub);flex:none;width:52px}
+#tip table{width:auto}
+#tip td{border:0;padding:0;height:17px}
+#tip td:last-child{text-align:right;padding-left:16px}
+
+/* 確認 */
+#ask{position:fixed;inset:0;z-index:40;display:grid;place-items:center}
+#ask>div{width:420px;border:1px solid #555;background:var(--face)}
+#ask h2{margin:0;font-size:12px;font-weight:400;height:20px;line-height:19px;background:var(--act);border-bottom:1px solid var(--line);padding:0 8px}
+#ask p{margin:0;word-break:auto-phrase;padding:12px 12px 14px;background:#fff;border-bottom:1px solid var(--line);user-select:text;white-space:pre-line}
+#ask footer{display:flex;justify-content:flex-end;gap:6px;padding:6px 8px}
+#ask .btn{min-width:80px;height:23px}
+#ask .btn:focus{outline:1px solid #000;outline-offset:0}
+
+/* 枠の中 */
+#tree{height:100%;overflow:auto}
+#tree div{height:18px;padding:0 6px 0 20px;display:flex;justify-content:space-between;gap:8px;white-space:nowrap}
+#tree .g{padding-left:4px}
+#tree .sel{background:var(--pick)}
+#tree .old{color:#999}
+#diag tr{cursor:default}
+#diag .pick td{box-shadow:none;border-top:1px solid #7d9cbf;border-bottom-color:#7d9cbf}
+#fix{word-break:auto-phrase;min-height:27px;display:flex;align-items:center;padding:1px 6px;line-height:15px;border-top:1px solid var(--line);position:absolute;left:0;right:0;bottom:0;color:var(--sub);background:#fff}
+.pane-diag,.pane-nav,.pane-heading{overflow:auto!important}
+.pane-diag table{min-width:232px}
+.pane-nav table{min-width:206px}
+.band{position:absolute;right:0;width:91px;padding:3px 8px 0 7px;text-align:right;overflow:hidden}
+.band div{font-size:11px;color:var(--sub);text-align:left;height:16px;line-height:16px}
+.band p{margin:0;font-size:13px;height:17px;line-height:17px;white-space:nowrap}
+.band p:nth-child(2){margin-top:2px}
+.band small{display:block;font-size:11px;color:var(--sub);height:17px;line-height:17px}
+/* 低い段は，題と値の2行．もっと低ければ1行 */
+.band.low{padding-top:0}
+.band.low p,.band.flat p{margin-top:0}
+.band.low p+p{margin-left:6px}
+.band.low p,.band.low.flat div{display:inline-block}
+.band.flat{width:151px;padding-top:0;display:flex}
+.band.flat div{flex:1}
+.band.flat p{font-size:12px;height:16px;line-height:16px;margin-left:6px}
+.cur{position:absolute;top:0;width:1px;background:#555;pointer-events:none}
+#raw{position:absolute;left:0;right:0;top:2px;padding:0 4px;font:12px/15px var(--mono);overflow:hidden;user-select:text;cursor:text}
+#raw.hold{overflow:auto}
+#raw div{white-space:pre;height:15px}
+#raw u{text-decoration:none;color:var(--main)}
+#raw .er{background:var(--bad);width:max-content;min-width:100%}
+#cmd{position:absolute;left:0;right:0;bottom:0;margin:0;border-top:1px solid var(--line);display:flex;height:23px}
+#cmd input{flex:1;min-width:0;border:0;padding:0 5px;font:12px/16px var(--mono);background:#fff;user-select:text}
+#cmd button{background:var(--face);border-left:1px solid var(--line);padding:0 12px}
+#cmd button:disabled{color:#a0a0a0}
+#dial{position:absolute;left:0;top:0}
+#dial text{font:11px var(--ui);text-anchor:middle}
+#hv{position:absolute;right:6px;width:116px}
+#hv>div{display:flex;height:19px;line-height:17px;padding-left:4px;white-space:nowrap}
+#hv .big{height:29px;line-height:29px;align-items:baseline}
+#hv .big b{font-size:22px}
+#hv span{color:var(--sub);flex:none}
+#hv b{font-weight:400;flex:1;text-align:right;padding-right:4px;user-select:text}
+#hv i{font-style:normal;color:var(--sub);width:14px;flex:none}
+#hv .W{background:var(--warn)}
+#zero{display:block;margin:1px 0 0 auto;height:19px;padding:0 6px;line-height:15px}
+
+/* 枠の上の操作の列と，表の中の入力欄 */
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:3px 6px;min-height:27px;padding:2px 6px;background:var(--face);border-bottom:1px solid var(--line);white-space:nowrap}
+.bar .btn{padding:1px 8px}
+.bar>i{flex:1}
+.bar b{font-weight:400;margin-left:8px}
+.bar em{font-style:normal;color:var(--sub);min-width:40px}
+table.fix{table-layout:fixed}
+table.fix td,table.fix th{overflow:hidden;text-overflow:ellipsis}
+/* 入力欄の枠線は，表の線をそのまま使う（線を二重にしない） */
+td.in{padding:0;border-color:#a8a8a8}
+:is(td,th):has(+td.in){border-right-color:#a8a8a8}
+td.in input,.pick{display:block;width:100%;height:18px;border:0;background:none;padding:0 5px;line-height:15px;text-align:left;user-select:text}
+td.in input.r,.pick.r,#config .pick,#config input{text-align:right}
+.pick{position:relative;padding-right:18px;overflow:hidden;white-space:nowrap}
+.pick::after{content:"";position:absolute;right:5px;top:6px;border:4px solid transparent;border-top-color:#333}
+.pick:disabled::after{border-top-color:#a0a0a0}
+td.in :disabled{color:var(--off);background:var(--face)}
+td.in input.bad{background:var(--bad)}
+td.in>div{display:flex}
+.btn.in{height:18px;line-height:16px;padding:0 8px;border-width:0 0 0 1px;border-color:#a8a8a8;flex:none}
+/* 送って見る表．見出しは残す */
+.list{border-collapse:separate;border-spacing:0}
+.list th{position:sticky;top:0}
+.list .sel td{background:var(--pick)}
+.pane-config,.pane-fields,.pane-rtcm,.pane-static,.pane-twopoint{overflow:auto!important}
+.note{border-top:1px solid var(--line);padding:1px 5px;line-height:17px;color:var(--sub);word-break:auto-phrase}
+.note.bad{background:var(--bad);color:var(--ink)}
+.roll{overflow:auto;flex:1;min-height:0;border-top:1px solid var(--grid)}
+.pane-corr,.pane-scatter{display:flex;flex-direction:column;overflow:auto!important}
+.pane-corr>*{flex:none}
+.pane-corr>.roll{flex:1 0 96px}
+.pane-corr>table{min-width:290px}
+/* 表が枠より広いときは，枠の中を横に送る */
+#static,#static+table{min-width:360px}
+#config,#cmds{min-width:374px}
+#config .now{width:136px}
+#config .new,#cmds .new{width:148px}
+#rtcm{min-width:440px}
+#fields{min-width:290px}
+#fields th:nth-child(1){width:44px}#fields th:nth-child(2){width:160px}#fields th:nth-child(3){width:240px}
+.pane-config,.pane-fields{container-type:inline-size}
+@container (max-width:470px){
+  #config .now{width:110px}
+  #config .new,#cmds .new{width:128px}
+  #config td .mono{display:none}
+  #fields th:nth-child(1){width:36px}#fields th:nth-child(2){width:120px}#fields th:nth-child(3){width:100px}
+}
+.g td{background:#f6f6f6;color:var(--sub)}
+#config td .mono{color:var(--sub);margin-left:8px}
+#cmds{border-top:1px solid var(--line)}
+#cmds td{white-space:normal;overflow-wrap:anywhere}
+#spread{flex:1 0 118px;min-width:206px;position:relative}
+#spread+table{border-top:1px solid var(--grid);flex:none}
+.two{display:flex;flex-wrap:wrap;align-items:flex-start}
+.two table{flex:3 1 340px;border-right:1px solid var(--line)}
+.two table+table{flex:2 1 230px;border-right:0}
+/* 使い方 */
+.pane-manual{display:flex}
+.pane-manual nav{width:200px;border-right:1px solid var(--line);overflow:auto;flex:none}
+.pane-manual nav div{height:19px;padding:1px 6px;white-space:nowrap}
+.pane-manual nav div:hover,.pane-manual nav div:focus{background:var(--pick);outline:0}
+#pages{flex:1;overflow:auto;user-select:text;outline:0}
+#pages h3{margin:0;font-size:12px;font-weight:400;height:20px;line-height:19px;padding:0 6px;background:var(--cap);border-bottom:1px solid var(--line)}
+#pages section+section h3{border-top:1px solid var(--line);height:21px}
+#pages p{margin:0;padding:3px 6px;max-width:860px;line-height:18px;word-break:auto-phrase}
+#pages table{table-layout:fixed}
+#pages td{white-space:normal;vertical-align:top;word-break:auto-phrase}
+#pages th:nth-child(1){width:15%}#pages th:nth-child(2){width:33%}#pages th:nth-child(3){width:15%}#pages th:nth-child(4){width:20%}
+#pages .sel td{background:var(--pick)}

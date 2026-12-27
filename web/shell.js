@@ -1,0 +1,1002 @@
+/* 画面の骨組み：メニュー，ツールバー，枠の配置，キー，ステータスバー，確認，ヘルプ，受信元の切り替え．
+   ほかの部品に見せるものは docs/CONTRACT.md の第6節．
+
+   APP.act の名前
+     ファイル   logOpen record csv configOpen configSave quit
+     表示       layout(id) layoutReset maximize(id) pane(id) show(id)
+     受信元     connect port({device,name,id}) baud(値) base(m) pause play step speed(倍) seek(0〜1) scene(状態)
+     基板       basic read store reset factory
+     補正，解析 corr corrList corrSetup clear
+     ヘルプ     manual(番号) hints about console
+
+   枠を作るときに使うもの（担当Eの中だけ）
+     APP.pane の mount(el, head)  headは見出しの右側
+     APP.el(tag, 属性, …中身)  APP.svg(tag, 属性, …中身)
+     APP.popup(項目, 場所の要素か{x,y})  項目は {label,key,help,check,off,run} か null（区切り）
+     APP.can(name)     その操作が今できるか
+     APP.view          今の配置の保存する値．bands，span（秒）．変えたら APP.keep()
+     APP.diag          表示中の診断の6行
+     APP.pick          メッセージの木で選んだ名前
+     APP.manualAt      「使い方」で最初に見せる番号．見せるたびに layout が来る
+     APP.corrConfig    補正データの接続の設定（パスワードを含む．保存しない）．補正データの枠が入れる．null なら，接続は枠を出して知らせるだけ
+     APP.saveFile(name, text)  APP.openFile(kind)→{ok,name,path,text}
+     APP.saveCsv(種類, text)  名前に日時を付けて保存する．偽の値なら _sim も付ける
+     APP.call(名前, …引数)  Pythonの関数．例外も {ok:false,error} にする
+     APP.order(題, 命令)  APP.run で送り，結果をステータスバーに出す
+     APP.num(値, 小数の桁)  nullなら —
+     APP.limit(項目, 範囲)  入れた値が範囲外だと知らせる．範囲が空なら，その知らせを消す
+     APP.clock(t)      補正データの時計の t を，PCの時計の時刻（UTC）の文字にする
+     APP.rich(文)      バッククォートの中を等幅にした要素の並び
+     APP.titles()      枠の [id, 題] の並び
+     APP.on の config（設定ファイルを読んだ．{values,ignored}），corr の引数（'state' 'list' 'setup' 欄へ移る 'lack' 足りない欄へ移る），load（保存した設定を読んだ），
+       source（値の出どころが別のものになった．前の受信元でためた結果は，ここで捨てる） */
+(function (root) {
+'use strict';
+
+const FRAME = 100; // 描画の間隔[ms]
+const REPLY = 1000, BACK = 15000; // 返事と，再起動からの戻りを待つ時間[ms]
+const BAUDS = [9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600];
+const SCENES = { ok: '正常', weak: '副アンテナが弱い', noslave: '副アンテナが未接続', noant: '主アンテナが未接続', garbage: '文字化け', cut: '5秒の無音', mute: '出力なし', rtk: '補正データあり' };
+const CLOSED = { state: 'closed', kind: null, name: '', bytes: 0, sent: 0, rate: 0, age: null, sent_age: null, error: '' };
+const NOREC = { on: false, path: '', bytes: 0 };
+
+/* 配置．大きさは1440×860のときのpx．窓の大きさに合わせて share() が直す */
+const LAYOUTS = {
+  std: { name: '標準', cols: [264, 824, 336], bands: ['hdg', 'pitch', 'len', 'cn'],
+    panes: [[['message', 582], ['diag', 190]], [['level', 222], ['series', 374], ['console', 172]], [['heading', 262], ['sky', 236], ['nav', 270]]] },
+  head: { name: '方位', cols: [264, 780, 380], bands: ['hdg', 'pitch', 'hs', 'len'],
+    panes: [[['diag', 190], ['nav', 582]], [['series', 600], ['console', 172]], [['heading', 262], ['static', 510]]] },
+  corr: { name: '補正', cols: [336, 752, 336], bands: ['q', 'age', 'sh'],
+    panes: [[['corr', 582], ['diag', 190]], [['series', 300], ['rtcm', 296], ['console', 172]], [['scatter', 502], ['nav', 270]]] },
+  conf: { name: '設定', cols: [500, 660, 264], bands: ['hdg', 'pitch', 'len', 'cn'],
+    panes: [[['config', 776]], [['fields', 600], ['console', 172]], [['message', 582], ['diag', 190]]] },
+};
+const HOME = { corr: 0, config: 0, scatter: 2 }; // 配置にない枠を出す列．ほかは中央
+/* 高さ．まず左の値まで縮め，まだ足りなければ右の値まで縮める（右は，中を縦に送って見る枠と，小さくしても読める図） */
+const LOW = { level: [150, 110], series: [250, 186], console: [110, 78], heading: [214, 214], sky: [122, 122], nav: [269, 60], diag: [190, 190], message: [150, 80],
+  scatter: [330, 256], corr: [380, 120], rtcm: [120, 80], static: [221, 120], twopoint: [220, 120], config: [150, 120], fields: [120, 80] };
+/* 横に欠けない幅 */
+const WIDE = { message: 190, diag: 250, nav: 230, heading: 240, sky: 200, static: 376, scatter: 230, corr: 306, config: 392, level: 460, series: 460, console: 460, rtcm: 460, fields: 460, twopoint: 460 };
+const MIDDLE = 240; // 中央の列は，左右の列がWIDEまで縮んでも足りないときに，ここまで縮める
+const GROW = { diag: 0, nav: 0, console: 0, level: 0.25 }; // 余りを受け取る割合
+const GAP = 4, PAD = 4, HARD = 44;
+
+const events = {}, panes = new Map(), settings = { version: 1, port: null, baud: 'auto', base: null, hints: true, layout: 'std', layouts: {}, corr: {} };
+const APP = {
+  rx: null, t: 0, mon: null, tc: 0, src: null, api: null, poller: null,
+  link: { kind: null, name: '', state: 'closed', opens: 0, port: null, baud: null, since: null, error: '', dropped: 0 },
+  rec: NOREC, corr: CLOSED, sim: false, base: null, set: settings, frozen: false,
+  view: null, diag: [], pick: 'UNIHEADINGA', manualAt: '', corrConfig: null,
+};
+const DAY = 86400e3;
+APP.clock = (t) => UM.hms((((Date.now() - (APP.tc - t)) % DAY) + DAY) % DAY);
+APP.num = (v, digits) => (v == null ? '—' : v.toFixed(digits).replace(/^-(0\.?0*)$/, '$1')); // −0.00 は 0.00
+const $ = (id) => document.getElementById(id);
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/* ---- 小さな道具 ---- */
+function fill(node, attrs, kids) {
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+    else node.setAttribute(k, v === true ? '' : v);
+  }
+  node.append(...kids.flat(Infinity).filter((x) => x != null && x !== false));
+  return node;
+}
+APP.el = (tag, attrs, ...kids) => fill(document.createElement(tag), attrs, kids);
+APP.svg = (tag, attrs, ...kids) => fill(document.createElementNS('http://www.w3.org/2000/svg', tag), attrs, kids);
+const el = APP.el;
+APP.text = (node, s) => { if (node.textContent !== s) node.textContent = s; };
+const flag = (node, name, on) => { if (node.classList.contains(name) !== !!on) node.classList.toggle(name, !!on); };
+const off = (node, yes) => { if (node.disabled !== !!yes) node.disabled = !!yes; };
+
+APP.on = (event, fn) => { (events[event] || (events[event] = [])).push(fn); };
+function emit(event, ...args) {
+  for (const fn of events[event] || []) try { fn(...args); } catch (e) { console.error(event, e); }
+}
+/* Pythonの関数を呼ぶ．例外も {ok:false,error} にする */
+async function call(name, ...args) {
+  if (!APP.api) return { ok: false, error: 'ブラウザでは使えない操作' };
+  try { return (await APP.api[name](...args)) ?? { ok: false, error: '返事なし' }; } catch (e) { console.error(name, e); return { ok: false, error: 'プログラムの内部で失敗' }; }
+}
+
+APP.call = call;
+
+/* ---- 設定の保存 ---- */
+const secret = (key, value) => (/pass|pw/i.test(key) ? undefined : value);
+let saving = null, writing = Promise.resolve({ ok: true, error: '' }), loaded = false; // 読み込む前には書かない
+APP.save = () => {
+  if (!saving) saving = (async () => {
+    await writing;
+    await wait(200);
+    saving = null;
+    if (loaded) writing = call('save', JSON.parse(JSON.stringify(settings, secret)));
+    return writing;
+  })();
+  return saving;
+};
+
+function load(saved) {
+  const s = saved && typeof saved === 'object' ? saved : {};
+  if (s.port && typeof s.port.device === 'string') settings.port = { device: s.port.device, id: String(s.port.id || '') };
+  if (s.baud === 'auto' || BAUDS.includes(s.baud)) settings.baud = s.baud;
+  if (typeof s.base === 'number' && s.base > 0) settings.base = s.base;
+  if (typeof s.hints === 'boolean') settings.hints = s.hints;
+  if (LAYOUTS[s.layout]) settings.layout = s.layout;
+  if (s.layouts && typeof s.layouts === 'object') for (const id of Object.keys(LAYOUTS)) if (sound(s.layouts[id])) settings.layouts[id] = s.layouts[id];
+  if (s.corr && typeof s.corr === 'object') settings.corr = s.corr;
+  APP.base = settings.base;
+}
+/* 保存してあった配置が使える形か */
+function sound(v) {
+  const size = (x) => typeof x === 'number' && x > 0 && x < 1e5;
+  if (!v || !Array.isArray(v.cols) || v.cols.length !== 3 || !v.cols.every(size) || !Array.isArray(v.panes) || v.panes.length !== 3) return false;
+  const all = v.panes.flat();
+  return v.panes.every(Array.isArray) && all.every((p) => Array.isArray(p) && typeof p[0] === 'string' && size(p[1]))
+    && new Set(all.map((p) => p[0])).size === all.length && Array.isArray(v.bands) && v.bands.length > 0 && size(v.span);
+}
+
+/* ---- ファイル．APIがなければブラウザの機能で代える ---- */
+APP.saveFile = async (name, text) => {
+  if (APP.api) {
+    const r = await call('save_file', name, text);
+    if (r.ok) APP.say(`保存　${r.path}`); else if (r.error) APP.say(r.error);
+    return r;
+  }
+  const url = URL.createObjectURL(new Blob([text], { type: 'application/octet-stream' }));
+  el('a', { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  return { ok: true, path: name, text: '', error: '' };
+};
+APP.openFile = async (kind) => {
+  if (APP.api) {
+    const r = await call('open_file', kind);
+    if (!r.ok && r.error) APP.say(r.error);
+    return { ...r, name: String(r.path || '').split(/[\\/]/).pop() };
+  }
+  return new Promise((done) => {
+    const input = el('input', { type: 'file', id: 'file', hidden: true, onchange: async () => {
+      const file = input.files[0], bytes = new Uint8Array(await file.arrayBuffer());
+      input.remove();
+      let text = '';
+      if (kind === 'config') text = new TextDecoder().decode(bytes);
+      else for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768)); // 1バイト＝1文字
+      done({ ok: true, name: file.name, path: file.name, text, error: '' });
+    }, oncancel: () => { input.remove(); done({ ok: false, error: '' }); } });
+    document.body.append(input);
+    input.click();
+  });
+};
+APP.saveCsv = (kind, text) => APP.saveFile(`um982_${kind}${stamp()}${/偽|擬似/.test(fakeText()) ? '_sim' : ''}.csv`, text); // 偽の値は，名前でも分かるように
+const stamp = () => { const d = new Date(), p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`; };
+
+/* ---- 受信元 ---- */
+let session = 0; // 利用者がつなぐか切るたびに増える
+let starting = Promise.resolve(), ending = Promise.resolve(), first = false, seenVer = null, lastPerf = performance.now();
+let port = null, ports = []; // ツールバーで選んでいるポート．{demo:true} はデモ
+let asked = 0, askedAt = 0; // VERSIONA を送り直した回数と時刻
+let opens = null; // poll() で最後に見た，開いた回数
+const live = () => APP.src && APP.link.state === 'open';
+const canSend = () => live() && APP.link.kind !== 'log';
+const isLog = () => !!APP.src && APP.link.kind === 'log';
+const playing = () => isLog() && APP.src.state.playing && !APP.src.state.ended;
+
+/* 値の出どころ．ログは名前まで，基板は擬似かどうかまで見る（つなぎ直しでポートの名前は変わることがある） */
+let origin = null;
+function comeFrom(kind, name, sim) {
+  const o = origin;
+  origin = { kind, name, sim: sim ?? (o && o.kind === kind && o.name === name ? o.sim : null) };
+  if (o && (o.kind !== kind || o.name !== name || (o.sim !== null && o.sim !== origin.sim))) emit('source');
+}
+function wipe() { APP.rx.reset(); seenVer = null; emit('reset'); }
+function setLink(change) {
+  const before = APP.link.state;
+  Object.assign(APP.link, change);
+  if (change.state && change.state !== before) emit('status');
+}
+/* 受信元を1つ動かす．返すのは start() の結果 */
+async function begin(src, state = 'opening') {
+  APP.src = src;
+  first = src.kind !== 'serial';
+  comeFrom(src.kind, src.kind === 'log' ? src.name : '', src.kind === 'serial' ? null : src.sim);
+  setLink({ kind: src.kind, name: src.name, state, since: APP.t, error: '', dropped: 0, port: src.kind === 'serial' ? src.name : null, baud: null });
+  src.onLines = (lines, t) => { if (APP.src === src) receive(lines, t); };
+  let r;
+  starting = (async () => { try { r = await src.start(); } catch (e) { console.error(e); r = { ok: false, error: '開始に失敗' }; } })();
+  await starting;
+  return r || { ok: false, error: '開始に失敗' };
+}
+/* 今の受信元を止める．先に始まった停止と，判定中の start() が戻るのも待つ */
+function halt() {
+  const src = APP.src, before = ending, began = starting;
+  APP.src = null;
+  if (src) ending = (async () => {
+    await before;
+    try { await src.stop(); } catch (e) { console.error(e); }
+    await began;
+  })();
+  return ending;
+}
+async function connect(make) {
+  const my = ++session;
+  APP.sim = false;
+  setLink({ state: 'closed' });
+  await halt();
+  if (my !== session) return;
+  APP.frozen = false;
+  frozenAt = null;
+  wipe();
+  const src = make(), r = await begin(src);
+  if (my !== session) return;
+  if (!r.ok) { APP.src = null; setLink({ state: 'closed', error: r.error || '' }); return; }
+  if (src.kind === 'serial') { if (APP.link.state === 'opening') setLink({ state: 'open', baud: r.baud ?? APP.link.baud }); return; }
+  setLink({ state: 'open', opens: APP.link.opens + 1 });
+  asked = 0;
+  if (src.kind === 'demo') hello();
+}
+async function disconnect() {
+  ++session;
+  APP.sim = false;
+  setLink({ state: 'closed', error: '' });
+  await halt();
+}
+function toggleLink() {
+  if (APP.src || APP.link.state === 'opening') return disconnect();
+  if (!APP.api || (port && port.demo)) return connect(() => SRC.demo());
+  if (!port) { APP.say('ポートなし'); return; }
+  const { device } = port, baud = settings.baud;
+  return connect(() => SRC.serial(APP.poller, device, baud));
+}
+function hello() { askedAt = performance.now(); APP.send('VERSIONA'); }
+
+function receive(lines, t) {
+  APP.t = t;
+  if (first) { first = false; APP.link.since = t; }
+  for (const line of lines) {
+    const name = APP.rx.feed(line, t);
+    if (name) emit('line', name, t);
+  }
+  if (APP.rx.ver && APP.rx.ver !== seenVer) {
+    seenVer = APP.rx.ver;
+    APP.sim = seenVer.sim;
+    if (APP.src && APP.src.kind === 'serial') comeFrom('serial', '', APP.sim);
+  }
+}
+/* poller から毎回来る poll() の結果 */
+function onStatus(p) {
+  APP.tc = p.now;
+  if (p.rec) APP.rec = p.rec;
+  if (p.corr) {
+    const before = APP.corr.state, kept = p.corr.state === 'closed' && !p.corr.error ? APP.corr.error : p.corr.error;
+    APP.corr = { ...p.corr, error: kept || '' };
+    if (p.corr.state !== before) emit('corr', 'state');
+  }
+  const link = APP.link, again = p.state === 'open' && opens !== null && p.opens !== opens;
+  if (opens === null || p.state === 'open') opens = p.opens;
+  if (!APP.src || link.kind !== 'serial') return;
+  if (p.state === 'closed') return; // 開く前と，閉じたあと．理由は start() の返り値
+  setLink({ state: p.state, port: p.port ?? link.port, baud: p.baud ?? link.baud, dropped: p.dropped || 0, error: p.error || '', opens: p.opens });
+  if (again) { APP.rx.renew(); seenVer = null; link.since = p.now; asked = 0; hello(); }
+}
+
+APP.send = async (text) => {
+  if (!canSend()) {
+    const error = isLog() ? '再生中は送れません' : { lost: '切断中', opening: '接続中' }[APP.link.state] || '未接続';
+    APP.say(error);
+    return { ok: false, error };
+  }
+  APP.rx.note('tx', text, APP.t);
+  let r;
+  try { r = await APP.src.send(text); } catch (e) { console.error(e); r = { ok: false, error: '送信に失敗' }; }
+  if (!r.ok) { APP.rx.note('er', `${text}　${r.error}`, APP.t); APP.say(r.error); }
+  return r;
+};
+async function until(get, ms) {
+  for (const end = performance.now() + ms; ;) {
+    const v = get();
+    if (v || performance.now() >= end) return v || null;
+    await wait(20);
+  }
+}
+let queue = Promise.resolve();
+APP.run = (cmds) => { const my = session, job = queue.then(() => runAll(cmds, my)); queue = job.catch(() => {}); return job; };
+async function runAll(cmds, my) {
+  const out = [];
+  for (const cmd of cmds) {
+    if (my !== session) { out.push({ cmd, ok: false, text: '切断' }); continue; }
+    const mark = APP.rx.replies.at(-1), sent = await APP.send(cmd), same = cmd.trim().toUpperCase();
+    if (!sent.ok) { out.push({ cmd, ok: false, text: sent.error }); continue; }
+    const hit = await until(() => {
+      const list = APP.rx.replies;
+      for (let i = list.length - 1; i >= 0 && list[i] !== mark; i--) if (list[i].cmd.trim().toUpperCase() === same) return list[i];
+      return my !== session && { ok: false, text: '切断' };
+    }, REPLY);
+    out.push(hit ? { cmd, ok: hit.ok, text: hit.text } : { cmd, ok: false, text: '返事なし' });
+    const danger = UM.danger(cmd);
+    if (hit && hit.ok && danger && danger.restart && !(await comeBack(danger, my))) {
+      out.pop();
+      for (const rest of cmds.slice(out.length)) out.push({ cmd: rest, ok: false, text: '応答なし' });
+      return out;
+    }
+  }
+  return out;
+}
+/* 再起動した基板が戻るまで待つ */
+async function comeBack(danger, my) {
+  const end = performance.now() + BACK;
+  if (danger.name === 'FRESET' && APP.link.kind === 'serial' && APP.link.baud !== 115200) {
+    const device = APP.link.port;
+    await halt();
+    if (my !== session) return false;
+    if (settings.baud !== 'auto') { settings.baud = 115200; APP.save(); }
+    const r = await begin(SRC.serial(APP.poller, device, 115200));
+    if (my !== session) return false;
+    if (!r.ok) { APP.src = null; setLink({ state: 'closed', error: r.error || '' }); return false; }
+    if (APP.link.state === 'opening') setLink({ state: 'open', baud: 115200 });
+  }
+  const before = APP.rx.ver;
+  await wait(1000);
+  while (my === session && performance.now() < end) {
+    await APP.send('VERSIONA');
+    if (await until(() => my !== session || (APP.rx.ver && APP.rx.ver !== before), 1000)) return my === session;
+  }
+  return false;
+}
+/* 命令をまとめて送り，結果をステータスバーに出す */
+async function order(name, cmds) {
+  APP.say(`${name}　送信中`);
+  const r = await APP.run(cmds), bad = r.filter((x) => !x.ok);
+  APP.say(bad.length ? `${name}　${bad.length}件失敗　${bad[0].cmd}：${bad[0].text}` : `${name}　OK`);
+  return r;
+}
+APP.order = order;
+async function risky(name, label, after = []) {
+  const my = session, cmd = name;
+  if (await APP.ask(UM.danger(cmd).text, label) && my === session) await order(label, [cmd, ...after]);
+}
+
+/* ---- 操作 ---- */
+const has = (id) => panes.has(id);
+const serialOpen = () => !!APP.api && APP.link.kind === 'serial' && APP.link.state === 'open';
+const corrOn = () => APP.corr.state !== 'closed';
+let corrBusy = false;
+const closed = () => !APP.src && APP.link.state !== 'opening';
+/* 名前：{label 文か関数, key 右に出すキー, can できるか, check 印, run} */
+const ACTS = {
+  logOpen: { label: 'ログを開く', run: async () => { const f = await APP.openFile('log'); if (f.ok) await connect(() => SRC.log(f.text, f.name)); } },
+  record: { label: () => (APP.rec.on ? '記録停止' : '記録開始'), key: 'F3', can: () => serialOpen() || (!!APP.api && APP.rec.on), run: async () => {
+    const on = !APP.rec.on, r = await call('record', on);
+    if (!r.ok) APP.say(r.error); else if (on) APP.send('VERSIONA'); else APP.say(`保存　${r.path}`);
+  } },
+  csv: { label: 'CSVで書き出す', can: () => isLog() || APP.rx.rows.length > 0, run: async () => {
+    const rows = isLog() ? await APP.src.rows() : APP.rx.rows;
+    if (rows.length) await APP.saveCsv('', UM.csv(rows));
+    else APP.say('書き出す値なし');
+  } },
+  configOpen: { label: '設定ファイルを開く', can: () => has('config'), run: async () => {
+    const f = await APP.openFile('config');
+    if (f.ok) { show('config'); emit('config', UM.importConfig(f.text)); }
+  } },
+  configSave: { label: '設定ファイルを保存', can: () => Object.keys(APP.rx.cfg).length > 0, run: () => APP.saveFile('um982_config.txt', UM.exportConfig(UM.values(APP.rx.cfg))) },
+  quit: { label: '終了', can: () => !!APP.api, run: async () => { await APP.save(); call('quit'); } },
+
+  layout: { check: (id) => settings.layout === id, run: (id) => { if (LAYOUTS[id]) { settings.layout = id; useLayout(); APP.save(); } } },
+  layoutReset: { label: '配置を初期状態に戻す', run: () => { delete settings.layouts[settings.layout]; useLayout(); APP.save(); } },
+  maximize: { label: '最大化', check: () => !!maxed, run: (id) => { maxed = maxed ? null : has(id) ? id : inView(active) ? active : shownIds[0]; peek = null; place(); } },
+  pane: { can: has, check: (id) => inView(id), run: (id) => (inView(id) ? hide(id) : show(id)) },
+  show: { can: has, run: (id) => show(id) },
+
+  connect: { label: () => (closed() ? '接続' : '切断'), key: 'F2', run: toggleLink },
+  port: { can: () => !!APP.api && closed(), run: (p) => { port = p; if (!p.demo) { settings.port = { device: p.device, id: p.id }; APP.save(); } } },
+  baud: { can: () => !!APP.api && closed(), run: (v) => { settings.baud = v; APP.save(); } },
+  base: { run: (m) => { APP.base = settings.base = m; if (tools.base !== document.activeElement) tools.base.value = showBase(); dirty = true; APP.save(); } },
+  pause: { can: () => !!APP.src, run: () => { if (isLog()) playing() ? APP.src.pause() : resume(); else freeze(!APP.frozen); } },
+  play: { can: () => !!APP.src, run: () => { if (isLog()) resume(); else freeze(false); } },
+  step: { can: isLog, run: () => { APP.src.pause(); APP.src.step(); } },
+  speed: { can: isLog, check: (n) => isLog() && APP.src.speed === n, run: (n) => { APP.src.speed = n; } },
+  seek: { can: isLog, run: rewind },
+  scene: { can: () => !!APP.src && !!APP.src.machine, check: (s) => !!APP.src && !!APP.src.machine && APP.src.machine.scn === s, run: (s) => { APP.src.machine.scn = s; } },
+
+  basic: { label: '基本の出力を始める', key: 'F5', can: canSend, run: () => order('基本の出力', [...UM.BASIC, ...UM.READ]) },
+  read: { label: '今の設定を読む', can: canSend, run: () => order('設定の読み取り', UM.READ) },
+  store: { label: '基板に保存', can: canSend, run: () => risky('SAVECONFIG', '基板に保存') },
+  reset: { label: '再起動', can: canSend, run: () => risky('RESET', '再起動', UM.READ) },
+  factory: { label: '初期化', can: canSend, run: () => risky('FRESET', '初期化', UM.READ) },
+
+  corr: { label: () => (corrOn() ? '切断' : '接続'), can: () => !!APP.api && has('corr') && !corrBusy, run: async () => {
+    if (!corrOn() && !APP.corrConfig) show('corr'); // 枠が出ると，前回の設定が入る
+    if (!corrOn() && !APP.corrConfig) { emit('corr', 'lack'); return; }
+    corrBusy = true; // 開くと閉じるを，前の返事が来てから呼ぶ
+    try {
+      if (corrOn()) { const r = await call('corr_close'); if (!r.ok) APP.say(r.error); return; }
+      APP.corr = { ...APP.corr, error: '' };
+      const r = await call('corr_open', APP.corrConfig);
+      if (r.ok) APP.mon.reset(); else APP.corr = { ...APP.corr, error: r.error };
+    } finally { corrBusy = false; emit('corr', 'state'); }
+  } },
+  corrList: { label: '配信局の一覧', can: () => !!APP.api && has('corr'), run: () => { show('corr'); emit('corr', 'list'); } },
+  corrSetup: { label: '受け取り方', can: () => has('corr'), run: () => { show('corr'); emit('corr', 'setup'); } },
+  clear: { label: '統計を消去', run: () => APP.rx.clear() },
+
+  manual: { label: '使い方', key: 'F1', can: () => has('manual'), run: (at) => { APP.manualAt = at || ''; if (maxed !== 'manual') peek = { back: maxed }; maxed = 'manual'; place(); } },
+  hints: { label: 'ヒントを出す', check: () => settings.hints, run: () => { settings.hints = !settings.hints; unhint(); APP.save(); } },
+  about: { label: '版の情報', run: async () => { const r = APP.api ? await call('info') : {}; await dialog('版の情報', `UM982Tool　${r.version || '—'}`, ['閉じる']); } },
+  console: { can: () => has('console'), run: () => { show('console'); requestAnimationFrame(() => { const i = document.querySelector('#cmd input'); if (i) i.focus(); }); } },
+};
+const label = (a) => (typeof a.label === 'function' ? a.label() : a.label);
+APP.can = (name, ...args) => { const a = ACTS[name]; return !!a && (!a.can || !!a.can(...args)); };
+APP.act = (name, ...args) => (APP.can(name, ...args) ? ACTS[name].run(...args) : undefined);
+function resume() { if (APP.src.state.ended) rewind(0); APP.src.resume(); }
+/* ログの位置を移す．移した先の最初の行を待つ間は，つないだ直後と同じ扱い */
+function rewind(at) { wipe(); first = true; APP.link.since = APP.t; APP.src.seek(at); }
+
+/* 表示の一時停止．止めた時点の写しを持ち，枠の大きさを変えたときは写しから描き直す */
+let frozenAt = null;
+function freeze(on) {
+  APP.frozen = on;
+  frozenAt = null;
+  if (!on) return;
+  dirty = true; // 写しを取った時点の値で，1回だけ描いておく
+  // CSVの行（7万行まで）は枠が使わないので，写さずに同じものを指す
+  const own = Object.entries(APP.rx), big = own.filter(([k]) => /^_?row/i.test(k)), rest = own.filter(([k]) => !/^_?row/i.test(k));
+  const rx = Object.assign(Object.create(UM.Rx.prototype), structuredClone(Object.fromEntries(rest)), Object.fromEntries(big));
+  frozenAt = { t: APP.t, rx, link: { ...APP.link }, corr: APP.corr, tc: APP.tc, mon: Object.assign(Object.create(Object.getPrototypeOf(APP.mon)), structuredClone({ ...APP.mon })) };
+}
+
+/* ---- メニューの中身 ---- */
+const item = (name, arg, text, help) => {
+  const a = ACTS[name];
+  return { label: text || label(a), key: a.key, help: help || `menu.${name}`, off: !APP.can(name, arg), check: a.check && a.check(arg), run: () => APP.act(name, arg) };
+};
+const MENUS = [
+  ['ファイル', 'F', 'file', () => [item('logOpen'), item('record'), item('csv'), null, item('configOpen'), item('configSave'), null, item('quit')]],
+  ['表示', 'V', 'view', () => [...Object.keys(LAYOUTS).map((id, i) => ({ ...item('layout', id, LAYOUTS[id].name, 'menu.layout'), key: `Ctrl+${i + 1}` })), null, item('layoutReset'), item('maximize')]],
+  ['受信機', 'R', 'device', () => [item('connect'), null, item('basic'), item('read'), item('store'), item('reset'), item('factory'),
+    ...(APP.link.kind === 'demo' ? [null, ...Object.entries(SCENES).map(([k, s]) => item('scene', k, `デモ：${s}`))] : [])]],
+  ['補正データ', 'C', 'corr', () => [item('corr', undefined, null, 'menu.corrOpen'), item('corrList'), item('corrSetup')]],
+  ['解析', 'A', 'analysis', () => [item('show', 'static', '静止試験', 'menu.static'), item('show', 'twopoint', '2点の差', 'menu.twopoint'), item('clear')]],
+  ['ウィンドウ', 'W', 'window', () => [...panes.values()].filter((p) => p.id !== 'manual').map((p) => item('pane', p.id, p.title, 'menu.pane'))],
+  ['ヘルプ', 'H', 'help', () => [item('manual'), item('hints'), item('about')]],
+];
+
+/* ---- 下に開く一覧 ---- */
+let pop = null, byKey = false, skip = null; // skipは，押して閉じた一覧の部品．同じ押し下げで開き直さない
+function closePop(back = true) {
+  if (!pop) return;
+  const p = pop;
+  pop = null;
+  unhint();
+  p.node.remove();
+  if (p.done) p.done();
+  if (back && p.from && p.from.isConnected) p.from.focus({ preventScroll: true });
+}
+APP.popup = (items, at, { done, from = document.activeElement } = {}) => {
+  if (skip === at) { skip = null; return null; }
+  closePop();
+  const node = el('div', { class: 'pop', role: 'menu' }, items.map((x) => {
+    if (!x) return el('hr');
+    const row = el('div', { role: x.check == null ? 'menuitem' : 'menuitemcheckbox', 'aria-checked': x.check == null ? null : String(!!x.check), 'aria-disabled': x.off ? 'true' : null, tabindex: -1, 'data-help': x.help,
+      onpointermove: () => { if (document.activeElement !== row) row.focus({ preventScroll: true }); },
+      onclick: () => { if (x.off) return; closePop(); x.run(); } },
+    el('i', null, x.check ? '✓' : ''), el('span', null, x.label), x.key && el('em', null, x.key));
+    return row;
+  }));
+  document.body.append(node);
+  const r = at instanceof Element ? at.getBoundingClientRect() : { left: at.x, bottom: at.y, top: at.y }, { width, height } = node.getBoundingClientRect();
+  node.style.left = `${Math.max(2, Math.min(r.left, innerWidth - width - 2))}px`;
+  node.style.top = `${r.bottom + height <= innerHeight - 2 ? r.bottom : Math.max(2, r.top - height)}px`;
+  pop = { node, done, from, at };
+  if (byKey) (node.querySelector('[aria-checked=true]') || node.querySelector('[role^=menuitem]')).focus();
+  return node;
+};
+function popKey(e) {
+  const rows = [...pop.node.querySelectorAll('[role^=menuitem]')], i = rows.indexOf(document.activeElement);
+  const go = (k) => rows[(k + rows.length) % rows.length].focus();
+  if (e.key === 'ArrowDown') go(i + 1);
+  else if (e.key === 'ArrowUp') go(i < 0 ? rows.length - 1 : i - 1);
+  else if (e.key === 'Home') go(0);
+  else if (e.key === 'End') go(rows.length - 1);
+  else if (e.key === 'Enter' || e.key === ' ') { if (i >= 0) rows[i].click(); }
+  else if (e.key === 'Escape') { if (tip.node && tip.node.isConnected) unhint(); else closePop(); }
+  else if (e.key === 'Tab') closePop();
+  else if (pop.bar != null && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) openMenu(pop.bar + (e.key === 'ArrowLeft' ? -1 : 1));
+  else return false;
+  return true;
+}
+
+/* ---- メニューバー ---- */
+let bar = [], barFrom = null;
+function openMenu(i) {
+  const k = (i + bar.length) % bar.length, from = pop && pop.bar != null ? pop.from : barFrom || document.activeElement;
+  closePop(false);
+  const node = APP.popup(MENUS[k][3](), bar[k], { from, done: () => bar[k].classList.remove('on') });
+  pop.bar = k;
+  bar[k].classList.add('on');
+  if (byKey) node.querySelector('[role^=menuitem]').focus();
+}
+function buildMenu() {
+  bar = MENUS.map(([name, key, id], i) => el('span', { role: 'menuitem', tabindex: -1, 'aria-haspopup': 'menu', 'data-help': `menu.${id}`,
+    onpointerdown: (e) => { e.preventDefault(); if (pop && pop.bar === i) closePop(); else openMenu(i); },
+    onpointerenter: () => { if (pop && pop.bar != null && pop.bar !== i) openMenu(i); } }, `${name}(${key})`));
+  $('menu').setAttribute('role', 'menubar');
+  $('menu').append(...bar);
+}
+function barKey(e) {
+  const i = bar.indexOf(document.activeElement);
+  if (i < 0) return false;
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') bar[(i + bar.length + (e.key === 'ArrowLeft' ? -1 : 1)) % bar.length].focus();
+  else if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') openMenu(i);
+  else if (e.key === 'Escape') leaveBar();
+  else return false;
+  return true;
+}
+function leaveBar() { const f = barFrom; barFrom = null; if (f && f.isConnected && f !== document.body) f.focus(); else document.activeElement.blur(); }
+
+/* ---- ツールバー ---- */
+const ICONS = {
+  connect: '<path d="M2 8h3M11 8h3M5 5h6v6H5z"/>', record: '<circle cx="8" cy="8" r="4.5" fill="#c00000" stroke="none"/>', play: '<path d="M5 3l8 5-8 5z" fill="#222"/>',
+  pause: '<path d="M5 3v10M11 3v10" stroke-width="2.5"/>', step: '<path d="M3 3l6 5-6 5zM12 3v10" fill="#222"/>',
+};
+const tools = {};
+function icon(name, text) {
+  const b = tools[name] = el('button', { class: 'ib', 'aria-label': text, 'data-help': `tool.${name}`, onclick: () => APP.act(name) });
+  b.innerHTML = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#222">${ICONS[name]}</svg>`; // 決まった絵だけ
+  return b;
+}
+const combo = (name, id, open) => (tools[name] = el('button', { class: 'cb', id, 'aria-haspopup': 'menu', 'data-help': `tool.${name}`, onclick: open }));
+const pick = (name, values, names) => (e) => APP.popup(values.map((v, i) => ({ label: names[i], check: v === current[name](), run: () => APP.act(name, v) })), e.currentTarget);
+const current = { baud: () => settings.baud, speed: () => (isLog() ? APP.src.speed : 1), layout: () => settings.layout };
+const portName = (p) => (!p ? '—' : p.demo ? 'デモ' : [p.device, String(p.name || '').replace(/\s*\(COM\d+\)\s*$/, '')].filter((s, i, a) => s && (!i || s !== a[0])).join('　'));
+
+function buildTools() {
+  const line = () => el('i');
+  const base = tools.base = el('input', { class: 'fd', id: 'base', 'aria-label': '基線長 cm', inputmode: 'decimal', maxlength: 8, 'data-help': 'tool.base', oninput: () => {
+    const s = base.value.normalize('NFKC').trim(), v = +s, good = s === '' || (v >= 0.1 && v <= 10000);
+    flag(base, 'bad', !good);
+    APP.limit('基線長', !good && '0.1〜10000 cm');
+    APP.act('base', s && good ? Math.round(v * 1e3) / 1e5 : null);
+  }, onkeydown: (e) => { if (e.key === 'Enter') base.blur(); }, onblur: () => { if (!base.classList.contains('bad')) base.value = showBase(); } });
+  const seek = tools.seek = el('input', { type: 'range', id: 'seek', min: 0, max: 1000, value: 0, 'aria-label': '再生の位置', 'data-help': 'tool.seek',
+    onpointerdown: () => { seeking = true; }, oninput: () => { seeking = true; }, onchange: () => { seeking = false; APP.act('seek', seek.value / 1000); }, onpointerup: () => { seeking = false; }, onpointercancel: () => { seeking = false; } });
+  $('tb').append(
+    icon('connect', '接続'), combo('port', 'port', openPorts), combo('baud', 'baud', pick('baud', ['auto', ...BAUDS], ['自動', ...BAUDS.map(String)])), line(),
+    icon('record', '記録'), icon('play', '再生'), icon('pause', '一時停止'), icon('step', '1行送り'), combo('speed', 'speed', pick('speed', [1, 2, 5, 10], ['×1', '×2', '×5', '×10'])), seek, line(),
+    el('span', null, '配置'), combo('layout', 'layout', pick('layout', Object.keys(LAYOUTS), Object.values(LAYOUTS).map((l) => l.name))), line(),
+    el('span', null, '基線長'), base, el('span', null, 'cm'));
+  // 押しても入力欄からフォーカスを取らない．Spaceが，直前に押したボタンに効かないように
+  $('tb').addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
+}
+const showBase = () => (APP.base == null ? '' : (APP.base * 100).toFixed(1));
+let seeking = false;
+async function openPorts() {
+  const r = await call('ports');
+  ports = Array.isArray(r) ? r : [];
+  APP.popup([...(ports.length ? ports.map((p) => ({ label: portName(p), check: !!port && port.device === p.device, run: () => APP.act('port', p) })) : [{ label: 'ポートなし', off: true, run() {} }]),
+    null, { label: 'デモ', check: !!port && !!port.demo, run: () => APP.act('port', { demo: true }) }], tools.port);
+}
+/* 前回のポート．名前とidの両方が合うもの．なければ，同じidが1つだけのとき */
+function findPort(saved) {
+  if (!saved) return null;
+  const same = ports.filter((p) => p.id && p.id === saved.id);
+  return ports.find((p) => p.device === saved.device && p.id === saved.id) || (same.length === 1 ? same[0] : null);
+}
+function drawTools() {
+  const log = isLog(), on = playing();
+  flag(tools.connect, 'on', !closed());
+  tools.connect.setAttribute('aria-pressed', String(!closed()));
+  flag(tools.record, 'on', APP.rec.on);
+  flag(tools.play, 'on', on);
+  flag(tools.pause, 'on', log ? !on && !APP.src.state.ended : APP.frozen);
+  for (const name of ['record', 'play', 'pause', 'step', 'port', 'baud', 'speed', 'seek']) off(tools[name], !APP.can(name));
+  APP.text(tools.port, APP.api ? portName(port) : 'デモ');
+  APP.text(tools.baud, settings.baud === 'auto' ? '自動' : String(settings.baud));
+  APP.text(tools.speed, `×${current.speed()}`);
+  APP.text(tools.layout, LAYOUTS[settings.layout].name);
+  if (!seeking) { const s = log && APP.src.state, v = String(s && s.total ? Math.round((1000 * s.pos) / s.total) : 0); if (tools.seek.value !== v) tools.seek.value = v; }
+}
+
+/* ---- 枠の配置 ---- */
+let active = 'series', maxed = null, peek = null, columns = [], shownIds = [];
+const guts = new Map();
+const listed = (c) => APP.view.panes[c].filter(([id]) => has(id));
+const inView = (id) => APP.view.panes.some((col) => col.some(([x]) => x === id));
+
+function useLayout() {
+  const id = settings.layout, d = LAYOUTS[id];
+  APP.view = settings.layouts[id] || { cols: [...d.cols], panes: d.panes.map((c) => c.map((p) => [...p])), bands: [...d.bands], span: 60 };
+  maxed = peek = null;
+  if (!inView(active)) active = has('series') && inView('series') ? 'series' : (APP.view.panes.flat()[0] || ['series'])[0];
+  place();
+}
+function keep() { settings.layouts[settings.layout] = APP.view; dirty = true; APP.save(); }
+APP.keep = keep;
+
+/* 覚えている大きさ want を，今の幅 total に合わせる．余りは伸びる枠へ．
+   不足は，まず伸びる枠から low まで，次に全部から low まで，それでも足りなければ floor まで縮める */
+function share(want, low, floor, grow, total) {
+  const size = [...want], sum = (a) => a.reduce((x, y) => x + y, 0);
+  let left = total - sum(size);
+  if (left > 0) {
+    const w = sum(grow) ? grow : grow.map(() => 1), all = sum(w);
+    size.forEach((_, i) => { size[i] += (left * w[i]) / all; });
+  } else {
+    for (const [some, to] of [[(i) => grow[i] > 0, low], [() => true, low], [() => true, floor]]) {
+      const room = size.map((s, i) => (some(i) ? Math.max(0, s - to[i]) : 0)), all = sum(room), cut = Math.min(all, -left);
+      if (all) size.forEach((_, i) => { size[i] -= (cut * room[i]) / all; });
+      left += cut;
+    }
+    if (left < 0) { const k = total / sum(size); size.forEach((_, i) => { size[i] *= k; }); }
+  }
+  let used = 0; // 端数は切り捨て，最後の1つで合わせる
+  return size.map((s, i) => { const v = i === size.length - 1 ? total - used : Math.round(s); used += v; return Math.max(0, v); });
+}
+function box(node, x, y, w, h) { Object.assign(node.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` }); }
+function place() {
+  const W = $('w').clientWidth - 2 * PAD, H = $('w').clientHeight - 2 * PAD, shown = new Set(), used = new Set();
+  const put = (id, x, y, w, h) => { const p = panes.get(id); mount(p); box(p.node, x, y, w, h); shown.add(id); };
+  const gut = (key, cls, x, y, w, h, drag) => {
+    let g = guts.get(key);
+    if (!g) { guts.set(key, g = el('div', { class: `gut ${cls}` })); g.addEventListener('pointerdown', (e) => startDrag(e, g)); $('w').append(g); }
+    g.drag = drag;
+    box(g, x, y, w, h);
+    used.add(key);
+  };
+  columns = [];
+  if (maxed) put(maxed, PAD, PAD, W, H);
+  else {
+    const cs = [0, 1, 2].filter((c) => listed(c).length);
+    const wide = (c) => Math.min(APP.view.cols[c], Math.max(...listed(c).map(([id]) => WIDE[id] || 200)));
+    const widths = share(cs.map((c) => APP.view.cols[c]), cs.map(wide), cs.map((c) => (c === 1 ? Math.min(MIDDLE, wide(c)) : wide(c))), cs.map((c) => (c === 1 || !cs.includes(1) ? 1 : 0)), W - GAP * (cs.length - 1));
+    let x = PAD;
+    cs.forEach((c, k) => {
+      const list = listed(c), low = (k) => list.map(([id, s]) => Math.min(s, (LOW[id] || [120, 80])[k]));
+      const hs = share(list.map((p) => p[1]), low(0), low(1), list.map(([id]) => GROW[id] ?? 1), H - GAP * (list.length - 1));
+      let y = PAD;
+      list.forEach(([id], i) => {
+        put(id, x, y, widths[k], hs[i]);
+        y += hs[i];
+        if (i < list.length - 1) gut(`${c}-${i}`, 'h', x, y, widths[k], GAP, { axis: 'y', c, i });
+        y += GAP;
+      });
+      columns.push({ c, list, heights: hs, width: widths[k] });
+      x += widths[k];
+      if (k < cs.length - 1) gut(`c${k}`, 'v', x, PAD, GAP, H, { axis: 'x', k });
+      x += GAP;
+    });
+  }
+  for (const [key, g] of guts) if (!used.has(key)) { g.remove(); guts.delete(key); }
+  for (const p of panes.values()) if (p.node) { p.node.hidden = !shown.has(p.id); flag(p.node, 'a', p.id === active); }
+  shownIds = [...shown];
+  arrange();
+  emit('layout');
+  dirty = true;
+}
+/* Tabキーが見えている順に回るように，要素の並びもそろえる．動かすと消える，送った位置とフォーカスは戻す */
+function arrange() {
+  const nodes = shownIds.map((id) => panes.get(id).node), now = [...$('w').children].filter((n) => nodes.includes(n));
+  if (nodes.every((n, i) => n === now[i])) return;
+  const focus = document.activeElement, at = nodes.flatMap((n) => [...n.querySelectorAll('div')]).filter((n) => n.scrollTop || n.scrollLeft).map((n) => [n, n.scrollTop, n.scrollLeft]);
+  $('w').append(...nodes);
+  for (const [n, top, left] of at) { n.scrollTop = top; n.scrollLeft = left; }
+  if (focus !== document.activeElement && focus.getClientRects().length) focus.focus({ preventScroll: true });
+}
+function startDrag(e, g) {
+  if (e.button) return;
+  e.preventDefault();
+  g.setPointerCapture(e.pointerId);
+  g.classList.add('on');
+  const { axis, c, i, k } = g.drag, at = axis === 'x' ? e.clientX : e.clientY;
+  // 動かす前に，今見えている大きさを覚えた値にする
+  columns.forEach((col) => { APP.view.cols[col.c] = col.width; col.list.forEach((p, n) => { p[1] = Math.max(1, col.heights[n]); }); });
+  const col = columns.find((q) => q.c === c), a = axis === 'x' ? columns[k].width : col.heights[i], b = axis === 'x' ? columns[k + 1].width : col.heights[i + 1];
+  const left = axis === 'x' ? columns[k].c : null, right = axis === 'x' ? columns[k + 1].c : null, least = axis === 'x' ? 120 : HARD;
+  const move = (ev) => {
+    const d = Math.max(Math.min(0, least - a), Math.min(Math.max(0, b - least), (axis === 'x' ? ev.clientX : ev.clientY) - at));
+    if (axis === 'x') { APP.view.cols[left] = a + d; APP.view.cols[right] = b - d; } else { col.list[i][1] = a + d; col.list[i + 1][1] = b - d; }
+    place();
+  };
+  const up = () => { g.removeEventListener('pointermove', move); g.removeEventListener('pointerup', up); g.removeEventListener('pointercancel', up); g.classList.remove('on'); keep(); };
+  g.addEventListener('pointermove', move);
+  g.addEventListener('pointerup', up);
+  g.addEventListener('pointercancel', up);
+}
+function mount(p) {
+  if (p.node) return;
+  const head = el('em'), body = el('div', { class: `pane-${p.id}` });
+  p.node = el('section', { class: 'p', id: `p-${p.id}`, 'aria-label': p.title },
+    el('h2', { tabindex: 0, 'data-help': `${p.id}.pane`,
+      ondblclick: (e) => { if (!e.target.closest('button')) APP.act('maximize', p.id); },
+      oncontextmenu: (e) => { e.preventDefault(); e.stopPropagation(); const byMouse = e.clientX || e.clientY; paneMenu(p.id, byMouse ? { x: e.clientX, y: e.clientY } : e.currentTarget); },
+      onkeydown: (e) => { if (e.key === 'Enter' && e.target === e.currentTarget) APP.act('maximize', p.id); } }, el('span', null, p.title), head), body);
+  p.node.addEventListener('pointerdown', () => { if (active !== p.id) { active = p.id; for (const q of panes.values()) if (q.node) flag(q.node, 'a', q.id === active); } }, true);
+  $('w').append(p.node);
+  try { p.mount(body, head); } catch (e) { console.error(p.id, e); p.dead = true; APP.say(`${p.title}　表示できません`); }
+}
+const closeManual = () => { maxed = peek ? peek.back : null; peek = null; place(); };
+function paneMenu(id, at) {
+  if (id === 'manual') { APP.popup([{ label: '閉じる', help: 'menu.close', run: closeManual }], at); return; }
+  APP.popup([...[...panes.values()].filter((q) => q.id !== 'manual').map((q) => ({ label: q.title, check: q.id === id, help: 'menu.swap', run: () => swap(id, q.id) })), null,
+    { label: maxed ? '元の大きさに戻す' : '最大化', help: 'menu.maximize', run: () => APP.act('maximize', id) }, { label: '閉じる', help: 'menu.close', run: () => hide(id) }], at);
+}
+const entry = (id) => APP.view.panes.flat().find((p) => p[0] === id);
+/* 中身を差し替える．もう出ている枠なら，場所を入れ替える */
+function swap(from, to) {
+  const a = entry(from), b = entry(to);
+  if (!a || from === to) return;
+  if (b) b[0] = from;
+  a[0] = to;
+  active = to;
+  if (maxed) maxed = to;
+  place();
+  keep();
+}
+function hide(id) {
+  APP.view.panes = APP.view.panes.map((c) => c.filter((p) => p[0] !== id));
+  if (maxed === id) maxed = null;
+  place();
+  keep();
+}
+function show(id) {
+  if (!has(id)) return;
+  active = id;
+  if (!inView(id)) {
+    const d = LAYOUTS[settings.layout].panes, own = d.findIndex((c) => c.some((p) => p[0] === id));
+    const c = own >= 0 ? own : HOME[id] ?? 1, order = own >= 0 ? d[own].map((p) => p[0]) : [];
+    const list = APP.view.panes[c], at = own >= 0 ? list.filter((p) => order.includes(p[0]) && order.indexOf(p[0]) < order.indexOf(id)).length : list.length;
+    list.splice(at, 0, [id, own >= 0 ? d[own].find((p) => p[0] === id)[1] : 220]);
+    keep();
+  }
+  if (maxed && maxed !== id) maxed = null;
+  place();
+}
+APP.pane = (def) => { panes.set(def.id, { ...def }); };
+APP.titles = () => [...panes.values()].map((p) => [p.id, p.title]);
+
+/* ---- ステータスバー ---- */
+const cells = {};
+let said = '', saidAt = 0;
+APP.say = (text) => { said = String(text || ''); saidAt = performance.now(); };
+APP.limit = (name, range) => { const head = `${name}　範囲外`; if (range) APP.say(`${head}　${range}`); else if (said.startsWith(head)) APP.say(''); };
+function buildStatus() {
+  for (const id of ['port', 'model', 'lines', 'last', 'diag', 'paused', 'rec', 'say', 'fake']) $('sb').append(cells[id] = el('span', { id: id === 'fake' ? 'fake' : `s-${id}`, 'data-help': `status.${id}` }));
+}
+const size = (n) => (n < 1e3 ? `${n} B` : n < 1e6 ? `${(n / 1e3).toFixed(1)} kB` : `${(n / 1e6).toFixed(1)} MB`);
+/* 偽データの表示．切ったあとも，画面に残っている値が偽なら出し続ける */
+function fakeText() {
+  const { kind } = APP.link, sim = APP.sim || !!(APP.rx.ver && APP.rx.ver.sim);
+  if (kind === 'demo') return '偽データ';
+  if (kind === 'log') return (APP.src && APP.src.sim) || logSim || sim ? '再生　擬似UM982' : '再生';
+  return kind === 'serial' && sim ? '擬似UM982' : '';
+}
+let logSim = false;
+function judge(rx, t, link, corr) { return UM.diagnose(rx, { now: t, state: link.state, since: link.since, base: APP.base, corr: link.kind === 'serial' ? corr : null }); }
+function drawStatus() {
+  const { rx, link } = APP, set = (id, s, cls = '') => { const c = cells[id]; APP.text(c, s); c.hidden = !s; if (c.className !== cls) c.className = cls; };
+  const place = link.kind === 'demo' ? 'デモ' : link.kind === 'log' ? link.name : [link.port, link.baud].filter(Boolean).join(' ');
+  const state = { closed: '未接続', opening: `${place}　接続中`, open: place, lost: `${place}　切断` }[link.state];
+  set('port', link.error || state, link.error || link.state === 'lost' ? 'bad' : '');
+  set('model', rx.ver ? `${rx.ver.model} ${rx.ver.fw}` : '—');
+  set('lines', `${rx.lines} 行　エラー ${rx.bad}${link.dropped ? `　取りこぼし ${link.dropped}` : ''}`);
+  set('last', `最終受信 ${rx.last == null ? '—' : `${Math.max(0, (APP.t - rx.last) / 1000).toFixed(1)} s`}`);
+  const rows = judge(rx, APP.t, link, APP.corr), hit = rows.find((r) => r.st === 'bad') || rows.find((r) => r.st === 'warn');
+  set('diag', hit ? hit.note : '', hit ? (hit.st === 'bad' ? 'bad' : 'x') : '');
+  set('paused', isLog() ? (APP.src.state.ended ? '再生終了' : playing() ? '' : '一時停止') : APP.frozen ? '一時停止' : '');
+  set('rec', APP.rec.on ? `記録 ${size(APP.rec.bytes)}` : '');
+  if (said && performance.now() - saidAt > 6000) said = '';
+  set('say', said);
+  if (APP.src && APP.src.kind === 'log') logSim = APP.src.sim; else if (link.kind !== 'log') logSim = false;
+  set('fake', fakeText());
+}
+
+/* ---- 確認 ---- */
+let asking = null, askQueue = Promise.resolve();
+/* buttonsの1つ目が既定で，Escと同じ．押した番号を返す */
+function dialog(title, text, buttons) {
+  const job = askQueue.then(() => new Promise((done) => {
+    closePop();
+    unhint();
+    const from = document.activeElement, end = (i) => { asking = null; node.remove(); if (from && from.isConnected) from.focus(); done(i); };
+    const bs = buttons.map((b, i) => el('button', { class: 'btn', onclick: () => end(i) }, b));
+    const node = el('div', { id: 'ask' }, el('div', { role: 'dialog', 'aria-modal': 'true', 'aria-label': title }, el('h2', null, title), el('p', null, text), el('footer', null, [...bs].reverse())));
+    document.body.append(node);
+    asking = { bs, end };
+    bs[0].focus();
+  }));
+  askQueue = job;
+  return job;
+}
+APP.ask = async (text, yes) => (await dialog('確認', text, ['やめる', yes])) === 1;
+function askKey(e) {
+  const { bs, end } = asking, i = bs.indexOf(document.activeElement);
+  if (e.key === 'Escape') { end(0); return true; }
+  if (['Tab', 'ArrowLeft', 'ArrowRight'].includes(e.key)) { bs[(i + 1) % bs.length].focus(); return true; }
+  if ((e.key === 'Enter' || e.key === ' ') && i >= 0) { if (e.repeat) return true; return false; } // ボタンの働きにまかせる．押し続けは無視
+  return true;
+}
+
+/* ---- 項目のヘルプ ---- */
+const DELAY = 500, places = new WeakMap(), tip = { node: null, at: null, timer: null, open: false, x: 0, y: 0 };
+APP.tip = (node, fn) => { places.set(node, fn); };
+function find(node) {
+  for (let n = node; n && n.nodeType === 1; n = n.parentNode) {
+    if (places.has(n)) return { el: n, fn: places.get(n) };
+    if (n.dataset && n.dataset.help) return { el: n, help: n.dataset.help };
+    // 行に番号がない表では，その列の見出しの番号
+    const top = n.tagName === 'TD' && !n.parentNode.dataset.help && n.closest('table').rows[0].cells[n.cellIndex];
+    if (top && top.dataset.help) return { el: n, help: top.dataset.help };
+  }
+  return null;
+}
+function unhint() { clearTimeout(tip.timer); tip.open = false; if (tip.node) tip.node.remove(); }
+/* 半角のバッククォートで囲んだところを等幅にする */
+const rich = APP.rich = (s) => String(s).split('`').map((x, i) => (i % 2 ? el('code', null, x) : x));
+function helpNode(id) {
+  const h = HELP[id];
+  if (!h || h.text || !settings.hints) return null;
+  return [el('b', null, rich(h.title)), h.what && el('div', null, el('p', null, rich(h.what))),
+    ...[['目安', h.guide], ['変えると', h.change], ['元', h.src]].map(([n, s]) => s && el('div', null, el('span', null, n), el('p', null, rich(s))))];
+}
+/* 今の場所のヘルプの中身 */
+function content() {
+  const { at } = tip;
+  if (!at.fn) return helpNode(at.help);
+  const r = at.el.getBoundingClientRect(), v = at.fn(tip.x - r.left, tip.y - r.top);
+  if (!v) return null;
+  if (v.help) return helpNode(v.help);
+  return [el('b', null, v.title), el('table', null, v.rows.map(([a, b]) => el('tr', null, el('td', null, a), el('td', null, b))))];
+}
+function hint() {
+  if (!tip.at || !tip.at.el.isConnected || !tip.at.el.getClientRects().length) return unhint();
+  const kids = content();
+  if (!kids) { if (tip.node) tip.node.remove(); return; }
+  if (!tip.node) tip.node = el('div', { id: 'tip', role: 'tooltip' });
+  tip.node.replaceChildren(...kids.filter(Boolean));
+  if (!tip.node.isConnected) document.body.append(tip.node);
+  const w = tip.node.offsetWidth, h = tip.node.offsetHeight, r = tip.at.fn ? { left: tip.x - 6, right: tip.x + 14, top: tip.y - 6, bottom: tip.y + 20 } : tip.at.el.getBoundingClientRect();
+  const x = Math.max(2, Math.min(r.left, innerWidth - w - 2)), y = Math.max(2, Math.min(r.top, innerHeight - h - 2));
+  const under = [x, r.bottom + 3], over = [x, r.top - h - 3], right = [r.right + 3, y], left = [r.left - w - 3, y];
+  const fits = ([a, b]) => a >= 2 && b >= 2 && a + w <= innerWidth - 2 && b + h <= innerHeight - 2;
+  const spot = (tip.at.fn || (pop && pop.node.contains(tip.at.el)) ? [right, left, under, over] : [under, over, right, left]).find(fits) || [x, y];
+  tip.node.style.left = `${Math.round(spot[0])}px`;
+  tip.node.style.top = `${Math.round(spot[1])}px`;
+}
+function arm(at) {
+  if (tip.at && at && tip.at.el === at.el) return false;
+  unhint();
+  tip.at = at;
+  if (at) tip.timer = setTimeout(() => { tip.open = true; hint(); }, DELAY);
+  return true;
+}
+/* F1で開く番号．乗せている項目，なければフォーカスのある項目 */
+function helpAt() {
+  const a = tip.at || find(document.activeElement);
+  if (!a) return '';
+  if (!a.fn) return a.help;
+  const r = a.el.getBoundingClientRect(), v = a.fn(tip.x - r.left, tip.y - r.top), section = a.el.closest('.p');
+  return (v && v.help) || (section ? `${section.id.slice(2)}.pane` : '');
+}
+function buildTips() {
+  document.addEventListener('pointermove', (e) => {
+    byKey = false;
+    tip.x = e.clientX;
+    tip.y = e.clientY;
+    if (!arm(asking ? null : find(e.target)) && tip.open && tip.at && tip.at.fn) hint();
+  });
+  document.addEventListener('pointerdown', () => { byKey = false; barFrom = null; unhint(); }, true);
+  document.addEventListener('wheel', unhint, { passive: true, capture: true });
+  document.documentElement.addEventListener('pointerleave', () => arm(null));
+  document.addEventListener('focusin', (e) => { if (byKey && !asking) arm(find(e.target)); });
+}
+
+/* ---- キー ---- */
+const typing = (n) => !!n && (n.isContentEditable || /^(TEXTAREA|SELECT)$/.test(n.tagName) || (n.tagName === 'INPUT' && n.type !== 'range'));
+const KEYS = { F1: () => APP.act('manual', helpAt()), F2: () => APP.act('connect'), F3: () => APP.act('record'), F5: () => APP.act('basic') };
+function onKey(e) {
+  byKey = true;
+  skip = null;
+  const alt = altOnly;
+  altOnly = e.key === 'Alt' && !e.repeat;
+  const stop = () => { e.preventDefault(); e.stopPropagation(); };
+  if (asking) { if (askKey(e)) stop(); return; }
+  if (e.isComposing) return;
+  if (pop && popKey(e)) return stop();
+  if (barKey(e)) return stop();
+  if (e.key === 'Alt') return e.preventDefault();
+  if (KEYS[e.key] && !e.ctrlKey && !e.altKey && !e.shiftKey) { stop(); if (!e.repeat) { closePop(); unhint(); KEYS[e.key](); } return; }
+  if (e.altKey && !e.ctrlKey) { const i = MENUS.findIndex(([, k]) => e.code === `Key${k}`); if (i >= 0) { stop(); openMenu(i); } return; }
+  if (e.ctrlKey && !e.altKey && !e.shiftKey) {
+    const id = Object.keys(LAYOUTS)[+(/^(?:Digit|Numpad)([1-4])$/.exec(e.code) || [])[1] - 1];
+    if (id) { stop(); closePop(); APP.act('layout', id); } else if (e.code === 'KeyL') { stop(); closePop(); APP.act('console'); }
+    return;
+  }
+  if (e.key === 'Escape') { if (tip.open) unhint(); else if (maxed === 'manual') closeManual(); return; }
+  // Spaceは，文字の入力中のほかは，いつも一時停止（docs/UI.md）．ボタンはEnterで押す
+  if (e.key === ' ' && !typing(e.target)) { stop(); if (!e.repeat) APP.act('pause'); }
+}
+let altOnly = false;
+function onKeyUp(e) {
+  if (e.key !== 'Alt' || asking) return;
+  e.preventDefault();
+  if (!altOnly) return;
+  altOnly = false;
+  if (pop) closePop();
+  else if (bar.includes(document.activeElement)) leaveBar();
+  else { barFrom = document.activeElement; bar[0].focus(); }
+}
+
+/* ---- 時計と描画 ---- */
+let dirty = false;
+function frame() {
+  const now = performance.now(), passed = now - lastPerf;
+  lastPerf = now;
+  // 受信元の時計が来ない間は，自分で進める．値を古くするため
+  if (!APP.src || APP.link.state === 'closed' || APP.link.state === 'opening') APP.t += passed;
+  if (!APP.poller) APP.tc = APP.t;
+  if (canSend() && !APP.rx.ver && APP.rx.last !== null && APP.t - APP.rx.last < UM.STALE && asked < 10 && now - askedAt >= 3000) { asked++; hello(); }
+  if (document.hidden) return;
+  drawTools();
+  drawStatus();
+  if (!APP.frozen || dirty) draw();
+  if (tip.open && tip.at) { if (tip.at.fn || !tip.at.el.isConnected) hint(); }
+}
+function draw() {
+  dirty = false;
+  const { rx, t, link, corr } = frozenAt || APP, now = { mon: APP.mon, tc: APP.tc, corr: APP.corr };
+  APP.diag = judge(rx, t, link, corr);
+  if (frozenAt) Object.assign(APP, { mon: frozenAt.mon, tc: frozenAt.tc, corr }); // 補正データの枠も，止めた時点の値で描く
+  for (const id of shownIds) {
+    const p = panes.get(id);
+    if (!p.dead) try { p.draw(rx, t); } catch (e) { if (!p.failed) { p.failed = true; console.error(id, e); APP.say(`${p.title}　表示できません`); } }
+  }
+  Object.assign(APP, now);
+}
+
+/* pywebviewは，関数がそろってから知らせる．先にそろっていれば待たない */
+const ready = () => new Promise((done) => {
+  const there = () => root.pywebview && root.pywebview.api && typeof root.pywebview.api.poll === 'function' && root.pywebview.api;
+  if (there()) done(there()); else root.addEventListener('pywebviewready', () => done(root.pywebview.api), { once: true });
+});
+
+APP.boot = async ({ source, api } = {}) => {
+  APP.rx = new UM.Rx();
+  APP.mon = new RTCM.Monitor();
+  APP.t = APP.tc = lastPerf = performance.now();
+  buildMenu();
+  buildTools();
+  buildStatus();
+  buildTips();
+  document.addEventListener('keydown', onKey, true);
+  document.addEventListener('keyup', onKeyUp, true);
+  document.addEventListener('contextmenu', (e) => { if (!typing(e.target)) e.preventDefault(); });
+  document.addEventListener('pointerdown', (e) => {
+    skip = null;
+    if (!pop || pop.node.contains(e.target) || $('menu').contains(e.target)) return;
+    if (pop.at instanceof Element && pop.at.contains(e.target)) skip = pop.at;
+    closePop(false);
+  }, true);
+  root.addEventListener('blur', () => { altOnly = false; });
+  useLayout();
+  new ResizeObserver(place).observe($('w'));
+  setInterval(frame, FRAME);
+  if (!api && location.hash.slice(1).split(/[&,]/).includes('app')) api = await ready();
+  if (api) {
+    APP.api = api;
+    load(await call('load'));
+    loaded = true;
+    emit('load');
+    const list = await call('ports');
+    ports = Array.isArray(list) ? list : [];
+    port = findPort(settings.port);
+    APP.poller = SRC.poller(api);
+    APP.poller.onStatus = onStatus;
+    APP.poller.onRtcm = (bytes, t) => APP.mon.push(bytes, t);
+    APP.poller.start();
+    useLayout();
+  }
+  tools.base.value = showBase();
+  if (source) await connect(() => source); else if (!APP.api) await connect(() => SRC.demo());
+};
+
+if (typeof module !== 'undefined') module.exports = APP; else root.APP = APP;
+})(this);

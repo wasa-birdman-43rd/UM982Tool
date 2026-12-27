@@ -1,0 +1,167 @@
+/* 補正データ：上に接続の設定，下に4行の表，その下に配信局の一覧．パスワードはこの枠の中だけに置き，保存しない */
+(function () {
+'use strict';
+const { el, text, num } = APP;
+const KINDS = [['ntrip', 'NTRIP'], ['serial', '2台目のシリアル'], ['file', 'ファイル']];
+const RATES = [9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600].map((v) => [v, String(v)]);
+const GGA = [[0, '送らない'], [1, '1'], [5, '5'], [10, '10'], [30, '30'], [60, '60']];
+/* 番号，項目，単位，受け取り方，入力の種類．passwordだけは set に入れない */
+const FIELDS = [
+  ['kind', '受け取り方', '', null, KINDS],
+  ['host', '配信局', '', 'ntrip', 'text'], ['port', 'ポート番号', '', 'ntrip', 'number'], ['mount', 'マウントポイント', '', 'ntrip', 'text'], ['user', 'ユーザー名', '', 'ntrip', 'text'],
+  ['password', 'パスワード（保存しない）', '', 'ntrip', 'password'], ['gga', '位置の送信間隔', 's', 'ntrip', GGA],
+  ['device', 'ポート', '', 'serial', 'port'], ['baud', '通信速度', 'bps', 'serial', RATES],
+  ['path', 'ファイル', '', 'file', 'path'], ['rate', '流す速さ', 'B/s', 'file', 'number'], ['loop', '繰り返し', '', 'file', [[false, 'なし'], [true, 'あり']]],
+];
+const START = { kind: 'ntrip', host: '', port: 2101, mount: '', user: '', gga: 0, device: '', baud: 115200, path: '', rate: 500, loop: false };
+const STATE = { closed: '未接続', connecting: '接続中', open: '受信中', lost: '切断' };
+const STAGES = [['caster', '配信局', 'B/s'], ['pc', 'PC', '枠'], ['um982', 'UM982', 'B'], ['fix', '解', '機']];
+const LIST = [['mount', 'マウントポイント', '', 100], ['dist', '距離 [km]', 'r', 62], ['format', '形式', '', 76], ['nav', '衛星系', '', 76], ['name', '名前', '', null]];
+const set = { ...START }, inputs = {}, lines = {}, stages = {};
+let body, table, error, away, caption, roll, box, open, listing, password = '', found = null, fetching = false, picked = [];
+
+const face = (id, options) => (options.find(([v]) => v === set[id]) || [0, String(set[id])])[1];
+/* 接続に渡す設定．足りない欄があれば，その番号を返す */
+function lack() {
+  const need = { ntrip: ['host', 'port', 'mount'], serial: ['device', 'baud'], file: ['path', 'rate'] }[set.kind].find((k) => !set[k]);
+  return need || (set.kind === 'ntrip' && set.user && !password ? 'password' : null);
+}
+function config() {
+  const { kind, host, port, mount, user, gga, device, baud, path, rate, loop } = set;
+  return { ntrip: { kind, host, port, mount, user, password, gga }, serial: { kind, device, baud }, file: { kind, path, rate, loop } }[kind];
+}
+function changed(save = true) {
+  APP.corrConfig = lack() ? null : config();
+  if (save) { APP.set.corr = { ...set }; APP.save(); }
+  update();
+}
+function put(id, v) { set[id] = v; changed(); }
+/* 保存してあった設定を入れる．形の合わない欄は使わない */
+function restore() {
+  const s = APP.set.corr || {};
+  for (const [k, v] of Object.entries(START)) if (typeof s[k] === typeof v) set[k] = s[k];
+  if (!KINDS.some(([k]) => k === set.kind)) set.kind = START.kind;
+  for (const id of ['host', 'port', 'mount', 'user', 'path', 'rate']) inputs[id].value = String(set[id] || '');
+  changed(false);
+}
+function field([id, title, unit, , type]) {
+  const attrs = { 'aria-label': title };
+  if (Array.isArray(type)) return el('button', { class: unit ? 'pick r' : 'pick', 'aria-haspopup': 'menu', ...attrs, onclick: () => APP.popup(type.map(([v, name]) => ({ label: name, check: set[id] === v, run: () => put(id, v) })), inputs[id]) });
+  if (type === 'port') return el('button', { class: 'pick', 'aria-haspopup': 'menu', ...attrs, onclick: ports });
+  const input = el('input', { ...attrs, type: type === 'password' ? 'password' : 'text', class: type === 'number' ? 'r' : null, inputmode: type === 'number' ? 'numeric' : null, readonly: type === 'path', autocomplete: type === 'password' ? 'new-password' : 'off', spellcheck: 'false', maxlength: 200,
+    oninput: () => {
+      if (type === 'password') { password = input.value; changed(false); return; }
+      const s = input.value.normalize('NFKC').trim(), v = +s, most = id === 'port' ? 65535 : 1000000, good = type !== 'number' || (s && Number.isInteger(v) && v > 0 && v <= most);
+      input.classList.toggle('bad', !good && !!s);
+      if (type === 'number') APP.limit(title, !good && s && `1〜${most}`);
+      put(id, type !== 'number' ? s : good ? v : 0);
+    } });
+  return input;
+}
+/* 基板につないでいるポートは出さない */
+async function ports() {
+  const r = await APP.call('ports'), main = APP.src && APP.link.kind === 'serial' ? APP.link.port : null, items = (Array.isArray(r) ? r : []).filter((p) => p.device !== main);
+  APP.popup(items.length ? items.map((p) => ({ label: [p.device, p.name].filter(Boolean).join('　'), check: p.device === set.device, run: () => put('device', p.device) })) : [{ label: 'ポートなし', off: true, run() {} }], inputs.device);
+}
+async function browse() { const f = await APP.openFile('rtcm'); if (f.ok) { inputs.path.value = f.path; put('path', f.path); } }
+function focus(id) { update(); inputs[id].focus(); }
+function missing() {
+  const need = lack();
+  if (need) APP.say(`${FIELDS.find(([id]) => id === need)[1].replace('（保存しない）', '')}なし`);
+  focus(need || 'kind');
+}
+
+/* ---- 配信局の一覧 ---- */
+async function fetchList() {
+  if (fetching || !APP.api) return;
+  if (set.kind !== 'ntrip' && APP.corr.state !== 'closed') { APP.say('配信局の一覧　接続中'); return; }
+  if (set.kind !== 'ntrip') put('kind', 'ntrip');
+  if (!set.host || !set.port) { APP.say(`${set.host ? 'ポート番号' : '配信局'}なし`); focus(set.host ? 'port' : 'host'); return; }
+  fetching = true;
+  found = null;
+  drawList();
+  const { host, port, user } = set, r = await APP.call('corr_list', { kind: 'ntrip', host, port, mount: '', user, password, gga: 0 });
+  fetching = false;
+  found = { rows: r.ok && Array.isArray(r.list) ? r.list : [], error: r.error || '', host };
+  drawList();
+}
+function drawList() {
+  const g = APP.rx.fresh(APP.rx.gga, APP.t), rows = found ? found.rows.map((m) => ({ ...m, dist: g && m.lat != null && m.lon != null ? RTCM.distance({ lat: m.lat, lon: m.lon }, g.lat, g.lon) : null })) : [];
+  rows.sort((a, b) => (a.dist ?? Infinity) - (b.dist ?? Infinity) || (a.mount < b.mount ? -1 : 1));
+  text(caption, fetching ? '配信局の一覧　取得中' : !found ? '配信局の一覧　—' : `配信局の一覧　${found.host}　${rows.length} 件${found.error ? `　${found.error}` : ''}`);
+  caption.classList.toggle('bad', !!found && !!found.error);
+  picked = rows.map((m) => {
+    const tr = el('tr', { onclick: () => { if (inputs.mount.disabled) return; inputs.mount.value = m.mount; put('mount', m.mount); } }, LIST.map(([id, , cls]) => el('td', { class: cls || null }, id === 'dist' ? num(m.dist == null ? null : m.dist / 1000, 1) : m[id] || '—')));
+    return { tr, mount: m.mount };
+  });
+  box.replaceChildren(...picked.map((p) => p.tr));
+  update();
+}
+
+/* ---- 表示 ---- */
+function update() {
+  const on = APP.corr.state !== 'closed';
+  for (const [id, , , kind, type] of FIELDS) {
+    lines[id].hidden = !!kind && kind !== set.kind;
+    if (inputs[id].disabled !== on) inputs[id].disabled = on; // つないでいる間は変えられない
+    if (Array.isArray(type)) text(inputs[id], face(id, type));
+  }
+  caption.hidden = roll.hidden = set.kind !== 'ntrip';
+  text(inputs.device, set.device || '—');
+  text(open, on ? '切断' : '接続');
+  for (const [b, off] of [[open, !APP.can('corr')], [listing, !APP.api || fetching || (on && set.kind !== 'ntrip')], [away, !APP.api || on]]) if (b.disabled !== off) b.disabled = off;
+  for (const p of picked) p.tr.classList.toggle('sel', p.mount === set.mount);
+}
+function stage(id, state, amount, age, cls = '') {
+  const [tr, a, b, c] = stages[id];
+  text(a, state);
+  text(b, amount == null ? '—' : String(amount));
+  text(c, num(age, 1));
+  if (tr.className !== cls) tr.className = cls;
+}
+APP.pane({
+  id: 'corr', title: '補正データ',
+  mount(node) {
+    body = node;
+    open = el('button', { class: 'btn', 'data-help': 'corr.open', onclick: () => APP.act('corr') }, '接続');
+    listing = el('button', { class: 'btn', 'data-help': 'corr.list', onclick: fetchList }, '配信局の一覧');
+    away = el('button', { class: 'btn in', 'data-help': 'corr.browse', onclick: browse }, '参照');
+    const form = el('table', { class: 'fix' }, FIELDS.map((f) => {
+      const [id, title, unit, , type] = f;
+      inputs[id] = field(f);
+      return (lines[id] = el('tr', { 'data-help': `corr.${id}` }, el('th', { style: 'width:158px' }, title), el('td', { class: 'in' }, type === 'path' ? el('div', null, inputs[id], away) : inputs[id]), el('td', { style: 'width:36px' }, unit)));
+    }));
+    table = el('table', { id: 'stages', class: 'fix' }, el('tr', null, [['stage', '経路', '', 64], ['state', '状態', '', null], ['amount', '量', 'r', 64], ['unit', '単位', '', 36], ['age', '古さ [s]', 'r', 56]].map(([id, title, cls, w]) => el('th', { class: cls || null, style: w ? `width:${w}px` : null, 'data-help': `corr.${id}` }, title))));
+    for (const [id, title, unit] of STAGES) {
+      const cells = [el('td'), el('td', { class: 'r' }), el('td', { class: 'r' })], tr = el('tr', { 'data-help': `corr.${id}` }, el('td', null, title), cells[0], cells[1], el('td', null, unit), cells[2]);
+      stages[id] = [tr, ...cells];
+      table.append(tr);
+    }
+    const far = el('td', { class: 'r' });
+    stages.far = far;
+    table.append(el('tr', { 'data-help': 'corr.distance' }, el('td', { colspan: 2 }, '基準局まで'), far, el('td', null, 'km'), el('td')));
+    error = el('div', { id: 'corrError', class: 'note bad', 'data-help': 'corr.error', hidden: true });
+    caption = el('div', { class: 'note', 'data-help': 'corr.table' });
+    box = el('tbody');
+    body.append(el('div', { class: 'bar' }, open, listing), form, table, error, caption,
+      roll = el('div', { class: 'roll' }, el('table', { class: 'list' }, el('thead', null, el('tr', null, LIST.map(([id, title, cls, w]) => el('th', { class: cls || null, style: w ? `width:${w}px` : null, 'data-help': `corr.list${id[0].toUpperCase()}${id.slice(1)}` }, title)))), box)));
+    restore();
+    drawList();
+    APP.on('load', restore);
+    APP.on('corr', (what) => { if (what === 'setup') focus('kind'); else if (what === 'lack') missing(); else if (what === 'list') fetchList(); else update(); });
+  },
+  draw(rx, t) {
+    const { corr, mon, tc } = APP, g = rx.fresh(rx.gga, t), nothing = !mon.frames && !mon.bad;
+    stage('caster', STATE[corr.state] || '—', corr.state === 'closed' ? null : num(corr.rate, 0), corr.age, corr.state === 'lost' ? 'B' : '');
+    stage('pc', nothing ? '—' : mon.bad ? `CRCエラー ${mon.bad}` : '正常', nothing ? null : mon.frames, mon.last == null ? null : (tc - mon.last) / 1000, mon.bad ? 'W' : '');
+    const stuck = !!corr.error && corr.state === 'open';
+    stage('um982', stuck ? '送れない' : corr.sent ? '送信中' : '—', corr.sent || null, corr.sent_age, stuck ? 'B' : '');
+    stage('fix', g ? UM.QUAL[g.q] || '—' : '—', g && g.n, g && g.age);
+    const far = g ? RTCM.distance(mon.station, g.lat, g.lon) : null;
+    text(stages.far, num(far == null ? null : far / 1000, 2));
+    text(error, corr.error);
+    error.hidden = !corr.error;
+    update();
+  },
+});
+})();

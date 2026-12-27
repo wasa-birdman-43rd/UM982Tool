@@ -1,0 +1,62 @@
+/* 2点の差：点Aと点Bを順に測り，Aから見たBを出す．枠を閉じていても続く */
+(function () {
+'use strict';
+const { el, text, num } = APP;
+const POINT = [ // 番号，項目，単位，表示
+  ['count', '点数', '', (p) => String(p.n)], ['quality', '解', '', (p) => (p.q == null ? '混在' : UM.QUAL[p.q])], ['lat', '緯度', '°', (p) => num(p.lat, 8)], ['lon', '経度', '°', (p) => num(p.lon, 8)], ['alt', '標高', 'm', (p) => num(p.alt, 4)],
+  ['se', '東西 σ', 'm', (p) => num(p.se, 4)], ['sn', '南北 σ', 'm', (p) => num(p.sn, 4)], ['su', '高さ σ', 'm', (p) => num(p.su, 4)],
+];
+const DIFF = [['e', '東西', 'm', 4], ['n', '南北', 'm', 4], ['u', '高さ', 'm', 4], ['h', '水平距離', 'm', 4], ['d', '距離', 'm', 4], ['az', '方位', '°', 3], ['sh', '水平 σ', 'm', 4]];
+const points = [{ pos: [], on: false, avg: null }, { pos: [], on: false, avg: null }]; // 点Aと点B
+const cells = {};
+let last = null, diff = null, at = -Infinity, csv;
+
+function start(p) { p.pos = []; p.avg = null; p.on = true; last = APP.rx.gga; show(true); } // 押す前に届いた値は入れない
+function stop(p) { p.on = false; show(true); }
+function take() {
+  const g = APP.rx.gga;
+  if (!g || g === last) return;
+  last = g;
+  if (g.q >= 1) for (const p of points) if (p.on) p.pos.push({ t: g.t, lat: g.lat, lon: g.lon, alt: g.alt, q: g.q });
+}
+/* 計算は毎秒1回まで．押したときはすぐ */
+function show(now = false) {
+  if (now || (points.some((p) => p.on) && performance.now() - at >= 1000)) {
+    at = performance.now();
+    for (const p of points) if (p.on || now) p.avg = STATS.avgPos(p.pos);
+    diff = STATS.twoPoint(points[0].avg, points[1].avg);
+  }
+  const busy = points.some((p) => p.on);
+  points.forEach((p, i) => {
+    for (const [id, , , f] of POINT) text(cells[id + i], p.avg ? f(p.avg) : '—');
+    for (const [b, off] of [[p.start, busy || !APP.src], [p.stop, !p.on]]) if (b.disabled !== off) b.disabled = off; // 2点を同時には測らない
+    text(p.state, p.on ? '測定中' : '');
+  });
+  for (const [id, , , d] of DIFF) text(cells[id], num(diff && diff[id], d));
+  if (csv.disabled !== !diff) csv.disabled = !diff;
+}
+APP.pane({
+  id: 'twopoint', title: '2点の差',
+  mount(body) {
+    const b = (id, label, name, run) => el('button', { class: 'btn', 'aria-label': `${name}　${label}`, 'data-help': `twopoint.${id}`, onclick: run }, label);
+    const tools = points.map((p, i) => {
+      const name = `点${'AB'[i]}`;
+      p.start = b(`start${'AB'[i]}`, '開始', name, () => start(p));
+      p.stop = b(`stop${'AB'[i]}`, '停止', name, () => stop(p));
+      p.state = el('em');
+      return [el('span', null, name), p.start, p.stop, p.state];
+    });
+    csv = el('button', { class: 'btn', 'data-help': 'twopoint.csv', onclick: () => APP.saveCsv('twopoint_', STATS.twoPointCsv(diff)) }, 'CSVで書き出す');
+    const cell = (key) => (cells[key] = el('td', { class: 'r' }));
+    body.append(el('div', { class: 'bar' }, tools, el('i'), csv), el('div', { class: 'two' },
+      el('table', null, el('tr', null, el('th', { style: 'width:62px', 'data-help': 'twopoint.item' }, '項目'), el('th', { class: 'r', 'data-help': 'twopoint.a' }, '点A'), el('th', { class: 'r', 'data-help': 'twopoint.b' }, '点B'), el('th', { style: 'width:36px', 'data-help': 'twopoint.unit' }, '単位')),
+        POINT.map(([id, name, unit]) => el('tr', { 'data-help': `twopoint.${id}` }, el('td', null, name), cell(`${id}0`), cell(`${id}1`), el('td', null, unit)))),
+      el('table', null, el('tr', null, el('th', { style: 'width:74px', 'data-help': 'twopoint.diffItem' }, '項目'), el('th', { class: 'r', 'data-help': 'twopoint.diff' }, 'Aから見たB'), el('th', { style: 'width:36px', 'data-help': 'twopoint.diffUnit' }, '単位')),
+        DIFF.map(([id, name, unit]) => el('tr', { 'data-help': `twopoint.${id}` }, el('td', null, name), cell(id), el('td', null, unit))))));
+    APP.on('line', take);
+    APP.on('reset', () => { last = null; if (points.some((p) => p.on)) { for (const p of points) p.on = false; show(true); } }); // ログの位置を移しても，測り終えた点は残す
+    APP.on('source', () => { for (const p of points) { p.pos = []; p.on = false; } show(true); });
+  },
+  draw() { show(); },
+});
+})();
