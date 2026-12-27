@@ -1,0 +1,18 @@
+# Windowsでexeを作るのに要る部品の全部．間接の部品も固定する．
+# pip install --no-deps -r packaging/requirements-windows.txt のあと，pip check で過不足を確かめる
+-r requirements.txt
+
+# pywebviewがWindowsで使うもの
+pythonnet==3.2.1
+clr_loader==0.3.1
+cffi==2.1.1
+pycparser==3.12
+
+# exeの組み立て
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11
+altgraph==0.17.5
+packaging==26.4
+pefile==2024.8.26
+pywin32-ctypes==0.2.3
+setuptools==84.2.1

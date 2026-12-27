@@ -1,0 +1,312 @@
+#!/usr/bin/env python3
+"""合格判定．1から5を順に行い，1つでも失敗したら止まる．
+
+    python tools/check.py              全部
+    python tools/check.py --only 1,2   段を選ぶ
+    python tools/check.py --final      まだないものと，todo・skip・expectedFailure の残りも失敗にする
+
+段と，試験の置き場所
+
+1  node --test     test/ の下の *.test.js（e2e/ と host/ は除く）
+2  Pythonの試験    test/ と test/contract/ の test_*.py（unittest．1ファイルずつ別のプロセス）
+3  擬似UM982       test/host/ の *.cpp を1つずつ build/host/ にコンパイルし，test_*.cpp は実行する
+4  通し試験        test/e2e/ の *.js と *.py を名前の順に実行する（_ で始まるものと shots.js は除く）
+5  画面の撮影      tools/shots.js か test/e2e/shots.js に，置き場所 artifacts/ を渡して実行する
+
+3から5は，終了コード0で合格．標準ライブラリだけで動く．
+"""
+
+import argparse
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+WINDOWS = os.name == 'nt'
+WORKERS = os.cpu_count() or 2
+
+
+# ---- 命令の実行 ----
+
+
+class Result:
+    """1つの命令の結果．leftは，todoやskipの残りの数．"""
+
+    def __init__(self, name, ok, out):
+        self.name = name
+        self.ok = ok
+        self.out = out
+        self.left = count_left(out)
+        self.tests = count_tests(out)
+
+
+def kill_tree(process):
+    """命令と，そこから起動したものを止める．"""
+    if WINDOWS:
+        subprocess.run(['taskkill', '/T', '/F', '/PID', str(process.pid)], capture_output=True)
+    else:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+def run(name, command, timeout=300):
+    env = dict(os.environ, PYTHONUTF8='1', NO_COLOR='1')
+    env.pop('FORCE_COLOR', None)
+    paths = [str(ROOT), str(ROOT / 'test'), env.get('PYTHONPATH', '')]
+    env['PYTHONPATH'] = os.pathsep.join(p for p in paths if p)
+    # 注釈を出すのは，この道具だけにする
+    env.pop('GITHUB_ACTIONS', None)
+    try:
+        process = subprocess.Popen(
+            [str(part) for part in command],
+            cwd=ROOT,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            start_new_session=not WINDOWS,
+        )
+    except OSError as error:
+        return Result(name, False, f'{command[0]} を起動できない：{error}')
+    try:
+        out = process.communicate(timeout=timeout)[0]
+        late = ''
+    except subprocess.TimeoutExpired:
+        kill_tree(process)
+        out = process.communicate()[0]
+        late = f'\n{timeout}秒で終わらないので止めた'
+    text = out.decode('utf-8', 'replace').replace('\r\n', '\n') + late
+    return Result(name, process.returncode == 0 and not late, text)
+
+
+def together(jobs):
+    """互いに関係のない仕事を同時に行う．結果は渡した順に返す．"""
+    with ThreadPoolExecutor(WORKERS) as pool:
+        return [future.result() for future in [pool.submit(job) for job in jobs]]
+
+
+# ---- 出力の読み取り ----
+
+
+def count_left(out):
+    """todo，skip，expectedFailure の数．nodeの集計の行と，unittestの最後の行から読む．"""
+    left = {}
+    for word, number in re.findall(r'^(?:ℹ|#) (todo|skipped) (\d+)$', out, re.M):
+        name = 'skip' if word == 'skipped' else word
+        left[name] = left.get(name, 0) + int(number)
+    for line in re.findall(r'^(?:OK|FAILED|NO TESTS RAN) \((.*)\)$', out, re.M):
+        for pattern, name in ((r'skipped=(\d+)', 'skip'), (r'expected failures=(\d+)', 'expectedFailure')):
+            for number in re.findall(pattern, line):
+                left[name] = left.get(name, 0) + int(number)
+    return {name: number for name, number in left.items() if number}
+
+
+def count_tests(out):
+    numbers = re.findall(r'^(?:ℹ|#) tests (\d+)$', out, re.M) + re.findall(r'^Ran (\d+) tests? in', out, re.M)
+    return sum(map(int, numbers))
+
+
+def left_text(left):
+    return '，'.join(f'{name} {number}' for name, number in left.items())
+
+
+def digest(out, limit=3500):
+    """失敗の要点．失敗した試験の名前らしい行と，出力の終わりの部分．"""
+    out = out.strip()
+    if len(out) <= limit:
+        return out
+    head = [line.strip()[:200] for line in out.splitlines() if re.match(r'\s*✖ |(FAIL|ERROR): |.*\berror:', line)]
+    tail = out[-limit:]
+    return '\n'.join(list(dict.fromkeys(head))[:15] + ['…', tail[tail.find('\n') + 1 :]])
+
+
+def annotate(kind, title, text):
+    """GitHub Actionsの注釈を1件出す．kindは error，warning，notice．Actionsの外では何もしない．"""
+    if not os.environ.get('GITHUB_ACTIONS'):
+        return
+
+    def escape(value):
+        return value.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+
+    title = escape(title).replace(':', '%3A').replace(',', '%2C')
+    print(f'::{kind} title={title}::{escape(text)}', flush=True)
+
+
+# ---- 段 ----
+# どれも，結果の一覧を返す．試験がまだなければ，空の一覧を返す．
+
+
+def files(folder, *patterns):
+    found = {path for pattern in patterns for path in (ROOT / folder).glob(pattern) if path.is_file()}
+    return sorted(found)
+
+
+def name_of(path):
+    return path.relative_to(ROOT).as_posix()
+
+
+def step_node():
+    apart = {ROOT / 'test' / 'e2e', ROOT / 'test' / 'host'}
+    tests = [path for path in files('test', '**/*.test.js') if not apart & set(path.parents)]
+    if not tests:
+        return []
+    return [run('node --test', ['node', '--test', '--test-reporter=spec', *tests])]
+
+
+def step_python():
+    def job(path):
+        command = [sys.executable, '-m', 'unittest', 'discover', '-v', '-s', path.parent, '-p', path.name]
+        return lambda: run(name_of(path), command)
+
+    return together([job(path) for path in files('test', 'test_*.py', 'contract/test_*.py')])
+
+
+def host_program(source):
+    return ROOT / 'build' / 'host' / (source.stem + ('.exe' if WINDOWS else ''))
+
+
+def compile_host(source):
+    """擬似UM982をPC用にコンパイルする．前に作ったものが新しければ，そのまま使う．"""
+    program = host_program(source)
+    inputs = [Path(__file__), *(ROOT / 'firmware').rglob('*'), *(ROOT / 'test' / 'host').rglob('*')]
+    newest = max(path.stat().st_mtime for path in inputs if path.is_file())
+    if program.is_file() and program.stat().st_mtime > newest:
+        return Result(name_of(source), True, '')
+    program.parent.mkdir(parents=True, exist_ok=True)
+    folders = [ROOT / 'test' / 'host', ROOT / 'firmware', *(ROOT / 'firmware').rglob('*')]
+    flags = ['-std=c++17', '-O1', '-g', '-Wall', '-Wextra', '-pthread']
+    if sys.platform == 'linux':
+        flags += ['-fsanitize=address,undefined', '-fno-sanitize-recover=undefined']
+    command = [os.environ.get('CXX', 'g++'), *flags, *[f'-I{f}' for f in folders if f.is_dir()], source, '-o', program]
+    return run(name_of(source), command)
+
+
+def step_host():
+    def job(source):
+        def work():
+            built = compile_host(source)
+            if not built.ok or not source.name.startswith('test_'):
+                return built
+            tested = run(name_of(source), [host_program(source)], timeout=120)
+            tested.out = built.out + tested.out
+            return tested
+
+        return work
+
+    return together([job(source) for source in files('test/host', '*.cpp')])
+
+
+def step_e2e():
+    scripts = [
+        path for path in files('test/e2e', '*.js', '*.py') if not path.name.startswith('_') and path.name != 'shots.js'
+    ]
+    if not scripts:
+        return []
+    # 通し試験は build/host/ の擬似UM982を使う．--only 4 でも古いものを使わない
+    built = together([lambda source=source: compile_host(source) for source in files('test/host', '*.cpp')])
+    if not all(result.ok for result in built):
+        return built
+    # 時間を計る試験があるので，同時には走らせない
+    return [run(name_of(path), ['node' if path.suffix == '.js' else sys.executable, path], timeout=600) for path in scripts]
+
+
+def step_shots():
+    script = next((path for path in (ROOT / 'tools/shots.js', ROOT / 'test/e2e/shots.js') if path.is_file()), None)
+    if script is None:
+        return []
+    folder = ROOT / 'artifacts'
+    folder.mkdir(exist_ok=True)
+    started = time.time()
+    result = run(name_of(script), ['node', script, folder], timeout=600)
+    images = [path for path in folder.rglob('*.png') if path.stat().st_mtime >= started - 2]
+    result.out += f'\n画像 {len(images)}枚'
+    if result.ok and not images:
+        result.ok = False
+        result.out += '．1枚も撮れていない'
+    return [result]
+
+
+STEPS = {
+    1: ('node --test', step_node),
+    2: ('Pythonの試験', step_python),
+    3: ('擬似UM982の本体', step_host),
+    4: ('通し試験', step_e2e),
+    5: ('画面の撮影', step_shots),
+}
+
+
+def check(number, final):
+    """1つの段を行う．合格ならTrue．"""
+    title, step = STEPS[number]
+    label = f'{number} {title}'
+    started = time.monotonic()
+    results = step()
+    seconds = f'{time.monotonic() - started:.1f}秒'
+
+    if not results:
+        if final:
+            print(f'{label}：失敗．まだない')
+            annotate('error', label, 'まだない')
+            return False
+        print(f'{label}：まだない')
+        return True
+
+    left = {}
+    for result in results:
+        for name, count in result.left.items():
+            left[name] = left.get(name, 0) + count
+    failed = [r for r in results if not r.ok or (final and r.left)]
+    tests = sum(r.tests for r in results)
+    counts = f'{len(results)}本' + (f'，試験 {tests}件' if tests else '') + (f'，残り {left_text(left)}' if left else '')
+
+    if not failed:
+        print(f'{label}：合格（{counts}，{seconds}）')
+        return True
+
+    print(f'{label}：失敗 {len(failed)}本（{counts}，{seconds}）')
+    for index, result in enumerate(failed):
+        reason = result.out if not result.ok else f'{left_text(result.left)} が残っている\n{result.out}'
+        print(f'---- {result.name}\n{reason.rstrip()}\n')
+        if index < 8:  # 注釈は1段に10件まで
+            annotate('error', f'{label}：{result.name}', digest(reason))
+    if len(failed) > 8:
+        annotate('error', label, 'ほかに失敗：' + '，'.join(r.name for r in failed[8:]))
+    return False
+
+
+def main(argv=None):
+    global ROOT
+    parser = argparse.ArgumentParser(description='合格判定', epilog='段：' + '，'.join(f'{n} {t}' for n, (t, _) in STEPS.items()))
+    parser.add_argument('--only', metavar='1,2', help='行う段')
+    parser.add_argument('--final', action='store_true', help='まだないものと，todo・skip・expectedFailure の残りも失敗にする')
+    parser.add_argument('--root', type=Path, default=ROOT, help='調べるフォルダ（この道具自身の試験で使う）')
+    args = parser.parse_args(argv)
+    try:
+        numbers = sorted({int(part) for part in args.only.split(',')}) if args.only else list(STEPS)
+    except ValueError:
+        parser.error('--only は 1,2 のように書く')
+    if not set(numbers) <= set(STEPS):
+        parser.error('段は1から5')
+    ROOT = args.root.resolve()
+
+    for stream in (sys.stdout, sys.stderr):  # Windowsの既定の文字コードでは日本語を出せない
+        stream.reconfigure(encoding='utf-8', errors='replace', line_buffering=True)
+
+    started = time.monotonic()
+    for number in numbers:
+        if not check(number, args.final):
+            print('失敗．ここで止めた')
+            return 1
+    print(f'合格（{time.monotonic() - started:.1f}秒）')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
