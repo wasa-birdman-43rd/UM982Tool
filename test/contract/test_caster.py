@@ -79,7 +79,6 @@ class CasterTest(unittest.TestCase):
         caster = Caster()
         self.assertEqual((caster.requests, caster.sent, MOUNT), ([], b'', 'TEST'))
 
-    @unittest.expectedFailure
     def test_version_1(self):
         with Caster(period=0.05) as caster:
             got = ask(caster.port, '/TEST')
@@ -92,7 +91,6 @@ class CasterTest(unittest.TestCase):
             self.assertEqual(caster.requests[0]['path'], '/TEST')
             self.assertEqual(caster.requests[0]['headers']['user-agent'], 'NTRIP test')
 
-    @unittest.expectedFailure
     def test_station_is_near_the_fake_receiver(self):
         example = bytes.fromhex('D300133ED7D30202980EDEEF34B4BD62AC0941986F33360B98')
         for got, want in zip(station(example), (1114104.5999, -4850729.7108, 3975521.4643)):
@@ -101,7 +99,6 @@ class CasterTest(unittest.TestCase):
             got = station(ask(caster.port, '/TEST'))
         self.assertLess(math.dist(got, ecef(35.32, 136.28, 130)), 1)
 
-    @unittest.expectedFailure
     def test_version_2(self):
         with Caster(version=2, period=0.05) as caster:
             got = ask(caster.port, '/TEST', 'Ntrip-Version: Ntrip/2.0\r\n')
@@ -111,14 +108,12 @@ class CasterTest(unittest.TestCase):
             size, rest = body.split(b'\r\n', 1)
             self.assertEqual(rest[int(size, 16) :][:2], b'\r\n')
 
-    @unittest.expectedFailure
     def test_password(self):
         with Caster(user='u', password='p', period=0.05) as caster:
             self.assertIn(b' 401 ', ask(caster.port, '/TEST').split(b'\r\n')[0])
             token = base64.b64encode(b'u:p').decode()
             self.assertIn(b' 200 OK', ask(caster.port, '/TEST', f'Authorization: Basic {token}\r\n').split(b'\r\n')[0])
 
-    @unittest.expectedFailure
     def test_table(self):
         with Caster() as caster:
             got = ask(caster.port, '/')
@@ -131,7 +126,6 @@ class CasterTest(unittest.TestCase):
             with self.assertRaises(UnicodeDecodeError):
                 got.decode('utf-8')
 
-    @unittest.expectedFailure
     def test_gga_is_kept(self):
         with Caster(period=0.05) as caster:
             with socket.create_connection(('127.0.0.1', caster.port), 5) as line:
@@ -143,7 +137,6 @@ class CasterTest(unittest.TestCase):
                     time.sleep(0.02)
             self.assertEqual(caster.requests[0]['gga'], [b'$GPGGA,1*00'])
 
-    @unittest.expectedFailure
     def test_bad_modes(self):
         with Caster(mode='broken', period=0.05) as caster:
             numbers, rest = frames(ask(caster.port, '/TEST').split(b'\r\n\r\n', 1)[1])
@@ -156,7 +149,6 @@ class CasterTest(unittest.TestCase):
             ask(caster.port, '/TEST', seconds=6)
             self.assertAlmostEqual(time.monotonic() - started, 3, delta=1)
 
-    @unittest.expectedFailure
     def test_command_line(self):
         process = subprocess.Popen(
             [sys.executable, str(TEST / 'caster.py'), '--port', '0', '--mode', 'ok', '--version', '1', '--period', '0.05'],

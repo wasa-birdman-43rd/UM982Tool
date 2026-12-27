@@ -68,7 +68,6 @@ class CorrTest(CorrCase):
         self.assertEqual((state['age'], state['sent_age']), (None, None))
         self.assertEqual(self.corr.close(), {'ok': True, 'error': ''})
 
-    @unittest.expectedFailure
     def test_ntrip_goes_to_the_board(self):
         for version in (1, 2):
             with self.subTest(version=version):
@@ -86,7 +85,6 @@ class CorrTest(CorrCase):
                 self.corr.close()
                 self.assertEqual(self.corr.poll()[0]['state'], 'closed')
 
-    @unittest.expectedFailure
     def test_wrong_password_is_not_repeated(self):
         caster = self.caster(user='u', password='p')
         self.start(self.config(caster, user='u', password=SECRET))
@@ -99,7 +97,6 @@ class CorrTest(CorrCase):
         self.start(self.config(caster, user='u', password='p'))
         self.until(lambda s: s['state'] == 'open')
 
-    @unittest.expectedFailure
     def test_unknown_mount(self):
         caster = self.caster()
         self.start(self.config(caster, mount='NAI'))
@@ -108,7 +105,6 @@ class CorrTest(CorrCase):
         self.assertIn('マウントポイント', state['error'])
         self.assertEqual(self.written, b'')
 
-    @unittest.expectedFailure
     def test_reconnects(self):
         caster = self.caster()
         self.start(self.config(caster))
@@ -120,7 +116,6 @@ class CorrTest(CorrCase):
         state, _ = self.until(lambda s: s['state'] == 'open' and s['age'] is not None and s['age'] < 0.5)
         self.assertEqual(state['error'], '')
 
-    @unittest.expectedFailure
     def test_nobody_listens(self):
         with socket.create_server(('127.0.0.1', 0)) as server:
             port = server.getsockname()[1]
@@ -128,14 +123,12 @@ class CorrTest(CorrCase):
         state, _ = self.until(lambda s: s['state'] == 'lost')
         self.assertRegex(state['error'], r'[ぁ-んァ-ン一-龥]')
 
-    @unittest.expectedFailure
     def test_sends_gga(self):
         caster = self.caster()
         self.start(self.config(caster, gga=0.2))
         self.until(lambda _: caster.requests and len(caster.requests[0]['gga']) >= 2)
         self.assertEqual(caster.requests[0]['gga'][0], GGA)
 
-    @unittest.expectedFailure
     def test_waits_for_the_first_position(self):
         self.gga = None  # まだ測位していない．取れたら，間隔を待たずに送る
         caster = self.caster()
@@ -145,7 +138,6 @@ class CorrTest(CorrCase):
         self.gga = GGA
         self.until(lambda _: caster.requests[0]['gga'], 3)
 
-    @unittest.expectedFailure
     def test_no_answer_and_silence(self):
         self.corr.ANSWER = self.corr.SILENCE = 0.5
         for options in ({'mode': 'mute'}, {'period': 60}):  # 返事がない．つながったまま流れない
@@ -161,7 +153,6 @@ class CorrTest(CorrCase):
                 self.assertNotIn('connecting', after)  # つなぎ直しを試す間は lost のまま
                 self.corr.close()
 
-    @unittest.expectedFailure
     def test_board_missing(self):
         self.sink_error = '接続していません'
         caster = self.caster()
@@ -172,7 +163,6 @@ class CorrTest(CorrCase):
         state, _ = self.until(lambda s: s['sent'] > 0)
         self.assertEqual(state['error'], '')
 
-    @unittest.expectedFailure
     def test_list(self):
         for mode in ('ok', 'garbled'):
             with self.subTest(mode=mode):
@@ -185,7 +175,6 @@ class CorrTest(CorrCase):
                         self.assertIsInstance(row[key], (float, type(None)))
                 self.assertEqual(self.corr.poll()[0]['state'], 'closed')
 
-    @unittest.expectedFailure
     def test_file(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / '補正.rtcm3'
@@ -201,7 +190,6 @@ class CorrTest(CorrCase):
             state, _ = (result, None) if not result['ok'] else self.until(lambda s: s['error'])
             self.assertTrue(state['error'])
 
-    @unittest.expectedFailure
     def test_second_serial(self):
         with socket.create_server(('127.0.0.1', 0)) as server:
             server.settimeout(5)
@@ -220,7 +208,6 @@ class CorrTest(CorrCase):
                     self.assertLess(time.monotonic() * 1000 - before, 5000)
                 self.assertTrue(before <= times[0] <= time.monotonic() * 1000)  # link.pyの行と同じ時計
 
-    @unittest.expectedFailure
     def test_frames_are_not_split(self):
         """枠の途中で渡すと，基板への命令がそこに割り込んで，枠も命令も壊れる．"""
         with socket.create_server(('127.0.0.1', 0)) as server:
