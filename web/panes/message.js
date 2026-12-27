@@ -56,7 +56,7 @@ APP.pane({
       for (const [k, r] of g.rows) if (!on.has(k)) { r.node.remove(); g.rows.delete(k); }
       for (const k of names) {
         const r = g.rows.get(k) || row(g, k), hz = g.id === 'rtcm' ? rtcm.find((x) => String(x.num) === k).rate : rx.rate(k, t);
-        text(r.value, hz ? hz.toFixed(1) : '—');
+        text(r.value, hz ? hz.toFixed(hz < 0.1 ? 2 : 1) : '—');
         r.node.classList.toggle('old', !hz);
       }
     }

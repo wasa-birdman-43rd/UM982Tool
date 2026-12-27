@@ -20,7 +20,15 @@
      APP.manualAt      「使い方」で最初に見せる番号．見せるたびに layout が来る
      APP.corrConfig    補正データの接続の設定（パスワードを含む．保存しない）．補正データの枠が入れる．null なら，接続は枠を出して知らせるだけ
      APP.saveFile(name, text)  APP.openFile(kind)→{ok,name,path,text}
-     APP.on の config（設定ファイルを読んだ．{values,ignored}），corr の引数（'state' 'list' 'setup'） */
+     APP.saveCsv(種類, text)  名前に日時を付けて保存する．偽の値なら _sim も付ける
+     APP.call(名前, …引数)  Pythonの関数．例外も {ok:false,error} にする
+     APP.order(題, 命令)  APP.run で送り，結果をステータスバーに出す
+     APP.num(値, 小数の桁)  nullなら —
+     APP.clock(t)      補正データの時計の t を，PCの時計の時刻（UTC）の文字にする
+     APP.rich(文)      バッククォートの中を等幅にした要素の並び
+     APP.titles()      枠の [id, 題] の並び
+     APP.on の config（設定ファイルを読んだ．{values,ignored}），corr の引数（'state' 'list' 'setup' 欄へ移る 'lack' 足りない欄へ移る），load（保存した設定を読んだ），
+       source（値の出どころが別のものになった．前の受信元でためた結果は，ここで捨てる） */
 (function (root) {
 'use strict';
 
@@ -37,9 +45,9 @@ const LAYOUTS = {
     panes: [[['message', 582], ['diag', 190]], [['level', 222], ['series', 374], ['console', 172]], [['heading', 262], ['sky', 236], ['nav', 270]]] },
   head: { name: '方位', cols: [264, 780, 380], bands: ['hdg', 'pitch', 'hs', 'len'],
     panes: [[['diag', 190], ['nav', 582]], [['series', 600], ['console', 172]], [['heading', 262], ['static', 510]]] },
-  corr: { name: '補正', cols: [320, 768, 336], bands: ['q', 'age', 'sh'],
+  corr: { name: '補正', cols: [336, 752, 336], bands: ['q', 'age', 'sh'],
     panes: [[['corr', 582], ['diag', 190]], [['series', 300], ['rtcm', 296], ['console', 172]], [['scatter', 502], ['nav', 270]]] },
-  conf: { name: '設定', cols: [440, 720, 264], bands: ['hdg', 'pitch', 'len', 'cn'],
+  conf: { name: '設定', cols: [480, 680, 264], bands: ['hdg', 'pitch', 'len', 'cn'],
     panes: [[['config', 776]], [['fields', 600], ['console', 172]], [['message', 582], ['diag', 190]]] },
 };
 const HOME = { corr: 0, config: 0, scatter: 2 }; // 配置にない枠を出す列．ほかは中央
@@ -55,6 +63,9 @@ const APP = {
   rec: NOREC, corr: CLOSED, sim: false, base: null, set: settings, frozen: false,
   view: null, diag: [], pick: 'UNIHEADINGA', manualAt: '', corrConfig: null,
 };
+const DAY = 86400e3;
+APP.clock = (t) => UM.hms((((Date.now() - (APP.tc - t)) % DAY) + DAY) % DAY);
+APP.num = (v, digits) => (v == null ? '—' : v.toFixed(digits).replace(/^-(0\.?0*)$/, '$1')); // −0.00 は 0.00
 const $ = (id) => document.getElementById(id);
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -65,7 +76,7 @@ function fill(node, attrs, kids) {
     if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
     else node.setAttribute(k, v === true ? '' : v);
   }
-  node.append(...kids.flat().filter((x) => x != null && x !== false));
+  node.append(...kids.flat(Infinity).filter((x) => x != null && x !== false));
   return node;
 }
 APP.el = (tag, attrs, ...kids) => fill(document.createElement(tag), attrs, kids);
@@ -81,8 +92,11 @@ function emit(event, ...args) {
 }
 /* Pythonの関数を呼ぶ．例外も {ok:false,error} にする */
 async function call(name, ...args) {
+  if (!APP.api) return { ok: false, error: 'ブラウザでは使えない操作' };
   try { return (await APP.api[name](...args)) ?? { ok: false, error: '返事なし' }; } catch (e) { console.error(name, e); return { ok: false, error: 'プログラムの内部で失敗' }; }
 }
+
+APP.call = call;
 
 /* ---- 設定の保存 ---- */
 const secret = (key, value) => (/pass|pw/i.test(key) ? undefined : value);
@@ -149,6 +163,7 @@ APP.openFile = async (kind) => {
     input.click();
   });
 };
+APP.saveCsv = (kind, text) => APP.saveFile(`um982_${kind}${stamp()}${/偽|擬似/.test(fakeText()) ? '_sim' : ''}.csv`, text); // 偽の値は，名前でも分かるように
 const stamp = () => { const d = new Date(), p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`; };
 
 /* ---- 受信元 ---- */
@@ -161,6 +176,13 @@ const live = () => APP.src && APP.link.state === 'open';
 const canSend = () => live() && APP.link.kind !== 'log';
 const isLog = () => !!APP.src && APP.link.kind === 'log';
 
+/* 値の出どころ．ログは名前まで，基板は擬似かどうかまで見る（つなぎ直しでポートの名前は変わることがある） */
+let origin = null;
+function comeFrom(kind, name, sim) {
+  const o = origin;
+  origin = { kind, name, sim: sim ?? (o && o.kind === kind && o.name === name ? o.sim : null) };
+  if (o && (o.kind !== kind || o.name !== name || (o.sim !== null && o.sim !== origin.sim))) emit('source');
+}
 function wipe() { APP.rx.reset(); seenVer = null; emit('reset'); }
 function setLink(change) {
   const before = APP.link.state;
@@ -171,6 +193,7 @@ function setLink(change) {
 async function begin(src, state = 'opening') {
   APP.src = src;
   first = src.kind !== 'serial';
+  comeFrom(src.kind, src.kind === 'log' ? src.name : '', src.kind === 'serial' ? null : src.sim);
   setLink({ kind: src.kind, name: src.name, state, since: APP.t, error: '', dropped: 0, port: src.kind === 'serial' ? src.name : null, baud: null });
   src.onLines = (lines, t) => { if (APP.src === src) receive(lines, t); };
   let r;
@@ -228,7 +251,11 @@ function receive(lines, t) {
     const name = APP.rx.feed(line, t);
     if (name) emit('line', name, t);
   }
-  if (APP.rx.ver && APP.rx.ver !== seenVer) { seenVer = APP.rx.ver; APP.sim = seenVer.sim; }
+  if (APP.rx.ver && APP.rx.ver !== seenVer) {
+    seenVer = APP.rx.ver;
+    APP.sim = seenVer.sim;
+    if (APP.src && APP.src.kind === 'serial') comeFrom('serial', '', APP.sim);
+  }
 }
 /* poller から毎回来る poll() の結果 */
 function onStatus(p) {
@@ -317,6 +344,7 @@ async function order(name, cmds) {
   APP.say(bad.length ? `${name}　${bad.length}件失敗　${bad[0].cmd}：${bad[0].text}` : `${name}　OK`);
   return r;
 }
+APP.order = order;
 async function risky(name, label, after = []) {
   const my = session, cmd = name;
   if (await APP.ask(UM.danger(cmd).text, label) && my === session) await order(label, [cmd, ...after]);
@@ -326,6 +354,7 @@ async function risky(name, label, after = []) {
 const has = (id) => panes.has(id);
 const serialOpen = () => !!APP.api && APP.link.kind === 'serial' && APP.link.state === 'open';
 const corrOn = () => APP.corr.state !== 'closed';
+let corrBusy = false;
 const closed = () => !APP.src && APP.link.state !== 'opening';
 /* 名前：{label 文か関数, key 右に出すキー, can できるか, check 印, run} */
 const ACTS = {
@@ -336,7 +365,7 @@ const ACTS = {
   } },
   csv: { label: 'CSVで書き出す', can: () => isLog() || APP.rx.rows.length > 0, run: async () => {
     const rows = isLog() ? await APP.src.rows() : APP.rx.rows;
-    if (rows.length) await APP.saveFile(`um982_${stamp()}${/偽|擬似/.test(fakeText()) ? '_sim' : ''}.csv`, UM.csv(rows)); // 偽の値は，名前でも分かるように
+    if (rows.length) await APP.saveCsv('', UM.csv(rows));
     else APP.say('書き出す値なし');
   } },
   configOpen: { label: '設定ファイルを開く', can: () => has('config'), run: async () => {
@@ -369,13 +398,16 @@ const ACTS = {
   reset: { label: '再起動', can: canSend, run: () => risky('RESET', '再起動', UM.READ) },
   factory: { label: '初期化', can: canSend, run: () => risky('FRESET', '初期化', UM.READ) },
 
-  corr: { label: () => (corrOn() ? '切断' : '接続'), can: () => !!APP.api && has('corr'), run: async () => {
-    if (corrOn()) { const r = await call('corr_close'); if (!r.ok) APP.say(r.error); return; }
-    if (!APP.corrConfig) { show('corr'); emit('corr', 'setup'); return; }
-    APP.corr = { ...APP.corr, error: '' };
-    const r = await call('corr_open', APP.corrConfig);
-    if (r.ok) APP.mon.reset(); else APP.corr = { ...APP.corr, error: r.error };
-    emit('corr', 'state');
+  corr: { label: () => (corrOn() ? '切断' : '接続'), can: () => !!APP.api && has('corr') && !corrBusy, run: async () => {
+    if (!corrOn() && !APP.corrConfig) show('corr'); // 枠が出ると，前回の設定が入る
+    if (!corrOn() && !APP.corrConfig) { emit('corr', 'lack'); return; }
+    corrBusy = true; // 開くと閉じるを，前の返事が来てから呼ぶ
+    try {
+      if (corrOn()) { const r = await call('corr_close'); if (!r.ok) APP.say(r.error); return; }
+      APP.corr = { ...APP.corr, error: '' };
+      const r = await call('corr_open', APP.corrConfig);
+      if (r.ok) APP.mon.reset(); else APP.corr = { ...APP.corr, error: r.error };
+    } finally { corrBusy = false; emit('corr', 'state'); }
   } },
   corrList: { label: '配信局の一覧', can: () => !!APP.api && has('corr'), run: () => { show('corr'); emit('corr', 'list'); } },
   corrSetup: { label: '受け取り方', can: () => has('corr'), run: () => { show('corr'); emit('corr', 'setup'); } },
@@ -401,7 +433,7 @@ function freeze(on) {
   // CSVの行（7万行まで）は枠が使わないので，写さずに同じものを指す
   const own = Object.entries(APP.rx), big = own.filter(([k]) => /^_?row/i.test(k)), rest = own.filter(([k]) => !/^_?row/i.test(k));
   const rx = Object.assign(Object.create(UM.Rx.prototype), structuredClone(Object.fromEntries(rest)), Object.fromEntries(big));
-  frozenAt = { t: APP.t, rx, link: { ...APP.link }, corr: APP.corr };
+  frozenAt = { t: APP.t, rx, link: { ...APP.link }, corr: APP.corr, tc: APP.tc, mon: Object.assign(Object.create(Object.getPrototypeOf(APP.mon)), structuredClone({ ...APP.mon })) };
 }
 
 /* ---- メニューの中身 ---- */
@@ -697,6 +729,7 @@ function show(id) {
   place();
 }
 APP.pane = (def) => { panes.set(def.id, { ...def }); };
+APP.titles = () => [...panes.values()].map((p) => [p.id, p.title]);
 
 /* ---- ステータスバー ---- */
 const cells = {};
@@ -766,12 +799,15 @@ function find(node) {
   for (let n = node; n && n.nodeType === 1; n = n.parentNode) {
     if (places.has(n)) return { el: n, fn: places.get(n) };
     if (n.dataset && n.dataset.help) return { el: n, help: n.dataset.help };
+    // 行に番号がない表では，その列の見出しの番号
+    const top = n.tagName === 'TD' && !n.parentNode.dataset.help && n.closest('table').rows[0].cells[n.cellIndex];
+    if (top && top.dataset.help) return { el: n, help: top.dataset.help };
   }
   return null;
 }
 function unhint() { clearTimeout(tip.timer); tip.open = false; if (tip.node) tip.node.remove(); }
 /* 半角のバッククォートで囲んだところを等幅にする */
-const rich = (s) => String(s).split('`').map((x, i) => (i % 2 ? el('code', null, x) : x));
+const rich = APP.rich = (s) => String(s).split('`').map((x, i) => (i % 2 ? el('code', null, x) : x));
 function helpNode(id) {
   const h = HELP[id];
   if (!h || h.text || !settings.hints) return null;
@@ -883,12 +919,14 @@ function frame() {
 }
 function draw() {
   dirty = false;
-  const { rx, t, link, corr } = frozenAt || APP;
+  const { rx, t, link, corr } = frozenAt || APP, now = { mon: APP.mon, tc: APP.tc, corr: APP.corr };
   APP.diag = judge(rx, t, link, corr);
+  if (frozenAt) Object.assign(APP, { mon: frozenAt.mon, tc: frozenAt.tc, corr }); // 補正データの枠も，止めた時点の値で描く
   for (const id of shownIds) {
     const p = panes.get(id);
     if (!p.dead) try { p.draw(rx, t); } catch (e) { if (!p.failed) { p.failed = true; console.error(id, e); APP.say(`${p.title}　表示できません`); } }
   }
+  Object.assign(APP, now);
 }
 
 /* pywebviewは，関数がそろってから知らせる．先にそろっていれば待たない */
@@ -923,6 +961,7 @@ APP.boot = async ({ source, api } = {}) => {
     APP.api = api;
     load(await call('load'));
     loaded = true;
+    emit('load');
     const list = await call('ports');
     ports = Array.isArray(list) ? list : [];
     port = findPort(settings.port);

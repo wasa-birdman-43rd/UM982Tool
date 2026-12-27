@@ -126,8 +126,11 @@ function bands(canvas, list, { t, span, right = 92 }) {
       axis = ticks(lo, hi, { ...band, most: height > 56 ? 3 : height > 34 ? 2 : 1 });
     }
     const pad = Math.min(8, height / 5), Y = (v) => y0 + pad + ((axis.hi - v) / (axis.hi - axis.lo)) * (height - 2 * pad);
+    let above = Infinity; // 低い段では，数字が重ならないように間引く
     for (const [v, label] of axis.list) {
       rule(g, x0, Y(v), x1, Y(v));
+      if (above - Y(v) < 11) continue;
+      above = Y(v);
       text(g, label, x0 - 4, Y(v) + 4, { align: 'right', color: COLOR.gray, size: 11 });
     }
     g.save();

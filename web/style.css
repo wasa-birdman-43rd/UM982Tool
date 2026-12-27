@@ -10,6 +10,8 @@ button{background:none;border:0;padding:0}
 :focus{outline:0}
 :focus-visible{outline:1px dotted #000;outline-offset:-2px}
 .mono,code{font-family:var(--mono)}
+td .mono,code{line-height:0}
+h2 .mono{line-height:21px}
 .main{color:var(--main)}.slave{color:var(--slave)}
 
 /* メニューと，下に開く一覧 */
@@ -145,3 +147,54 @@ td{user-select:text}
 #hv i{font-style:normal;color:var(--sub);width:14px;flex:none}
 #hv .W{background:var(--warn)}
 #zero{display:block;margin:1px 0 0 auto;height:19px;padding:0 6px;line-height:15px}
+
+/* 枠の上の操作の列と，表の中の入力欄 */
+.bar{display:flex;align-items:center;gap:6px;height:27px;padding:0 6px;background:var(--face);border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden}
+.bar .btn{padding:1px 8px}
+.bar>i{flex:1}
+.bar b{font-weight:400;margin-left:8px}
+.bar em{font-style:normal;color:var(--sub);min-width:40px}
+table.fix{table-layout:fixed}
+table.fix td,table.fix th{overflow:hidden;text-overflow:ellipsis}
+td.in{padding:0}
+td.in input,.pick{display:block;width:100%;height:18px;border:1px solid #b5b5b5;background:none;padding:0 4px;line-height:15px;text-align:left;user-select:text}
+td.in input.r,#config .pick,#config input{text-align:right}
+.pick{position:relative;padding-right:18px;overflow:hidden;white-space:nowrap}
+.pick::after{content:"";position:absolute;right:5px;top:6px;border:4px solid transparent;border-top-color:#333}
+.pick:disabled::after{border-top-color:#a0a0a0}
+td.in :disabled{color:var(--off);background:var(--face);border-color:#c8c8c8}
+td.in input.bad{background:var(--bad)}
+td.in>div{display:flex}
+.btn.in{height:18px;line-height:14px;padding:0 8px;border-color:#b5b5b5;border-left:0;flex:none}
+/* 送って見る表．見出しは残す */
+.list{border-collapse:separate;border-spacing:0}
+.list th{position:sticky;top:0}
+.list .sel td{background:var(--pick)}
+.pane-config,.pane-fields,.pane-rtcm,.pane-static,.pane-twopoint{overflow:auto!important}
+.note{border-top:1px solid var(--line);padding:1px 5px;line-height:17px;color:var(--sub);word-break:auto-phrase}
+.note.bad{background:var(--bad);color:var(--ink)}
+.roll{overflow:auto;flex:1;min-height:0;border-top:1px solid var(--grid)}
+.pane-corr,.pane-scatter{display:flex;flex-direction:column}
+.pane-corr>:not(.roll){flex:none}
+.g td{background:#f6f6f6;color:var(--sub)}
+#config td .mono{color:var(--sub);margin-left:8px}
+#cmds{border-top:1px solid var(--line)}
+#cmds td{user-select:text}
+#spread{flex:1;min-height:0;position:relative}
+#spread+table{border-top:1px solid var(--grid);flex:none}
+.two{display:flex;flex-wrap:wrap;align-items:flex-start}
+.two table{flex:3 1 340px;border-right:1px solid var(--line)}
+.two table+table{flex:2 1 230px;border-right:0}
+/* 使い方 */
+.pane-manual{display:flex}
+.pane-manual nav{width:200px;border-right:1px solid var(--line);overflow:auto;flex:none}
+.pane-manual nav div{height:19px;padding:1px 6px;white-space:nowrap}
+.pane-manual nav div:hover,.pane-manual nav div:focus{background:var(--pick);outline:0}
+#pages{flex:1;overflow:auto;user-select:text;outline:0}
+#pages h3{margin:0;font-size:12px;font-weight:400;height:20px;line-height:19px;padding:0 6px;background:var(--cap);border-bottom:1px solid var(--line)}
+#pages section+section h3{border-top:1px solid var(--line);height:21px}
+#pages p{margin:0;padding:3px 6px;max-width:860px;line-height:18px;word-break:auto-phrase}
+#pages table{table-layout:fixed}
+#pages td{white-space:normal;vertical-align:top;word-break:auto-phrase}
+#pages th:nth-child(1){width:15%}#pages th:nth-child(2){width:33%}#pages th:nth-child(3){width:15%}#pages th:nth-child(4){width:20%}
+#pages .sel td{background:var(--pick)}
