@@ -1,0 +1,150 @@
+/* canvasに描く部品．枠だけが使う．
+
+   PLOT.fit(canvas)                     大きさと表示倍率を合わせて消す．{g,w,h} を返す．見えていなければ null
+   PLOT.text(g, s, x, y, {align,color,size})
+   PLOT.rule(g, x1, y1, x2, y2, color)  にじまない縦横の線
+   PLOT.ticks(lo, hi, {least,most,wrap,digits})  目盛り．{lo,hi,step,list:[[値,文字],…]}
+   PLOT.window(points, from, to)        [[t,値],…] のうち，その間のもの（線がつながるように，前の1点を含む）
+   PLOT.trace(g, points, X, Y, {width,jump,steps})  線．nullで切る．jumpを超える段差もつながない
+   PLOT.near(points, t, within)         tに一番近い点の値．離れていれば null
+   PLOT.bands(canvas, bands, {t,span,right})  段に分けた時系列．位置の計算に使う {x0,x1,top,height,at(x)} を返す */
+(function (root) {
+'use strict';
+
+const COLOR = { main: '#0050b4', sub: '#d04000', grid: '#d9d9d9', line: '#a8a8a8', ink: '#000', gray: '#555', off: '#999' };
+const FONT = '"Yu Gothic UI","Meiryo UI","Noto Sans CJK JP",sans-serif';
+
+function fit(canvas) {
+  const w = canvas.clientWidth, h = canvas.clientHeight, dpr = root.devicePixelRatio || 1;
+  if (!w || !h) return null;
+  const W = Math.round(w * dpr), H = Math.round(h * dpr);
+  if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+  const g = canvas.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  g.dpr = dpr;
+  return { g, w, h };
+}
+function text(g, s, x, y, { align = 'left', color = COLOR.ink, size = 12 } = {}) {
+  g.font = `${size}px ${FONT}`;
+  g.textAlign = align;
+  g.fillStyle = color;
+  g.fillText(s, x, y);
+}
+function rule(g, x1, y1, x2, y2, color = COLOR.grid) {
+  const d = g.dpr || 1, w = Math.max(1, Math.round(d)) / d, at = (v) => Math.round(v * d) / d;
+  g.fillStyle = color;
+  if (x1 === x2) g.fillRect(at(x1), Math.min(y1, y2), w, Math.abs(y2 - y1));
+  else g.fillRect(Math.min(x1, x2), at(y1), Math.abs(x2 - x1), w);
+}
+
+/* 目盛り．間隔は1，2，5の並び．角度は360を割り切る数だけ（どこから始まっても同じ目盛りになるように） */
+const ANGLES = [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 30, 45, 90, 180, 360];
+function ticks(lo, hi, { least = 0, most = 3, wrap = null, digits = 2 } = {}) {
+  if (hi - lo < least) { const mid = (lo + hi) / 2; lo = mid - least / 2; hi = mid + least / 2; }
+  if (!(hi > lo)) { lo -= 0.5; hi += 0.5; }
+  const range = hi - lo;
+  let step;
+  if (wrap) step = ANGLES.find((s) => range / s <= most) || Math.ceil(range / most / 360) * 360;
+  else {
+    const e = 10 ** Math.floor(Math.log10(range / most));
+    step = [1, 2, 5, 10].map((k) => k * e).find((s) => range / s <= most + 1e-9);
+  }
+  const from = Math.floor(lo / step + 1e-9), to = Math.ceil(hi / step - 1e-9), list = [];
+  const d = Math.min(digits, Math.max(0, -Math.floor(Math.log10(step) + 1e-9)));
+  for (let i = from; i <= to; i++) {
+    const v = i * step;
+    list.push([v, (wrap ? ((v % wrap) + wrap) % wrap : v).toFixed(d).replace(/^-(0\.?0*)$/, '$1')]);
+  }
+  return { lo: from * step, hi: to * step, step, list };
+}
+
+/* t以上の最初の位置 */
+function from(points, t) {
+  let a = 0, b = points.length;
+  while (a < b) { const m = (a + b) >> 1; if (points[m][0] < t) a = m + 1; else b = m; }
+  return a;
+}
+const windowed = (points, t0, t1) => points.slice(Math.max(0, from(points, t0) - 1), from(points, t1 + 1e-6));
+function near(points, t, within = 1500) {
+  const i = from(points, t);
+  let best = null;
+  for (const p of [points[i - 1], points[i]]) if (p && Math.abs(p[0] - t) <= within && (!best || Math.abs(p[0] - t) < Math.abs(best[0] - t))) best = p;
+  return best ? best[1] : null;
+}
+
+/* 1画素に何点も重なるときは，その列の最初，最小，最大，最後だけを結ぶ */
+function trace(g, points, X, Y, { jump = Infinity, steps = false } = {}) {
+  let open = false, col = null, prev = null, n = 0;
+  const to = (x, y) => { if (open) g.lineTo(x, y); else g.moveTo(x, y); open = true; n++; };
+  const flush = () => {
+    if (!col) return;
+    const { x, first, min, max, last } = col;
+    to(x, first);
+    if (min !== max) { to(x, min); to(x, max); to(x, last); }
+    col = null;
+  };
+  g.beginPath();
+  for (const [t, v] of points) {
+    if (v == null || (prev != null && Math.abs(v - prev) > jump)) { flush(); open = false; prev = null; if (v == null) continue; }
+    const x = Math.round(X(t) * 2) / 2, y = Y(v);
+    if (steps && prev != null && v !== prev) { flush(); to(x, Y(prev)); }
+    if (col && col.x === x) { col.min = Math.min(col.min, y); col.max = Math.max(col.max, y); col.last = y; }
+    else { flush(); col = { x, first: y, min: y, max: y, last: y }; }
+    prev = v;
+  }
+  flush();
+  g.stroke();
+  return n;
+}
+
+const AXIS = 18; // 時間軸の高さ
+/* bands：[{lines:[{points,color}], digits, least, wrap, names}]．namesがあれば，値を名前の並びとして段にする（解の種類） */
+function bands(canvas, list, { t, span, right = 92 }) {
+  const area = fit(canvas);
+  if (!area) return null;
+  const { g, w, h } = area, x0 = 52, x1 = Math.max(x0 + 40, w - right), bottom = h - AXIS;
+  const X = (at) => x1 - ((t - at) / span) * (x1 - x0), height = bottom / list.length, top = [];
+  const unit = span > 120e3 ? 60e3 : 1e3;
+  for (let i = 0; i <= 6; i++) {
+    const x = x0 + ((x1 - x0) * i) / 6, v = -(span * (6 - i)) / 6 / unit;
+    rule(g, x, 0, x, bottom);
+    text(g, i < 6 ? String(+v.toFixed(1)) : unit === 1e3 ? '0 s' : '0 min', x, h - 5, { align: i ? 'center' : 'left', color: COLOR.gray, size: 11 });
+  }
+  list.forEach((band, i) => {
+    const y0 = Math.round(i * height), values = band.lines.flatMap((l) => l.points.map((p) => p[1])).filter((v) => v != null);
+    top.push(y0);
+    if (i) rule(g, 0, y0, w, y0, COLOR.line);
+    if (!values.length) return;
+    let lo = Infinity, hi = -Infinity, rank = (v) => v, axis;
+    if (band.names) {
+      const order = band.names.map(([v]) => v), used = order.filter((v) => values.includes(v));
+      rank = (v) => used.indexOf(v);
+      axis = { lo: used.length > 1 ? 0 : -1, hi: used.length > 1 ? used.length - 1 : 1, list: used.map((v, k) => [k, band.names.find(([x]) => x === v)[1]]) };
+    } else {
+      for (const v of values) { if (v < lo) lo = v; if (v > hi) hi = v; }
+      axis = ticks(lo, hi, { ...band, most: height > 56 ? 3 : height > 34 ? 2 : 1 });
+    }
+    const pad = Math.min(8, height / 5), Y = (v) => y0 + pad + ((axis.hi - v) / (axis.hi - axis.lo)) * (height - 2 * pad);
+    for (const [v, label] of axis.list) {
+      rule(g, x0, Y(v), x1, Y(v));
+      text(g, label, x0 - 4, Y(v) + 4, { align: 'right', color: COLOR.gray, size: 11 });
+    }
+    g.save();
+    g.beginPath();
+    g.rect(x0, y0, x1 - x0, height);
+    g.clip();
+    g.lineWidth = 1;
+    g.lineJoin = 'round';
+    for (const l of band.lines) {
+      g.strokeStyle = l.color;
+      trace(g, l.points, X, (v) => Y(rank(v)), { jump: band.wrap ? band.wrap / 2 : Infinity, steps: !!band.names });
+    }
+    g.restore();
+  });
+  return { x0, x1, top, height, bottom, at: (x) => t - ((x1 - x) / (x1 - x0)) * span };
+}
+
+const api = { COLOR, fit, text, rule, ticks, window: windowed, near, trace, bands };
+if (typeof module !== 'undefined') module.exports = api; else root.PLOT = api;
+})(this);

@@ -1,0 +1,262 @@
+/* 受信元：接続，途切れ，つなぎ直し，切断，再起動，ログの操作，偽データの表示．
+   source.js の serial，poller，log は偽物に差し替え，時計はPlaywrightの偽の時計で進める */
+const { test, before, after, beforeEach } = require('node:test');
+const A = require('node:assert/strict');
+const { open, sleep } = require('./_page.js');
+
+const BOOT = `
+window.calls = []; window.links = []; window.logs = []; window.link = { state: 'closed', opens: 7, port: null, baud: null, error: '', dropped: 0, now: 5e6 };
+const ok = { ok: true, error: '' };
+window.api = { load: async () => ({ port: { device: 'COM3', id: 'A' }, base: 0.5 }), save: async (s) => ok, info: async () => ({ version: '1.2.3' }),
+  ports: async () => [{ device: 'COM3', name: 'USB-SERIAL CH340 (COM3)', id: 'A' }, { device: 'COM5', name: 'CP2102', id: 'B' }],
+  record: async (on) => { calls.push('record ' + on); return { ok: true, path: 'C:/log/a.log', bytes: 0, error: '' }; }, poll: async () => ({}), quit: async () => { calls.push('quit'); return ok; },
+  save_file: async (name, text) => { calls.push('save_file ' + name); window.saved = text; return { ok: true, path: 'C:/' + name, text: '', error: '' }; }, open_file: async (kind) => ({ ok: true, path: 'C:/log/um982_x.log', text: 'LOG', error: '' }) };
+SRC.poller = () => ({ start() { calls.push('poller'); }, stop() {}, async tick() {} });
+SRC.serial = (poller, port, baud) => { const s = { kind: 'serial', name: port, baud, sim: false, sent: [], onLines() {},
+    start() { calls.push('open ' + port + ' ' + baud); link.state = 'opening'; link.port = port; return new Promise((r) => { s.done = r; if (window.auto) up(s); }); },
+    async stop() { if (window.slow) await new Promise((r) => setTimeout(r, slow)); calls.push('close ' + port); link.state = 'closed'; if (s.done) s.done({ ok: false, error: '' }); },
+    async send(t) { s.sent.push(t); if (window.board) board(t, s); return ok; } }; links.push(s); return s; };
+SRC.log = (text, name) => { const s = { kind: 'log', name, sim: !!window.logIsSim, speed: 1, state: { pos: 0, total: 100, playing: false, ended: false }, onLines() {}, did: [],
+    async start() { s.state.playing = true; return ok; }, async stop() {}, async send() { return { ok: false, error: '再生中は送れません' }; }, pause() { s.state.playing = false; s.did.push('pause'); }, resume() { s.state.playing = true; s.did.push('resume'); },
+    step() { s.did.push('step'); }, seek(r) { s.did.push('seek ' + r + ' ' + APP.rx.lines); s.state.pos = r * 100; s.state.ended = false; }, async rows() { return [{ utc: 0, q: 1 }]; } }; logs.push(s); return s; };
+/* poller の1回ぶん．行は今の受信元へ */
+window.poll = (lines = [], ms = 50, more = {}) => { link.now += ms; APP.poller.onStatus({ ...link, rec: { on: false, path: '', bytes: 0 }, corr: { state: 'closed', error: '' }, ...more }); if (APP.src && APP.src.kind === 'serial') APP.src.onLines(lines, link.now); };
+window.up = (s) => { link.state = 'open'; link.opens++; link.baud = s.baud === 'auto' ? 230400 : s.baud; poll(); s.done({ ok: true, baud: link.baud, error: '' }); };
+window.last = () => links.at(-1);
+window.ver = (fw) => UM.uni('VERSIONA,89,GPS,FINE,2451,51547000,0,0,18,11;UM982,' + fw + ',-,-,-,2026/12/27');
+window.gga = () => UM.nmea('GNGGA,030001.00,3517.71156800,N,13614.76596200,E,1,27,0.6,86.9300,M,37.1,M,,');
+APP.boot({ api });`;
+let ui, p;
+before(async () => { ui = await open({ boot: BOOT, size: [1366, 768], init: () => {} }); p = ui.page; await p.clock.install(); await p.reload(); await p.waitForFunction(() => APP.poller && document.querySelector('#port').textContent.startsWith('COM3')); });
+after(() => ui.close());
+beforeEach(async () => { await p.evaluate(() => { calls.length = 0; window.auto = false; window.board = null; window.logIsSim = false; }); });
+const pass = (ms) => p.clock.runFor(ms);
+const link = () => p.evaluate(() => ({ ...APP.link }));
+const text = (id) => p.locator(id === 'fake' ? '#fake' : `#s-${id}`).textContent();
+const ev = (fn, arg) => p.evaluate(fn, arg);
+const settle = () => ev(async () => { for (let i = 0; i < 20; i++) await null; });
+const connect = async () => { await ev(() => { window.auto = true; }); await p.keyboard.press('F2'); await p.waitForFunction(() => APP.link.state === 'open'); await ev(() => { window.auto = false; }); };
+const cut = async () => { if ((await link()).state !== 'closed') { await p.keyboard.press('F2'); await p.waitForFunction(() => APP.link.state === 'closed' && !APP.src); } };
+
+test('起動：前回のポートを選ぶだけで，つながない．ポートと速度の一覧', async () => {
+  A.equal(await p.locator('#port').textContent(), 'COM3　USB-SERIAL CH340');
+  A.equal((await link()).state, 'closed');
+  A.equal(await ev(() => links.length), 0);
+  await pass(200);
+  A.deepEqual([await text('port'), await text('fake')], ['未接続', '']);
+  await p.click('#port');
+  A.deepEqual(await p.locator('.pop span').allTextContents(), ['COM3　USB-SERIAL CH340', 'COM5　CP2102', 'デモ']);
+  await p.keyboard.press('Escape');
+});
+test('接続：接続中を出し，F2でやめられる', async () => {
+  await p.keyboard.press('F2');
+  await p.waitForFunction(() => APP.link.state === 'opening');
+  await ev(() => { link.baud = 460800; poll(); });
+  await pass(150);
+  A.equal(await text('port'), 'COM3 460800　接続中');
+  A.equal(await p.locator('#port').isDisabled(), true);
+  await p.keyboard.press('F2');
+  await p.waitForFunction(() => APP.link.state === 'closed' && !APP.src);
+  A.deepEqual(await ev(() => calls), ['open COM3 auto', 'close COM3']);
+  A.equal((await link()).error, '');
+});
+test('接続の失敗：理由を，次につなぐまで残す', async () => {
+  await p.keyboard.press('F2');
+  await p.waitForFunction(() => APP.link.state === 'opening');
+  await ev(() => { link.state = 'closed'; last().done({ ok: false, baud: null, error: 'COM3を開けません．ほかのソフトが使用中' }); });
+  await p.waitForFunction(() => APP.link.state === 'closed');
+  await ev(() => { poll(); poll(); });
+  await pass(150);
+  A.equal(await text('port'), 'COM3を開けません．ほかのソフトが使用中');
+  A.equal(await p.locator('#s-port').getAttribute('class'), 'bad');
+  await connect();
+  await pass(150);
+  A.equal(await text('port'), 'COM3 230400');
+});
+test('つながったら版を1回聞く．返事がなければ3秒おきに10回まで．ほかの命令は送らない', async () => {
+  const n = () => ev(() => last().sent.length);
+  A.deepEqual(await ev(() => last().sent), ['VERSIONA']);
+  await pass(4000);
+  A.equal(await n(), 1); // 行が届いていない間は送り直さない
+  for (let i = 0; i < 45; i++) { await ev(() => poll([gga()], 1000)); await pass(1000); }
+  A.equal(await n(), 11);
+  A.deepEqual([...new Set(await ev(() => last().sent))], ['VERSIONA']);
+});
+test('途切れて戻ったら，版と設定を忘れて聞き直す．グラフは残す．擬似の表示は消えない', async () => {
+  await ev(() => { poll([ver('SIM-ESP32'), UM.reply('$CONFIG,SIGNALGROUP,CONFIG SIGNALGROUP 3 6'), gga()]); });
+  await pass(150);
+  A.deepEqual([await text('fake'), await text('model')], ['擬似UM982', 'UM982 SIM-ESP32']);
+  A.equal(await ev(() => APP.rx.cfg.SIGNALGROUP.value), '3 6');
+  const pos = await ev(() => { last().sent.length = 0; return APP.rx.pos.length; });
+  await ev(() => { link.state = 'lost'; link.error = 'COM3が切れました．再接続待ち'; poll([], 1000); });
+  await pass(150);
+  A.equal(await text('port'), 'COM3が切れました．再接続待ち');
+  A.equal(await text('diag'), '通信：切断');
+  await ev(() => { link.state = 'open'; link.error = ''; link.opens++; poll([], 1000); });
+  await pass(150);
+  A.deepEqual(await ev(() => [APP.rx.ver, Object.keys(APP.rx.cfg), last().sent, APP.sim]), [null, [], ['VERSIONA'], true]);
+  A.equal(await text('fake'), '擬似UM982');
+  A.equal(await ev(() => APP.rx.pos.length), pos);
+  await ev(() => poll([ver('R4.10Build1')]));
+  await pass(150);
+  A.equal(await text('fake'), '');
+});
+test('切断したあとも時計は進み，3秒で値が消える', async () => {
+  await ev(() => poll([gga()]));
+  await pass(150);
+  const lat = p.locator('#p-nav [data-help="nav.lat"] td').first();
+  A.equal(await lat.textContent(), '35.29519280');
+  await cut();
+  A.deepEqual(await ev(() => calls), ['close COM3']);
+  await pass(2500);
+  A.equal(await lat.textContent(), '35.29519280');
+  await pass(800);
+  A.equal(await lat.textContent(), '—');
+});
+test('受信元を替えるときは，前のものを止めてから始める．値は消す', async () => {
+  await connect();
+  await ev(() => poll([gga()]));
+  await p.locator('#menu span').first().click();
+  await p.click('.pop >> text=ログを開く');
+  await p.waitForFunction(() => APP.link.kind === 'log' && APP.link.state === 'open');
+  A.deepEqual(await ev(() => calls.filter((c) => /open C|close/.test(c))), ['open COM3 auto', 'close COM3']);
+  A.deepEqual(await ev(() => [APP.rx.lines, APP.rx.gga, APP.src.name]), [0, null, 'um982_x.log']);
+  await pass(150);
+  A.deepEqual([await text('fake'), await text('port')], ['再生', 'um982_x.log']);
+});
+test('ログの操作：一時停止，1行送り，倍率，位置．命令と記録は使えない', async () => {
+  const did = () => ev(() => logs.at(-1).did.splice(0));
+  await p.keyboard.press('Space');
+  await p.click('[data-help="tool.step"]');
+  A.deepEqual(await did(), ['pause', 'pause', 'step']);
+  await pass(150);
+  A.equal(await ev(() => APP.frozen), false); // ログでは描画は止めない
+  A.equal(await text('paused'), '一時停止');
+  A.equal(await text('fake'), '再生');
+  await p.click('[data-help="tool.play"]');
+  A.deepEqual(await did(), ['resume']);
+  await p.click('#speed');
+  await p.click('.pop >> text=×5');
+  A.equal(await ev(() => logs.at(-1).speed), 5);
+  await ev(() => logs.at(-1).onLines([gga()], 1000));
+  await p.locator('#seek').fill('500');
+  A.deepEqual(await did(), ['seek 0.5 0']); // 先に rx.reset()
+  await ev(() => { logs.at(-1).state.ended = true; logs.at(-1).state.playing = false; });
+  await p.keyboard.press('Space');
+  A.deepEqual(await did(), ['seek 0 0', 'resume']); // 終わったあとは，はじめから
+  await pass(150);
+  for (const name of ['record', 'port', 'baud']) A.equal(await p.locator(`[data-help="tool.${name}"]`).isDisabled(), true, name);
+  A.equal(await p.locator('#cmd button').isDisabled(), true);
+  A.deepEqual(await ev(() => APP.send('MODE')), { ok: false, error: '再生中は送れません' });
+  await p.keyboard.press('F5');
+  await p.keyboard.press('F3');
+  A.deepEqual(await ev(() => calls.filter((c) => /record/.test(c))), []);
+  await p.locator('#menu span').first().click();
+  await p.click('.pop >> text=CSVで書き出す');
+  await p.waitForFunction(() => window.saved);
+  A.match(await ev(() => calls.at(-1)), /^save_file um982_\d{8}_\d{6}\.csv$/);
+  A.match(await ev(() => saved), /^\ufeffUTC,/);
+  await cut();
+  await ev(() => { window.logIsSim = true; });
+  await ev(() => APP.act('logOpen'));
+  await p.waitForFunction(() => APP.link.state === 'open');
+  await pass(150);
+  A.equal(await text('fake'), '再生　擬似UM982');
+  await cut();
+  await pass(150);
+  A.equal(await text('fake'), '再生　擬似UM982'); // 残っている値は，まだ偽
+});
+test('記録：つないでいるときだけ．始めたら版を聞く', async () => {
+  await connect();
+  A.equal(await p.locator('[data-help="tool.record"]').isDisabled(), true); // まだ描き直していない
+  await pass(150);
+  await ev(() => { last().sent.length = 0; });
+  await p.keyboard.press('F3');
+  await p.waitForFunction(() => last().sent.length);
+  A.deepEqual(await ev(() => [calls.at(-1), last().sent]), ['record true', ['VERSIONA']]);
+  await ev(() => poll([], 50, { rec: { on: true, path: 'C:/log/a.log', bytes: 12345 } }));
+  await pass(110);
+  A.equal(await text('rec'), '記録 12.3 kB');
+});
+test('run：1つずつ送り，返事を待つ．返事がなければ1秒で次へ．同時に呼んでも混ざらない', async () => {
+  await ev(() => { last().sent.length = 0; window.board = (t) => { if (t !== 'B') setTimeout(() => poll([UM.reply(`$command,${t},response: ${t === 'C' ? 'PARSING FAILD' : 'OK'}`)]), 60); }; window.out = null; Promise.all([APP.run(['A', 'B']), APP.run(['C'])]).then((r) => { out = r; }); });
+  await pass(50);
+  A.deepEqual(await ev(() => last().sent), ['A']);
+  for (let i = 0; i < 12; i++) { await pass(50); await settle(); }
+  A.deepEqual(await ev(() => last().sent), ['A', 'B']);
+  for (let i = 0; i < 30; i++) { await pass(50); await settle(); }
+  A.deepEqual(await ev(() => out), [[{ cmd: 'A', ok: true, text: 'OK' }, { cmd: 'B', ok: false, text: '返事なし' }], [{ cmd: 'C', ok: false, text: 'PARSING FAILD' }]]);
+});
+/* 再起動する基板のまね．OKを返して黙り，quiet ms後から答える */
+const boardOf = (quiet, fw = 'R4.10') => ev(([ms, fw]) => { poll([ver(fw)]); last().sent.length = 0; window.dead = 0; window.board = (t) => { const now = performance.now(); if (now < dead) return; setTimeout(() => poll([UM.reply(`$command,${t},response: OK`), ...(t === 'VERSIONA' ? [ver(fw)] : [])]), 30); if (/RESET/.test(t)) dead = now + ms; }; }, [quiet, fw]);
+const steps = async (n) => { for (let i = 0; i < n; i++) { await pass(100); await settle(); } };
+test('再起動：版の行が来るまで，次の命令を送らない', async () => {
+  await boardOf(3500);
+  await ev(() => { window.out = null; APP.run(['RESET', 'MODE']).then((r) => { out = r; }); });
+  await steps(9);
+  A.deepEqual(await ev(() => last().sent), ['RESET']);
+  await steps(24); // 約3.3秒
+  A.deepEqual([...new Set(await ev(() => last().sent.slice(1)))], ['VERSIONA']);
+  await steps(20);
+  A.equal(await ev(() => last().sent.at(-1)), 'MODE');
+  A.deepEqual(await ev(() => out), [{ cmd: 'RESET', ok: true, text: 'OK' }, { cmd: 'MODE', ok: true, text: 'OK' }]);
+});
+test('再起動：15秒戻らなければ，残りを送らずに「応答なし」', async () => {
+  await boardOf(1e9);
+  await ev(() => { window.out = null; APP.run(['RESET', 'MODE']).then((r) => { out = r; }); });
+  await steps(140);
+  A.equal(await ev(() => out), null);
+  await steps(25);
+  A.deepEqual(await ev(() => [out, last().sent.includes('MODE')]), [[{ cmd: 'RESET', ok: false, text: '応答なし' }, { cmd: 'MODE', ok: false, text: '応答なし' }], false]);
+});
+test('初期化（FRESET）：115200でつなぎ直してから続ける．擬似の表示は消えない', async () => {
+  await ev(() => { window.auto = true; });
+  await boardOf(2000, 'SIM-ESP32');
+  await ev(() => { window.out = null; APP.run(['FRESET', 'MODE']).then((r) => { out = r; }); });
+  await steps(5);
+  await pass(150);
+  A.deepEqual(await ev(() => calls), ['close COM3', 'open COM3 115200']);
+  A.equal(await text('fake'), '擬似UM982');
+  await steps(45);
+  A.deepEqual(await ev(() => out), [{ cmd: 'FRESET', ok: true, text: 'OK' }, { cmd: 'MODE', ok: true, text: 'OK' }]);
+  A.equal(await ev(() => links.at(-2).sent.includes('MODE')), false);
+  A.equal(await ev(() => last().sent.at(-1)), 'MODE');
+});
+test('送っている途中で切ったら，残りは別の基板へ送らない', async () => {
+  await ev(() => { window.board = null; window.out = null; last().sent.length = 0; APP.run(['A', 'B', 'C']).then((r) => { out = r; }); });
+  await steps(1);
+  await cut();
+  await connect();
+  await steps(30);
+  A.deepEqual(await ev(() => out.map((r) => r.ok)), [false, false, false]);
+  A.ok(!(await ev(() => last().sent)).some((c) => /^[ABC]$/.test(c)));
+});
+test('切ってすぐつなぐ：前の停止が終わってから開く', async () => {
+  await ev(() => { window.slow = 300; calls.length = 0; window.auto = true; });
+  await p.keyboard.press('F2');
+  await p.keyboard.press('F2');
+  await steps(2);
+  A.deepEqual(await ev(() => calls), []);
+  await steps(4);
+  A.deepEqual(await ev(() => calls), ['close COM3', 'open COM3 auto']);
+  A.equal((await link()).state, 'open');
+  await ev(() => { window.slow = 0; });
+});
+test('取りこぼしは，0より大きいときだけ出す．長い理由が出ても，偽データの表示は窓の中', async () => {
+  await ev(() => poll([ver('SIM-ESP32')]));
+  await pass(150);
+  A.ok(!(await text('lines')).includes('取りこぼし'));
+  await ev(() => { link.dropped = 12; link.error = 'とても長い理由'.repeat(40); poll(); APP.say('長い知らせ'.repeat(40)); });
+  await pass(150);
+  A.match(await text('lines'), /取りこぼし 12$/);
+  const b = await p.locator('#fake').boundingBox();
+  A.ok(b.x + b.width <= 1366 && b.width > 60, JSON.stringify(b));
+  await ev(() => { link.dropped = 0; link.error = ''; poll(); });
+});
+test('終了：保存してから閉じる．画面の中の例外がない', async () => {
+  await p.locator('#menu span').first().click();
+  await p.click('.pop >> text=終了');
+  await pass(500);
+  await p.waitForFunction(() => calls.includes('quit'));
+  A.deepEqual(ui.errors, []);
+});
