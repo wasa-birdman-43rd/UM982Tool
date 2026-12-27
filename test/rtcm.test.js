@@ -199,6 +199,13 @@ test('でたらめな切り方と混じりもの：切り方で結果が変わ�
   }
 });
 
+test('stopped：1回だけ届いたものは30秒まで．2回目からは「止まった」の決まり（3秒と周期の2.5倍の長い方）', () => {
+  const m = new R.Monitor(), at = (t) => R.stopped(m.list(t)[0], t);
+  m.push(REF, 1000);
+  A.deepEqual([at(1000), at(30999), at(31000)], [false, false, true]);
+  m.push(REF, 11000); // 10秒おき
+  A.deepEqual([at(35999), at(36000)], [false, true]);
+});
 test('base64の写しから読む', () => {
   const m = new R.Monitor();
   for (const s of [Buffer.from(REF).toString('base64'), '', Buffer.from(GPS).toString('base64')]) m.push(R.fromBase64(s), 0);

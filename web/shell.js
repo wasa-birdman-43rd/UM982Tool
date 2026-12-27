@@ -394,7 +394,7 @@ const ACTS = {
     const f = await APP.openFile('config');
     if (f.ok) { show('config'); emit('config', UM.importConfig(f.text)); }
   } },
-  configSave: { label: '設定ファイルを保存', can: () => Object.keys(APP.rx.cfg).length > 0, run: async () => {
+  configSave: { label: '設定ファイルを保存', can: () => APP.link.state === 'open' && Object.keys(APP.rx.cfg).length > 0, run: async () => {
     const text = UM.exportConfig(UM.values(APP.rx.cfg)), r = await APP.saveFile('um982_config.txt', text);
     const lack = UM.SETTINGS.filter((s) => s.type !== 'read').length - Object.keys(UM.importConfig(text).values).length; // 基板から読めていない項目は，ファイルに入らない
     if (r.ok) APP.say(`保存　${r.path}${lack ? `　—の項目 ${lack}` : ''}`);
@@ -431,8 +431,9 @@ const ACTS = {
     try {
       if (corrOn()) { const r = await call('corr_close'); if (!r.ok) APP.say(r.error); return; }
       APP.corr = { ...APP.corr, error: '' };
+      APP.mon.reset(); // 返事より先に届いた枠を消さないように，呼ぶ前に
       const r = await call('corr_open', APP.corrConfig);
-      if (r.ok) APP.mon.reset(); else APP.corr = { ...APP.corr, error: r.error };
+      if (!r.ok) APP.corr = { ...APP.corr, error: r.error };
     } finally { corrBusy = false; emit('corr', 'state'); }
   } },
   corrList: { label: '配信局の一覧', can: () => !!APP.api && has('corr'), run: () => { show('corr'); emit('corr', 'list'); } },

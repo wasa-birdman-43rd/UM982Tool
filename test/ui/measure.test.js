@@ -157,8 +157,13 @@ test('位置の散らばり：目盛りの数字は，円とも点とも重な�
   A.deepEqual((await table('#spread + table')).map((r) => r[1]).slice(0, 3), ['—', '—', '1']);
   await ev(() => { for (let i = 0; i < 30; i++) pos('17.71', '87.0', [4, 5, 2, 1, 6][i % 5]); });
   for (const [width, height] of [[1440, 860], [1366, 768], [1280, 720], [911, 512]]) {
+    // 毎秒の計算の直後に大きさを変える．次の計算を待たずに，図が枠に合う（合わないと，下の表に重なる）
+    const last = await ev(() => spreads);
+    await until('計算した', () => ev((n) => spreads > n, last));
     await p.setViewportSize({ width, height });
-    await sleep(200);
+    await sleep(400);
+    const off = await ev(() => { const [a, b] = ['#spread canvas', '#spread'].map((q) => document.querySelector(q).getBoundingClientRect()); return Math.max(...['left', 'top', 'right', 'bottom'].map((k) => Math.abs(a[k] - b[k]))); });
+    A.ok(off < 1, `${width}×${height}　図が枠から${off} pxずれる`);
     const got = await words(), box = await p.locator('#p-scatter canvas').boundingBox(), n = await ev(() => APP.rx.pos.length);
     // 偽の点は，中心から東へ1 mずつ．一番外の円は，n−1 m以上で，間隔の3〜5倍
     const beside = (name) => { const [, t, r] = got[name], [s] = Object.entries(got).filter(([s, q]) => / m$/.test(s) && q[0] >= r && q[0] <= r + 8 && Math.abs(q[1] - t) < 4).map(([s]) => s); return parseFloat(s); }; // すぐ右に書いた値

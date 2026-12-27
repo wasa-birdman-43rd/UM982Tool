@@ -3,9 +3,10 @@
 'use strict';
 const { el, text } = APP;
 const NAMED = new Set(['GGA', 'RMC', 'GST', 'GSV', 'GSVH', ...UM.OUTPUTS.map(([n]) => n), 'VERSIONA']);
-const help = (name) => { const s = /^G[A-Z](GGA|RMC|GST|GSVH?)$/.test(name) ? name.slice(2) : name; return `message.${NAMED.has(s) ? s : 'other'}`; };
+const kind = (name) => { const s = /^(?:G[ABILNPQ]|BD)(GGA|RMC|GST|GSVH?)$/.exec(name), n = s ? s[1] : name; return NAMED.has(n) ? n : 'other'; };
+const help = (name) => `message.${kind(name)}`;
 const groups = [
-  { id: 'nmea', title: 'NMEA', open: true, list: (rx) => Object.keys(rx.msgs).filter((k) => rx.msgs[k].kind === 'nmea') },
+  { id: 'nmea', title: 'NMEA', open: true, list: (rx) => Object.keys(rx.msgs).filter((k) => rx.msgs[k].kind === 'nmea' && (rx.msgs[k].n > 1 || kind(k) !== 'other')) }, // 知らない名前は，2回届いてから．化けた名前を並べない
   { id: 'uni', title: 'Unicore', open: true, list: (rx) => Object.keys(rx.msgs).filter((k) => rx.msgs[k].kind !== 'nmea') },
   { id: 'rtcm', title: 'RTCM（入力）', open: false, list: () => rtcm.map((r) => String(r.num)) },
 ];
@@ -58,9 +59,9 @@ APP.pane({
       n += names.length;
       for (const [k, r] of g.rows) if (!on.has(k)) { r.node.remove(); g.rows.delete(k); }
       for (const k of names) {
-        const r = g.rows.get(k) || row(g, k), hz = g.id === 'rtcm' ? rtcm.find((x) => String(x.num) === k).rate : rx.rate(k, t);
+        const r = g.rows.get(k) || row(g, k), num = g.id === 'rtcm' && rtcm.find((x) => String(x.num) === k), hz = num ? num.rate : rx.rate(k, t);
         text(r.value, hz ? hz.toFixed(hz < 0.1 ? 2 : 1) : '—');
-        r.node.classList.toggle('old', !hz);
+        r.node.classList.toggle('old', num ? RTCM.stopped(num, APP.tc) : !hz);
       }
     }
     text(count, `${n} 種`);

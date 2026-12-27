@@ -10,6 +10,7 @@ const SYNC = 0xd3;
 const STALE = 3000; // UM.STALE と同じ．周期の「止まった」の下限[ms]
 const WINDOW = 5000; // 流量をならす長さ[ms]
 const KEEP = 12; // 周期をならす回数
+const ONCE = 30000; // 1回だけ届いた番号を，止まったとみなすまで[ms]．基準局の座標などは，10〜30秒おきが多い
 
 /* ---- CRCと番号の名前 ---- */
 
@@ -182,6 +183,9 @@ class Monitor {
   }
 }
 
-const api = { Monitor, crc24q, fromBase64, title, distance };
+/* list()の1行が，止まっているか．1回だけ届いたものは，30秒までは止まったとみなさない */
+const stopped = (row, t) => !row.rate && (row.period != null || t - row.last >= ONCE);
+
+const api = { Monitor, crc24q, fromBase64, title, distance, stopped };
 if (typeof module !== 'undefined') module.exports = api; else root.RTCM = api;
 })(this);

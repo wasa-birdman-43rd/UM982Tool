@@ -74,7 +74,7 @@ APP.pane({
     APP.tip(canvas, look);
   },
   draw(rx, t) {
-    const ids = chosen(), ms = APP.view.span * 1000, height = (canvas.clientHeight - PLOT.AXIS) / ids.length;
+    const ids = chosen(), ms = APP.view.span * 1000, height = (body.clientHeight - PLOT.AXIS) / ids.length;
     text(span, (SPANS.find(([s]) => s === APP.view.span) || [0, `${APP.view.span} s`])[1]);
     const bands = ids.map((id) => ({ ...BANDS[id], id, lines: keysOf(id).map(([key, color]) => {
       const raw = PLOT.window(rx.series(key), t - ms, t);

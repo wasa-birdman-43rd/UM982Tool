@@ -39,7 +39,7 @@ const FIELDS = {
   GGA: ['時刻', '緯度', 'N/S', '経度', 'E/W', '解の種類', '使用衛星', 'HDOP', '標高', '単位', 'ジオイド高', '単位', '補正の古さ s', '基準局ID'],
   RMC: ['時刻', '有効', '緯度', 'N/S', '経度', 'E/W', '速度 kt', '進路 °', '日付', '磁気偏差', 'E/W', '測位モード', '航法の状態'],
   GST: ['時刻', 'RMS', '長軸σ m', '短軸σ m', '長軸の向き °', '緯度σ m', '経度σ m', '標高σ m'],
-  UNIHEADINGA: ['解の状態', '解の種類', '基線長 m', '方位 °', 'ピッチ °', '予約', '方位σ °', 'ピッチσ °', '基準局ID', '追尾衛星', '使用衛星', '仰角内', 'L2あり'],
+  UNIHEADINGA: ['解の状態', '解の種類', '基線長 m', '方位 °', 'ピッチ °', '予約', '方位σ °', 'ピッチσ °', '基準局ID', '追尾衛星（推測）', '使用衛星（推測）', '仰角内（推測）', 'L2あり（推測）'], // 並びの出典がない（docs/UM982.md）
   AGCA: ['主 L1', '主 L2', '主 L5', '予約', '予約', '副 L1', '副 L2', '副 L5', '予約', '予約'],
   FREQJAMSTATUSA: ['測位の種類', 'L1 強さ', 'L1 判定', 'L2 強さ', 'L2 判定', 'L5 強さ', 'L5 判定'],
   VERSIONA: ['型番', 'ファームの版', '認証', 'シリアル番号', '識別子', 'ビルド日'],
@@ -440,8 +440,10 @@ class Rx {
     }
     const utc = timeOf(p);
     if (utc !== null) this._sync(t, utc);
-    if (gsv) this._gsv(name.slice(0, 2), type === 'GSVH' ? 's' : 'm', f, t);
-    else if (!head) {
+    if (gsv) {
+      const talker = name.slice(0, 2);
+      if (TALKER[talker] || m.n > 1) this._gsv(talker, type === 'GSVH' ? 's' : 'm', f, t); // 知らない衛星系は，続けて届くまで使わない．化けた行の検査が，偶然合うことがある
+    } else if (!head) {
       if (type === 'GGA') this._gga(f, t, utc);
       else if (type === 'RMC') this._rmc(f, t, utc);
       else if (type === 'GST') this._gst(f, t, utc);
@@ -653,6 +655,7 @@ function diagnose(rx, { now, state, since = null, base = null, corr = null, ende
   const link = corr ? corr.state : 'closed';
   if (link === 'lost') add('corr', 'bad', '切断', '補正データの接続先，ネット接続', '切断');
   else if (g && [2, 4, 5].includes(g.q)) add('corr', 'ok', g.age == null ? '' : `${g.age.toFixed(1)} s`);
+  else if (link === 'open' && (corr.bytes === 0 || corr.rate === 0)) add('corr', 'warn', '受信待ち', '補正データの接続先，位置の送信間隔', '受信待ち');
   else if (link === 'open') add('corr', 'warn', '解に未使用', '基準局との距離，RTCMの種類，上空の見通し', '解に未使用');
   else add('corr', 'off', link === 'connecting' ? '接続中' : '');
   return out;

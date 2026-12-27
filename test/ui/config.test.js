@@ -187,7 +187,7 @@ test('メッセージの中身：名前の分からない欄は—．欄が多�
   await p.evaluate(() => { window.log = APP.src; });
   const got = await show('UNIHEADINGA', 'UNIHEADINGA,89,GPS,FINE,2451,51547000,0,0,18,11;SOL_COMPUTED,L1_FLOAT,0.4590,145.8776,4.1964,0.0000,1.7302,3.4605,"999",13,9,25,21,3,01,3,f3');
   A.deepEqual(got.slice(2, 4), [['3', '基線長', '0.4590', 'm'], ['4', '方位', '145.8776', '°']]);
-  A.deepEqual(got.slice(12), [['13', 'L2あり', '21', ''], ['14', '—', '3', ''], ['15', '—', '01', ''], ['16', '—', '3', ''], ['17', '—', 'f3', '']]);
+  A.deepEqual(got.slice(12), [['13', 'L2あり（推測）', '21', ''], ['14', '—', '3', ''], ['15', '—', '01', ''], ['16', '—', '3', ''], ['17', '—', 'f3', '']]);
   const many = await show('OBSVMA', `OBSVMA,89,GPS,FINE,2451,51547000,0,0,18,11;${Array.from({ length: 1000 }, (_, i) => i + 1).join()}`);
   A.deepEqual([many.length, many[299], many[300]], [301, ['300', '—', '300', ''], ['', 'ほか 700欄', '', '']]);
   const long = 'abcdefghij'.repeat(20);

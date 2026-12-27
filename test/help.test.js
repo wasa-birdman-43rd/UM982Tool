@@ -62,7 +62,7 @@ APP.boot({ api }).then(async () => {
   busy();
   const m = new UM.Demo();
   src.feed('ok', 3);
-  src.lines([UM.nmea('GNZDA,1'), ...m.command('VERSIONA')]);
+  src.lines([UM.nmea('GNZDA,1'), UM.nmea('GNZDA,1'), ...m.command('VERSIONA')]);
   APP.poller.onRtcm(Uint8Array.from('${REF}'.match(/../g), (x) => parseInt(x, 16)), src.t);
   src.feed('ok', 3);
   window.done = true;

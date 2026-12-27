@@ -130,6 +130,8 @@ td{user-select:text}
 #diag tr{cursor:default}
 #diag .pick td{box-shadow:none;border-top:1px solid #7d9cbf;border-bottom-color:#7d9cbf}
 #fix{word-break:auto-phrase;min-height:27px;display:flex;align-items:center;padding:0 6px 1px;line-height:15px;border-top:1px solid var(--line);position:absolute;left:0;right:0;bottom:0;color:var(--sub);background:#fff}
+/* 2行になると，表の一番下の線と2 pxまで近づき，二重線に見える．その線を白で隠す */
+#fix::before{content:"";position:absolute;left:0;right:0;top:-4px;height:3px;background:#fff}
 .pane-diag,.pane-nav,.pane-heading{overflow:auto!important}
 .pane-diag table{min-width:232px}
 .pane-nav table{min-width:206px}
@@ -181,7 +183,7 @@ td.in{padding:0;border-color:#a8a8a8}
 :is(td,th):has(+td.in){border-right-color:#a8a8a8}
 td.in input,.pick{display:block;width:100%;height:18px;border:0;background:none;padding:0 5px;line-height:15px;text-align:left;user-select:text}
 td.in input.r,.pick.r,#config .pick,#config input{text-align:right}
-.pick{position:relative;padding-right:18px;overflow:hidden;white-space:nowrap}
+.pick{position:relative;padding-right:18px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .pick::after{content:"";position:absolute;right:5px;top:7px;border:4px solid transparent;border-top-color:#333}
 .pick:disabled::after{border-top-color:#a0a0a0}
 td.in :disabled{color:var(--off);background:var(--face)}

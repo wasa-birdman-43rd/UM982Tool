@@ -469,6 +469,23 @@ test('診断：3秒以上途切れて戻ったときも，前の値が古いだ�
   A.equal(state(14100),'ok bad ok bad warn off');
 });
 
+/* 段階3で見つけた：文字化けの間，検査が偶然合った行（HLGSVなど）から，ありもしない衛星系が衛星レベルに出ていた */
+test('衛星：知らない衛星系の行は，2回届くまで使わない．知っているものは1回で使う',()=>{
+  const r=new U.Rx(),keys=()=>r.live('m',1000).map(([k])=>k).join(' ');
+  r.feed(nmeaOf('HLGSV,1,1,01,66,45,100,40,1'),1000);A.equal(keys(),'');
+  r.feed(nmeaOf('GLGSV,1,1,01,66,45,100,40,1'),1000);A.equal(keys(),'R66');
+  r.feed(nmeaOf('XXGSV,1,1,01,07,45,100,40,1'),1000);A.equal(keys(),'R66');
+  r.feed(nmeaOf('XXGSV,1,1,01,07,45,100,40,1'),1000);A.equal(keys(),'R66 XX07');
+});
+test('診断：つながっていても，補正データが来ていない間は「受信待ち」',()=>{
+  const r=feed(gga('030000.00')),at=(corr)=>{const x=U.diagnose(r,{now:1000,state:'open',corr})[5];return [x.st,x.text,x.note]};
+  const none=['warn','受信待ち','補正データ：受信待ち'],unused=['warn','解に未使用','補正データ：解に未使用'];
+  A.deepEqual(at({state:'open',bytes:0,rate:0}),none);
+  A.deepEqual(at({state:'open',bytes:900,rate:0}),none); // 途中で止まった
+  A.deepEqual(at({state:'open',bytes:900,rate:180}),unused);
+  A.deepEqual(at({state:'open'}),unused);
+});
+
 /* ======== 角度と位置 ======== */
 test('方位の0°と360°：0以上360未満にそろえる',()=>{
   const h=(v)=>feed(heading(18000,{hdg:v})).hdg;

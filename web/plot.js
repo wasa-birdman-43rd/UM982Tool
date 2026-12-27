@@ -78,10 +78,11 @@ function near(points, t, within = 1500) {
   return best ? best[1] : null;
 }
 
-/* 1画素に何点も重なるときは，その列の最初，最小，最大，最後だけを結ぶ */
+/* 1画素に何点も重なるときは，その列の最初，最小，最大，最後だけを結ぶ．前後が切れて1点だけのものは，短い横線にする */
 function trace(g, points, X, Y, { jump = Infinity, steps = false } = {}) {
-  let open = false, col = null, prev = null, n = 0;
-  const to = (x, y) => { if (open) g.lineTo(x, y); else g.moveTo(x, y); open = true; n++; };
+  let open = false, col = null, prev = null, n = 0, one = null;
+  const to = (x, y) => { if (open) g.lineTo(x, y); else g.moveTo(x, y); one = open ? null : [x, y]; open = true; n++; };
+  const cut = () => { flush(); if (one) { g.moveTo(one[0] - 1, one[1]); g.lineTo(one[0] + 1, one[1]); } open = false; one = null; };
   const flush = () => {
     if (!col) return;
     const { x, first, min, max, last } = col;
@@ -91,14 +92,14 @@ function trace(g, points, X, Y, { jump = Infinity, steps = false } = {}) {
   };
   g.beginPath();
   for (const [t, v] of points) {
-    if (v == null || (prev != null && Math.abs(v - prev) > jump)) { flush(); open = false; prev = null; if (v == null) continue; }
+    if (v == null || (prev != null && Math.abs(v - prev) > jump)) { cut(); prev = null; if (v == null) continue; }
     const x = Math.round(X(t) * 2) / 2, y = Y(v);
     if (steps && prev != null && v !== prev) { flush(); to(x, Y(prev)); }
     if (col && col.x === x) { col.min = Math.min(col.min, y); col.max = Math.max(col.max, y); col.last = y; }
     else { flush(); col = { x, first: y, min: y, max: y, last: y }; }
     prev = v;
   }
-  flush();
+  cut();
   g.stroke();
   return n;
 }

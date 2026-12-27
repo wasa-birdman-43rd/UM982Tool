@@ -11,7 +11,8 @@ APP.boot({ source: src }).then(() => { src.feed('ok', 30); APP.act('base', 0.5);
 const H = { 'manual.start': { title: 'つなぎ方', text: ['USBでつなぐ．`F2`を押す．', '通信速度は「自動」．'] }, 'manual.pane': { title: '使い方', what: 'この説明．' },
   'tool.base': { title: '基線長 [cm]', what: '巻尺で測った値．', change: 'すぐ効く' }, 'nav.pane': { title: '測位', what: '測位の値．' }, 'nav.jam': { title: '妨害電波', what: '受信機の判定．<b>', guide: 'なし', src: '`FREQJAMSTATUSA`' }, 'config.HEADING_LENGTH': { title: '基線長 [cm]', what: '計算に使う長さ．' } };
 let ui, p;
-before(async () => { ui = await open({ size: [1440, 860], boot: BOOT, hints: H }); p = ui.page; await p.locator('#p-nav').waitFor(); await sleep(300); });
+before(async () => { ui = await open({ size: [1440, 860], boot: `for (const k in HELP) delete HELP[k]; ${BOOT}`, hints: H }); // 本物の文は除き，決めた文だけで並びを見る
+  p = ui.page; await p.locator('#p-nav').waitFor(); await sleep(300); });
 after(() => ui.close());
 const VIEWS = { // docs/UI.md の配置の表．左，中央，右．上から
   std: [['message', 'diag'], ['level', 'series', 'console'], ['heading', 'sky', 'nav']],

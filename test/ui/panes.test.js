@@ -226,4 +226,37 @@ test('コンソール：送信，履歴，絞り込み，停止', async () => {
   await p.click('[data-help="console.hold"]');
   await reads(p.locator('#raw div').last(), await p.evaluate(() => APP.rx.raw.at(-1).text));
 });
+test('メッセージの木：知らない名前は，2回届いてから出す．検査が偶然合った，化けた行を並べない', async () => {
+  const names = () => p.locator('#tree [role=treeitem] .mono').allTextContents(), shown = async (n) => (await names()).includes(n);
+  await lines(['$HLGSV,1,1,01,66,45,100,40,1', '$GNZDA,1', '$GQGSV,1,1,01,02,45,100,40,1', '#HWSTATUSA,89,GPS,FINE,2451,51547000,0,0,18,11;1']);
+  await sleep(250);
+  A.deepEqual([await shown('HLGSV'), await shown('GNZDA'), await shown('GQGSV'), await shown('HWSTATUSA')], [false, false, true, true]);
+  await lines(['$GNZDA,1']);
+  await sleep(250);
+  A.deepEqual([await shown('HLGSV'), await shown('GNZDA')], [false, true]);
+});
+test('メッセージの木：補正データの番号は，1回届いただけでは止まった色にしない', async () => {
+  const row = () => p.evaluate(() => { const n = [...document.querySelectorAll('#tree [role=treeitem]')].find((x) => x.textContent.startsWith('1005')); return n && [n.textContent, n.classList.contains('old')]; });
+  const push = () => p.evaluate(() => APP.mon.push(Uint8Array.from('D300133ED7D30202980EDEEF34B4BD62AC0941986F33360B98'.match(/../g), (x) => parseInt(x, 16)), APP.tc));
+  await push();
+  await sleep(250);
+  A.deepEqual(await row(), ['1005—', false]);
+  await p.evaluate(() => src.lines([], 31000));
+  await sleep(250);
+  A.deepEqual(await row(), ['1005—', true]);
+});
+test('衛星レベル：1機だけの衛星系が続いても，見出しが重ならない', async () => {
+  const seen = await p.evaluate(async () => {
+    const real = CanvasRenderingContext2D.prototype.fillText, out = [];
+    CanvasRenderingContext2D.prototype.fillText = function (s, x, y) { if (this.canvas.closest('#p-level') && y === 13) out.push([s, x, x + this.measureText(s).width]); return real.call(this, s, x, y); };
+    for (const s of ['GPGSV,2,1,05,01,45,100,40,02,45,100,40,03,45,100,40,04,45,100,40,1', 'GPGSV,2,2,05,05,45,100,40,1', 'GLGSV,1,1,01,66,45,100,40,1', 'GAGSV,1,1,01,08,45,100,40,1', 'GQGSV,1,1,01,02,45,100,40,1']) src.lines([UM.nmea(s)], 1);
+    await new Promise((r) => setTimeout(r, 150));
+    out.length = 0;
+    await new Promise((r) => setTimeout(r, 150));
+    CanvasRenderingContext2D.prototype.fillText = real;
+    return out.slice(-4);
+  });
+  A.deepEqual([seen[0][0], seen[1][0], seen[3][0]], ['GPS', 'R', 'QZSS']); // 1機の幅は40 px．GLONASS（約50 px）は入らないので1文字．右端は空いている
+  seen.slice(1).forEach((x, i) => A.ok(x[1] >= seen[i][2] + 2, JSON.stringify(seen)));
+});
 test('画面の中で例外が出ていない', () => A.deepEqual(ui.errors, []));

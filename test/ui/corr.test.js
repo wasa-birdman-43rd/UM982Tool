@@ -56,12 +56,14 @@ test('パスワード：保存しない欄だと分かる．設定，画面，�
   A.ok(!(await ev(() => JSON.stringify(saves))).includes('s3cret'));
   A.ok(!(await ev(() => document.documentElement.outerHTML + JSON.stringify(APP.rx.raw))).includes('s3cret'));
 });
-test('接続：設定をそのまま渡す．二重に開かない．成功したら監視を始めからにする', async () => {
+test('接続：設定をそのまま渡す．二重に開かない．監視は，つなぐ前に始めからにする', async () => {
   const resets = await ev(() => { window.gate = new Promise((r) => { window.pass = r; }); return APP.mon.resets; });
   await press('open');
   await ev(() => APP.act('corr')); // 返事の前にもう一度
-  await ev(() => pass());
+  await ev(() => { APP.mon.frames = 8; pass(); }); // 返事より先に枠が届く
   await drawn();
+  A.deepEqual(await stage('pc'), ['正常', '8', '枠', '—']); // 返事のあとも残る
+  await ev(() => { APP.mon.frames = 0; });
   A.deepEqual(await calls(), [['open', { kind: 'ntrip', host: 'ntrip.example.jp', port: 2101, mount: 'TEST', user: 'wasa', password: 's3cret-x', gga: 10 }]]);
   A.equal(await ev(() => APP.mon.resets), resets + 1);
   await ev(() => poll({ state: 'connecting' }));

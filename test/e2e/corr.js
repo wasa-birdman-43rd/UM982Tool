@@ -162,19 +162,19 @@ suite(() => {
     await ui.connect(board);
     await fill(ui, to(c, { gga: '送らない' }));
     await line(ui, 'open').click();
-    const quiet = ['受信中', '—', '—', '測位なし'];
-    await ui.until('送らない設定', flow(ui), quiet);
+    await ui.until('送らない設定', flow(ui), ['受信待ち', '—', '—', '測位なし']); // つながっていても，データが来ていなければ「受信中」ではない
     await ui.type('SIM OK');
-    await ui.until('測位', flow(ui), ['受信中', '—', '—', '単独測位']);
-    await ui.keep('送らない設定', flow(ui), ['受信中', '—', '—', '単独測位'], 2);
+    await ui.until('測位', flow(ui), ['受信待ち', '—', '—', '単独測位']);
+    await ui.keep('送らない設定', flow(ui), ['受信待ち', '—', '—', '単独測位'], 2);
     A.deepEqual((await c.requests()).map((r) => r.gga), [[]]);
-    A.deepEqual(await diag(ui)(), ['注意', '解に未使用']);
+    A.deepEqual(await diag(ui)(), ['注意', '受信待ち']); // 4行の表と同じ言葉
     await line(ui, 'open').click();
     await ui.type('SIM NOANT');
     await ui.until('測位なし', flow(ui), ['未接続', '—', '—', '測位なし']);
 
     await fill(ui, { gga: '1' });
     await line(ui, 'open').click();
+    const quiet = ['位置待ち', '—', '—', '測位なし']; // 送る設定なのに，まだ送る位置がない
     await ui.until('測位していない', flow(ui), quiet);
     await ui.keep('測位していない', flow(ui), quiet, 2.5);
     A.equal(await reason(ui)(), '');

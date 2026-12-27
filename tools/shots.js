@@ -252,8 +252,6 @@ async function shoot(state, rows, folder) {
   const { layout = 'std', open: start = () => Ui.open({ settings: { version: 1, base: 0.5, layout } }), reach } = STATES[state], ui = await start(), p = ui.page;
   let now = state;
   try {
-    // ヘルプの文がまだ1つもない間（担当Jの文が入る前）は，出方を見るための文を入れる
-    await p.evaluate((h) => { if (!Object.keys(HELP).length) Object.assign(HELP, h); }, Object.fromEntries(['heading.diff', 'status.fake', 'menu.store'].map((id) => [id, { title: `見本の文　${id}`, what: '文が入る前の，出方を見るための文です．'.repeat(2), guide: '見本', src: '`UNIHEADINGA`' }])));
     await reach(ui);
     for (const row of rows) {
       now = row.name;

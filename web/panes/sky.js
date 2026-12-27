@@ -35,7 +35,7 @@ APP.pane({
     for (const [n, a, b] of [['N', 0, -1], ['E', 1, 0], ['S', 0, 1], ['W', -1, 0]]) {
       const x = cx + a * (R + 8), y = cy + b * (R + 8);
       PLOT.text(g, n, x, y + 4, { align: 'center', color: gray, size: 11 });
-      taken.push([x - 5, y - 5, x + 5, y + 5]);
+      taken.push([x - 8, y - 5, x + 8, y + 5]); // 左右は，番号との間を空ける
     }
     const A = new Map(rx.live('m', t)), B = new Map(rx.live('s', t));
     marks = [];
