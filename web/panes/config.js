@@ -3,6 +3,7 @@
 'use strict';
 const { el, text } = APP;
 const rows = {}, next = {}, wrong = new Set(); // nextは変えた分だけ．{項目:値}．wrongは，送れない値が入っている項目
+const MOST = 100; // 出す「読まない行」の数．関係のない大きいファイルを開いたときに，画面が止まらないように
 let body, list, buttons, now = {}, done = null, ignored = [], busy = false, drawn = '';
 
 const isOut = (s) => s.key.startsWith('OUT.');
@@ -81,7 +82,8 @@ function load({ values, ignored: rest }) {
   undo();
   Object.assign(next, values);
   for (const r of Object.values(rows)) if (r.s.type === 'number' && known(next[r.s.key])) r.input.value = face(r.s, next[r.s.key]);
-  ignored = rest;
+  ignored = rest.slice(0, MOST).map((l) => l.slice(0, 200));
+  if (rest.length > MOST) ignored.push(`ほか ${rest.length - MOST}行`);
   APP.say(`設定ファイル　${Object.keys(values).length}項目${rest.length ? `　読まない行 ${rest.length}` : ''}`);
   update();
 }

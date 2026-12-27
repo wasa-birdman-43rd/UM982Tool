@@ -217,6 +217,17 @@ test('記録：つないでいるときだけ．始めたら版を聞く', async
   await ev(() => poll([], 50, { rec: { on: true, path: 'C:/log/a.log', bytes: 12345 } }));
   await pass(110);
   A.equal(await text('rec'), '記録 12.3 kB');
+  // F3で止めずに終わったときも，置き場所を知らせる．切断，ログを開く，初期化のあとのつなぎ直し
+  await p.keyboard.press('F2');
+  await p.waitForFunction(() => APP.link.state === 'closed' && !APP.src);
+  await ev(() => poll([]));
+  await pass(110);
+  A.deepEqual([await text('rec'), await text('say')], ['', '保存　C:/log/a.log']);
+  // 書けなくなって止まったときは，保存とは言わない
+  await connect();
+  await ev(() => { APP.say(''); poll([], 50, { rec: { on: true, path: 'C:/log/b.log', bytes: 1 } }); poll([], 50, { error: '記録を止めました．空き容量なし' }); });
+  await pass(110);
+  A.deepEqual([await text('say'), await text('port')], ['', '記録を止めました．空き容量なし']);
 });
 test('run：1つずつ送り，返事を待つ．返事がなければ1秒で次へ．同時に呼んでも混ざらない', async () => {
   await ev(() => { last().sent.length = 0; window.board = (t) => { if (t !== 'B') setTimeout(() => poll([UM.reply(`$command,${t},response: ${t === 'C' ? 'PARSING FAILD' : 'OK'}`)]), 60); }; window.out = null; Promise.all([APP.run(['A', 'B']), APP.run(['C'])]).then((r) => { out = r; }); });

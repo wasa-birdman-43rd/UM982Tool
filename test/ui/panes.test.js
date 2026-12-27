@@ -24,6 +24,14 @@ test('測位：値と単位（手計算の値）', async () => {
   for (const [k, v] of Object.entries(want)) await reads(cell(k), v);
   A.deepEqual(await p.locator('#p-nav tr').evaluateAll((a) => a.map((r) => r.children[2].textContent)), ['', '', '°', '°', 'm', 'm', '機', '', 'm/s', 's', '', '', '']);
 });
+test('測位：使用衛星の欄が空の行は「—」．0機とも「null」とも出さない', async () => {
+  await lines(['$GNGGA,030001.50,3517.71156800,N,13614.76596200,E,1,,0.6,86.9300,M,37.1,M,,']);
+  await reads(cell('utc'), '03:00:01.50');
+  await reads(cell('used'), '—');
+  await lines(['$GNGGA,030001.75,,,,,0,00,9999.0,,,,,,']); // 測位なしは，0機と分かっている
+  await reads(cell('utc'), '03:00:01.75');
+  await reads(cell('used'), '0');
+});
 test('方位：値，符号，3 cmを超えた差だけ黄色，相対', async () => {
   await p.fill('#base', '50.0');
   await lines([heading('359.5000', '0.4586')]); // 差 −4.14 cm
@@ -64,6 +72,16 @@ test('3秒で，古い値が全部—に戻る．設定の基線長は残る', a
   const old = p.locator('#tree [role=treeitem]');
   A.equal(await old.count(), await p.locator('#tree [role=treeitem].old').count());
   A.deepEqual([...new Set(await old.evaluateAll((a) => a.map((n) => n.lastChild.textContent)))], ['—']);
+});
+test('配置を変えて戻した瞬間に，隠れる前の古い値を見せない', async () => {
+  await lines(['$GNGGA,030002.00,3517.71156800,N,13614.76596200,E,1,27,0.6,86.9300,M,37.1,M,,', heading('12.0000')]);
+  await reads(cell('utc'), '03:00:02.00');
+  await reads(head('hdg'), '12.0');
+  await p.evaluate(() => APP.act('layout', 'conf'));
+  await lines([], 4000);
+  await sleep(250);
+  // 切り替えたその場で読む．次の描画（0.1秒ごと）を待たない
+  A.deepEqual(await p.evaluate(() => { APP.act('layout', 'std'); return ['#p-nav [data-help="nav.utc"] td', '#p-heading [data-help="heading.hdg"] b'].map((s) => document.querySelector(s).textContent); }), ['—', '—']);
 });
 test('衛星レベル：主と副の数，その場所の値', async () => {
   await p.evaluate(() => src.feed('noant', 8));
@@ -159,6 +177,21 @@ test('コンソール：HTMLは文字のまま出て，実行されない．エ�
   const [bg, cls] = await p.locator('#raw .er').first().evaluate((n) => [getComputedStyle(n).backgroundColor, n.className]);
   A.deepEqual([bg, cls], ['rgb(255, 217, 214)', 'er']); // #ffd9d6
   A.equal(await p.locator('#tree').innerHTML().then((h) => /<img|<b>/.test(h)), false);
+});
+test('コンソール：断られた命令は，赤い地と，ステータスバーに出す．行はすぐ流れて見えなくなるため', async () => {
+  const say = p.locator('#s-say'), input = p.locator('#cmd input'), order = async (s) => { await input.fill(s); await input.press('Enter'); await p.evaluate(() => src.feed('ok', 0.2)); };
+  await order('foo 1');
+  await reads(say, 'foo 1　PARSING FAILD NO MATCHING FUNC  FOO 1');
+  const row = p.locator('#raw div', { hasText: '$command,foo 1,' });
+  A.equal(await row.getAttribute('class'), 'er');
+  await order('MODE');
+  await sleep(150);
+  A.equal(await p.locator('#raw div', { hasText: '$command,MODE,' }).getAttribute('class'), null);
+  A.equal(await say.textContent(), 'foo 1　PARSING FAILD NO MATCHING FUNC  FOO 1');
+  // ほかの操作で送った命令の失敗は，その操作が知らせる
+  await p.evaluate(() => { APP.say(''); APP.send('BAR'); src.feed('ok', 0.2); });
+  await sleep(150);
+  A.equal(await say.textContent(), '');
 });
 test('コンソール：送信，履歴，絞り込み，停止', async () => {
   const input = p.locator('#cmd input');
