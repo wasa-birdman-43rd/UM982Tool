@@ -139,6 +139,48 @@ test('位置の散らばり：計算は毎秒1回まで．表，点のヒント�
   A.deepEqual(tip, [['東西', '1.000 m'], ['南北', '0.000 m'], ['解', 'RTK Float']]);
   A.equal(await p.locator('#tip b').textContent(), await ev(() => UM.hms(APP.rx.utc(APP.rx.pos[1].t))));
 });
+test('位置の散らばり：目盛りの数字は，円とも点とも重ならない．1点だけなら50%と95%は—', async () => {
+  const words = () => ev(async () => { // 散らばりの図に書いた文字の場所．{文字:[左,上,右,下]}
+    const real = CanvasRenderingContext2D.prototype.fillText, out = {};
+    CanvasRenderingContext2D.prototype.fillText = function (s, x, y) {
+      if (this.canvas.closest('#p-scatter')) { const m = this.measureText(s); out[s] = [x - m.actualBoundingBoxLeft, y - m.actualBoundingBoxAscent, x + m.actualBoundingBoxRight, y + m.actualBoundingBoxDescent]; }
+      return real.call(this, s, x, y);
+    };
+    pos('17.71', '87.0', 5);
+    await new Promise((r) => setTimeout(r, 1300));
+    CanvasRenderingContext2D.prototype.fillText = real;
+    return out;
+  });
+  await ev(() => APP.act('clear'));
+  await until('消えた', async () => (await table('#spread + table'))[2][1] === '0');
+  await words();
+  A.deepEqual((await table('#spread + table')).map((r) => r[1]).slice(0, 3), ['—', '—', '1']);
+  await ev(() => { for (let i = 0; i < 30; i++) pos('17.71', '87.0', [4, 5, 2, 1, 6][i % 5]); });
+  for (const [width, height] of [[1440, 860], [1366, 768], [1280, 720], [911, 512]]) {
+    await p.setViewportSize({ width, height });
+    await sleep(200);
+    const got = await words(), box = await p.locator('#p-scatter canvas').boundingBox(), n = await ev(() => APP.rx.pos.length);
+    // 偽の点は，中心から東へ1 mずつ．一番外の円は，n−1 m以上で，間隔の3〜5倍
+    const beside = (name) => { const [, t, r] = got[name], [s] = Object.entries(got).filter(([s, q]) => / m$/.test(s) && q[0] >= r && q[0] <= r + 8 && Math.abs(q[1] - t) < 4).map(([s]) => s); return parseFloat(s); }; // すぐ右に書いた値
+    const step = beside('円の間隔'), most = beside('外側の円');
+    A.ok(most >= n - 1 && most < n - 1 + step && [3, 4, 5].includes(most / step), `${n}点　間隔${step}　外側${most}`);
+    const R = Math.min(box.width / 2 - 20, box.height / 2 - 16), cx = box.width / 2, cy = box.height / 2;
+    for (const [s, [l, t, r, b]] of Object.entries(got)) {
+      A.ok(l >= 4 && t >= 1 && r <= box.width - 4 && b <= box.height - 1, `${width}×${height}　${s}が端に近い ${[l, t, r, b].map(Math.round)}`);
+      const near = Math.hypot(Math.max(l - cx, 0, cx - r), Math.max(t - cy, 0, cy - b));
+      A.ok(near >= R + 1, `${width}×${height}　${s}が一番外の円に重なる ${near.toFixed(1)} < ${R}`);
+    }
+    const all = Object.entries(got);
+    all.forEach(([s, a], i) => { for (const [q, b] of all.slice(i + 1)) A.ok(a[2] <= b[0] || a[0] >= b[2] || a[3] <= b[1] || a[1] >= b[3], `${width}×${height}　${s}と${q}が重なる`); });
+  }
+  await p.setViewportSize({ width: 1440, height: 860 });
+});
+test('2点の差：初めの大きさで，送らずに全部の行が見える', async () => {
+  await ev(() => APP.act('show', 'twopoint'));
+  await sleep(200);
+  const b = await p.locator('#p-twopoint > div').evaluate((n) => [n.scrollHeight, n.clientHeight, n.scrollWidth, n.clientWidth]);
+  A.ok(b[0] <= b[1] && b[2] <= b[3], String(b));
+});
 test('CSVで書き出す：再生中は，ログの全部の行', async () => {
   await ev(() => { log.rows = async () => [{ utc: 0, q: 4, lat: 35.5 }]; });
   await menu(0, 'CSVで書き出す');

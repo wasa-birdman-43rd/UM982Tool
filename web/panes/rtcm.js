@@ -3,6 +3,7 @@
 'use strict';
 const { el, text } = APP;
 const COLS = [['num', '番号', 'r', 52], ['title', '内容', '', null], ['period', '周期 [s]', 'r', 64], ['last', '最後に届いた時刻', 'r', 116], ['bad', 'CRCエラー [回]', 'r', 96]];
+const ONCE = 30000; // ms．1回だけ届いた番号を，止まったとみなすまで．基準局の座標などは，10〜30秒おきが多い
 const rows = new Map();
 let table, totals;
 
@@ -30,7 +31,7 @@ APP.pane({
         if (after != null) rows.get(after).tr.before(row.tr); else table.append(row.tr);
       }
       [String(r.num), r.title || '—', r.rate ? APP.num(r.period, 1) : '—', APP.clock(r.last), String(r.bad)].forEach((s, i) => text(row.cells[i], s));
-      row.tr.classList.toggle('O', !r.rate);
+      row.tr.classList.toggle('O', !r.rate && (r.period != null || tc - r.last >= ONCE)); // 届いたばかりのものは，まだ止まっていない
       row.tr.classList.toggle('W', r.bad > 0);
     }
   },

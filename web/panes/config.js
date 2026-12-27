@@ -4,7 +4,7 @@
 const { el, text } = APP;
 const rows = {}, next = {}, wrong = new Set(); // nextは変えた分だけ．{項目:値}．wrongは，送れない値が入っている項目
 const MOST = 100; // 出す「読まない行」の数．関係のない大きいファイルを開いたときに，画面が止まらないように
-let body, list, buttons, now = {}, done = null, ignored = [], busy = false, drawn = '';
+let body, head, list, buttons, now = {}, done = null, ignored = [], busy = false, drawn = '';
 
 const isOut = (s) => s.key.startsWith('OUT.');
 const help = (key) => `config.${key.replace('OUT.', '').replace('.', '_')}`;
@@ -90,6 +90,7 @@ function load({ values, ignored: rest }) {
 function update() {
   now = APP.src && APP.link.state === 'open' ? UM.values(APP.rx.cfg) : {};
   for (const k of Object.keys(next)) if (next[k] === now[k]) drop(k); // 今と同じになったものは，変えないの意味
+  text(head, APP.can('read') && !Object.keys(now).length ? '今の値　未読' : '今の値'); // 読んでいないので—なのか，読んでも分からないので—なのかを分ける
   for (const { s, tr, cur, input } of Object.values(rows)) {
     text(cur, face(s, now[s.key]));
     const v = next[s.key];
@@ -108,7 +109,7 @@ function update() {
   set(buttons.undo, !busy && (Object.keys(next).length > 0 || wrong.size > 0 || !!done || ignored.length > 0));
   set(buttons.store, can);
   set(buttons.open, !busy && editable());
-  set(buttons.save, APP.can('configSave'));
+  set(buttons.save, !busy && APP.can('configSave')); // 送っている間は，読み直しが済むまで—の項目がある
 }
 APP.pane({
   id: 'config', title: '設定',
@@ -116,7 +117,7 @@ APP.pane({
     body = node;
     const b = (id, label, run) => el('button', { class: 'btn', 'data-help': `config.${id}`, onclick: run }, label);
     buttons = { read: b('read', '読む', () => APP.act('read')), send: b('send', '送る', send), undo: b('undo', '取り消し', undo), store: b('store', '基板に保存', () => APP.act('store')), open: b('open', 'ファイルを開く', () => APP.act('configOpen')), save: b('save', 'ファイルに保存', () => APP.act('configSave')) };
-    const table = el('table', { id: 'config', class: 'fix' }, el('tr', null, el('th', { 'data-help': 'config.item' }, '項目'), el('th', { class: 'r now', 'data-help': 'config.now' }, '今の値'), el('th', { class: 'r new', 'data-help': 'config.new' }, '新しい値'), el('th', { style: 'width:36px', 'data-help': 'config.unit' }, '単位')));
+    const table = el('table', { id: 'config', class: 'fix' }, el('tr', null, el('th', { 'data-help': 'config.item' }, '項目'), (head = el('th', { class: 'r now', 'data-help': 'config.now' }, '今の値')), el('th', { class: 'r new', 'data-help': 'config.new' }, '新しい値'), el('th', { style: 'width:35px', 'data-help': 'config.unit' }, '単位')));
     let group = '';
     for (const s of UM.SETTINGS) {
       if (s.group !== group) table.append(el('tr', { class: 'g' }, el('td', { colspan: 4 }, group = s.group)));
