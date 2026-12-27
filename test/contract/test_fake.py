@@ -158,13 +158,11 @@ class FakeTest(unittest.TestCase):
             else:
                 self.assertEqual(sum_, crc32(body[1:]), line)
 
-    @unittest.expectedFailure
     def test_silent_until_asked(self):
         sim = Sim(self, speed=20)
         self.assertEqual(sim.read(3), [])
         self.assertEqual(sim.ask('UNLOG'), [reply('$command,UNLOG,response: OK')])
 
-    @unittest.expectedFailure
     def test_replies(self):
         sim = Sim(self, speed=20)
         lines = sim.ask('MODE')
@@ -180,7 +178,6 @@ class FakeTest(unittest.TestCase):
         self.assertAllValid(lines)
         self.assertEqual({fields(line)[1] for line in lines[1:]}, {'COM1', 'COM2', 'COM3', 'SIGNALGROUP', 'HEADING'})
 
-    @unittest.expectedFailure
     def test_version(self):
         sim = Sim(self, speed=20)
         for command in ('VERSIONA', 'VERSION'):
@@ -189,7 +186,6 @@ class FakeTest(unittest.TestCase):
             self.assertTrue(lines[1].startswith(f'#{command},'), lines)
             self.assertEqual(fields(lines[1])[:2], ['UM982', 'SIM-ESP32'])
 
-    @unittest.expectedFailure
     def test_settings_are_remembered(self):
         sim = Sim(self, speed=20)
         for command in ('CONFIG HEADING LENGTH 50 2', 'config heading offset 90 -1.5', 'MODE ROVER UAV', 'GPGGA 0.2', 'GNRMC COM1 1'):
@@ -207,7 +203,6 @@ class FakeTest(unittest.TestCase):
         self.assertEqual(lines[3], 'GPGGA COM1 0.2')
         self.assertRegex(lines[4], r'^G[PN]RMC COM1 1$')
 
-    @unittest.expectedFailure
     def test_output_times(self):
         sim = Sim(self, speed=20)
         for command in ('GPGGA 0.2', 'UNIHEADINGA 0.05', 'GPRMC 1', 'GPGST 1', 'AGCA 1', 'FREQJAMSTATUSA 1', 'GPGSV 1', 'GPGSVH 1'):
@@ -241,7 +236,6 @@ class FakeTest(unittest.TestCase):
         sim.read(2)
         self.assertEqual(sim.read(3), [])
 
-    @unittest.expectedFailure
     def test_heading_offset(self):
         sim = Sim(self, speed=5)
         sim.send('UNIHEADINGA 0.1')
@@ -252,7 +246,6 @@ class FakeTest(unittest.TestCase):
         self.assertAlmostEqual(float(after[4]) - float(before[4]), 40, delta=8)
         self.assertAlmostEqual(float(before[2]), 0.5, delta=0.02)
 
-    @unittest.expectedFailure
     def test_save_and_reset(self):
         sim = Sim(self, speed=20)
         sim.send('GPGGA 1')
@@ -279,7 +272,6 @@ class FakeTest(unittest.TestCase):
         self.assertEqual(sim.read(4), [])
         self.assertIn(reply('$CONFIG,SIGNALGROUP,CONFIG SIGNALGROUP 3 6'), sim.ask('CONFIG'))
 
-    @unittest.expectedFailure
     def test_states(self):
         sim = Sim(self, speed=20)
         for command in ('GPGGA 1', 'UNIHEADINGA 0.1', 'GPGSV 1', 'GPGSVH 1'):
@@ -320,7 +312,6 @@ class FakeTest(unittest.TestCase):
                     self.assertLess(abs(float(heading[2]) - 0.5), 0.02)
                     self.assertTrue(0 < float(heading[6]) <= 1.0)
 
-    @unittest.expectedFailure
     def test_cut_mute_garbage(self):
         sim = Sim(self, speed=20)
         sim.send('UNIHEADINGA 0.1')
@@ -352,7 +343,6 @@ class FakeTest(unittest.TestCase):
             self.assertEqual(len(lines), 2)
         self.assertTrue(any('PARSING FAILD' in line for line in Sim(self, speed=20).ask('SIM NAI')))
 
-    @unittest.expectedFailure
     def test_rtcm_makes_float_then_fix(self):
         sim = Sim(self, speed=10)
         sim.send('GPGGA 0.2')
@@ -380,7 +370,6 @@ class FakeTest(unittest.TestCase):
         self.assertEqual((after[0], after[-1]), ('4', '1'))
         self.assertTrue(math.isclose(after.count('4') / 5, 10, abs_tol=2), after.count('4'))
 
-    @unittest.expectedFailure
     def test_command_after_a_broken_frame(self):
         sim = Sim(self, speed=5)
         for broken in (rtcm(1074, bytes(300))[:200], STATION[:10], b'\xd3\xff\xff', b'\x00\xd3', b'\x80\x91Z\xff'):
@@ -391,7 +380,6 @@ class FakeTest(unittest.TestCase):
                 self.assertIn('$command,MODE,response: OK*5D', sim.read(1))
         self.assertEqual(sim.ask(''), [])  # 空の行には何も返さない
 
-    @unittest.expectedFailure
     def test_unplug_and_plug(self):
         sim = Sim(self)
         sim.send('GPGGA 0.2')
@@ -410,7 +398,6 @@ class FakeTest(unittest.TestCase):
 
     if os.name == 'posix':
 
-        @unittest.expectedFailure
         def test_baud(self):
             import termios
             import tty
