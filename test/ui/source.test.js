@@ -27,7 +27,8 @@ window.ver = (fw) => UM.uni('VERSIONA,89,GPS,FINE,2451,51547000,0,0,18,11;UM982,
 window.gga = () => UM.nmea('GNGGA,030001.00,3517.71156800,N,13614.76596200,E,1,27,0.6,86.9300,M,37.1,M,,');
 APP.boot({ api });`;
 let ui, p;
-before(async () => { ui = await open({ boot: BOOT, size: [1366, 768], init: () => {} }); p = ui.page; await p.clock.install(); await p.reload(); await p.waitForFunction(() => APP.poller && document.querySelector('#port').textContent.startsWith('COM3')); });
+before(async () => { ui = await open({ boot: BOOT, size: [1366, 768], init: () => {} }); p = ui.page; await p.clock.install(); await p.reload(); await p.waitForFunction(() => APP.poller && document.querySelector('#port').textContent.startsWith('COM3'));
+  await p.clock.pauseAt((await p.evaluate(() => Date.now())) + 1000); }); // ここからは，pass() の分だけ進む．止めないと実際の時間でも進み，負荷が高いときに順が変わる
 after(() => ui.close());
 beforeEach(async () => { await p.evaluate(() => { calls.length = 0; window.auto = false; window.board = null; window.logIsSim = false; }); });
 const pass = (ms) => p.clock.runFor(ms);
@@ -112,6 +113,62 @@ test('切断したあとも時計は進み，3秒で値が消える', async () =
   A.equal(await lat.textContent(), '35.29519280');
   await pass(800);
   A.equal(await lat.textContent(), '—');
+});
+test('一時停止のまま切断しても，Spaceと再生ボタンで止めた値から戻せる', async () => {
+  const lat = p.locator('#p-nav [data-help="nav.lat"] td').first();
+  for (const back of ['Space', 'play']) {
+    await connect();
+    await ev(() => poll([gga()]));
+    await pass(150);
+    await p.keyboard.press('Space');
+    await cut();
+    await pass(4000);
+    A.deepEqual([await lat.textContent(), await text('paused')], ['35.29519280', '一時停止']); // 止めた値は，止めたと出して残す
+    if (back === 'play') await p.click('[data-help="tool.play"]'); else await p.keyboard.press('Space');
+    await pass(150);
+    A.deepEqual([await lat.textContent(), await text('paused')], ['—', ''], back);
+    await p.keyboard.press('Space'); // つないでいないときは，止めるものがない
+    A.equal(await ev(() => APP.frozen), false);
+  }
+});
+test('一時停止のまま切断してつなぎ直したら，一時停止は解ける．前の値も残らない', async () => {
+  await connect();
+  await ev(() => poll([gga()]));
+  await pass(150);
+  await p.keyboard.press('Space');
+  await cut();
+  await connect();
+  await pass(150);
+  const lat = p.locator('#p-nav [data-help="nav.lat"] td').first();
+  A.deepEqual([await lat.textContent(), await text('paused'), await ev(() => APP.frozen)], ['—', '', false]);
+  await ev(() => poll([gga()]));
+  await pass(150);
+  A.equal(await lat.textContent(), '35.29519280');
+  await cut();
+});
+test('確認を出している間に接続先が替わったら，「はい」でも危険な命令を送らない', async () => {
+  for (const [act, label] of [['store', '基板に保存'], ['reset', '再起動'], ['factory', '初期化']]) {
+    await connect();
+    await ev((act) => { APP.act(act); }, act);
+    await p.locator('#ask .btn', { hasText: label }).waitFor();
+    await ev(() => { window.auto = true; APP.act('connect'); APP.act('connect'); }); // 画面では，確認の間は押せない
+    await p.waitForFunction(() => APP.link.state === 'open' && APP.src === last());
+    await p.locator('#ask .btn', { hasText: label }).click();
+    await pass(200);
+    A.deepEqual(await ev(() => links.flatMap((s) => s.sent).filter((c) => /SAVECONFIG|RESET/.test(c))), [], act);
+    await cut();
+  }
+});
+test('ポートの一覧が出る前につないだら，一覧を出さない', async () => {
+  await ev(() => { window.ports = api.ports; api.ports = () => new Promise((r) => { window.give = async () => r(await ports()); }); });
+  await pass(150); // 切断を描く
+  await p.click('#port');
+  await connect();
+  await ev(() => give());
+  await settle();
+  A.equal(await p.locator('.pop').count(), 0);
+  await cut();
+  await ev(() => { api.ports = ports; calls.length = 0; });
 });
 test('受信元を替えるときは，前のものを止めてから始める．値は消す', async () => {
   await connect();
@@ -310,6 +367,28 @@ test('切ってすぐつなぐ：前の停止が終わってから開く', async
   A.deepEqual(await ev(() => calls), ['close COM3', 'open COM3 auto']);
   A.equal((await link()).state, 'open');
   await ev(() => { window.slow = 0; });
+});
+test('やめた接続の返事が遅れて届いても，その理由を出さない．次の接続は，返事を待ってから開く', async () => {
+  await cut();
+  await ev(() => { window.auto = false; calls.length = 0; });
+  await p.keyboard.press('F2');
+  await p.waitForFunction(() => APP.link.state === 'opening');
+  await ev(() => { const s = last(), done = s.done; window.tardy = () => done({ ok: false, baud: null, error: 'COM3を開けません' }); s.done = null; }); // 止めても，まだ返事が来ない
+  await p.keyboard.press('F2');
+  await settle();
+  const seen = await ev(async () => { const all = []; tardy(); for (let i = 0; i < 20; i++) { await null; all.push(APP.link.state + APP.link.error); } return [...new Set(all)]; });
+  A.deepEqual(seen, ['closed']);
+  await p.keyboard.press('F2'); // もう一度．今度は，返事の前に次をつなぐ
+  await p.waitForFunction(() => APP.link.state === 'opening');
+  await ev(() => { const s = last(), done = s.done; window.tardy = () => done({ ok: false, baud: null, error: 'COM3を開けません' }); s.done = null; window.auto = true; });
+  await p.keyboard.press('F2');
+  await p.keyboard.press('F2');
+  await settle();
+  A.deepEqual(await ev(() => calls), ['open COM3 auto', 'close COM3', 'open COM3 auto', 'close COM3']);
+  await ev(() => tardy());
+  await p.waitForFunction(() => APP.link.state === 'open');
+  A.deepEqual([(await link()).error, await ev(() => calls.length), await ev(() => APP.src === last())], ['', 5, true]);
+  await ev(() => { window.auto = false; });
 });
 test('取りこぼしは，0より大きいときだけ出す．長い理由が出ても，偽データの表示は窓の中', async () => {
   await ev(() => poll([ver('SIM-ESP32')]));

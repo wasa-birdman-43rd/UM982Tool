@@ -411,8 +411,8 @@ const ACTS = {
   port: { can: () => !!APP.api && closed(), run: (p) => { port = p; if (!p.demo) { settings.port = { device: p.device, id: p.id }; APP.save(); } } },
   baud: { can: () => !!APP.api && closed(), run: (v) => { settings.baud = v; APP.save(); } },
   base: { run: (m) => { APP.base = settings.base = m; if (tools.base !== document.activeElement) tools.base.value = showBase(); dirty = true; APP.save(); } },
-  pause: { can: () => !!APP.src, run: () => { if (isLog()) playing() ? APP.src.pause() : resume(); else freeze(!APP.frozen); } },
-  play: { can: () => !!APP.src, run: () => { if (isLog()) resume(); else freeze(false); } },
+  pause: { can: () => !!APP.src || APP.frozen, run: () => { if (isLog()) playing() ? APP.src.pause() : resume(); else freeze(!APP.frozen); } },
+  play: { can: () => !!APP.src || APP.frozen, run: () => { if (isLog()) resume(); else freeze(false); } },
   step: { can: isLog, run: () => { APP.src.pause(); APP.src.step(); } },
   speed: { can: isLog, check: (n) => isLog() && APP.src.speed === n, run: (n) => { APP.src.speed = n; } },
   seek: { can: isLog, run: rewind },
@@ -591,6 +591,7 @@ const showBase = () => (APP.base == null ? '' : (APP.base * 100).toFixed(1));
 let seeking = false;
 async function openPorts() {
   const r = await call('ports');
+  if (!closed()) return; // 待つ間につないだ
   ports = Array.isArray(r) ? r : [];
   APP.popup([...(ports.length ? ports.map((p) => ({ label: portName(p), check: !!port && port.device === p.device, run: () => APP.act('port', p) })) : [{ label: 'ポートなし', off: true, run() {} }]),
     null, { label: 'デモ', check: !!port && !!port.demo, run: () => APP.act('port', { demo: true }) }], tools.port);

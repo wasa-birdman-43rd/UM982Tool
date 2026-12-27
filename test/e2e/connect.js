@@ -48,6 +48,9 @@ suite(() => {
     A.ok(h, `画面の方位 ${JSON.stringify(heading)} の行がない`);
     A.equal(heading.設定, '0.500');
     A.ok(Math.abs(heading.差) <= 0.03, `差 ${heading.差}`);
+    // 差は，受信機の計算値 − 設定．擬似UM982の基線長は50 cmなので，設定を48 cmにすると +0.020 付近
+    await ui.page.locator('#base').fill('48');
+    await ui.until('差の向き', async () => { const h = await ui.heading(); return [h.設定, /^\+0\.0[12]\d$/.test(h.差), Math.abs(h.差 - (h.基線長 - h.設定)) < 0.0011]; }, ['0.480', true, true]);
     await steady();
   });
 

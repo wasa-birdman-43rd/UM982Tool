@@ -15,7 +15,7 @@ function layout() {
   const w = body.clientWidth, h = body.clientHeight, key = `${w}x${h}`;
   if (!w || key === size) return;
   size = key;
-  const R = Math.max(40, Math.min(140, h / 2 - 10, (w - 150) / 2)), cx = R + 16, cy = Math.min(h / 2, R + 28), room = w - 124;
+  const R = Math.max(40, Math.min(140, h / 2 - 10, (w - 150) / 2)), cx = R + 16, cy = Math.min(h / 2, R + 28), room = Math.max(0, w - 124); // 負の幅はSVGの例外になる
   Object.entries({ width: room, height: h, viewBox: `0 0 ${room} ${h}` }).forEach(([k, v]) => dial.setAttribute(k, v));
   const at = (r, a) => { const q = (a * Math.PI) / 180; return `${(cx + r * Math.sin(q)).toFixed(2)} ${(cy - r * Math.cos(q)).toFixed(2)}`; };
   face.replaceChildren(svg('circle', { cx, cy, r: R, fill: 'none', stroke: '#777' }));
