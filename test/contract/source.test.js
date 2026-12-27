@@ -1,9 +1,8 @@
-// source.js の約束（docs/CONTRACT.md 第5節）．ログとシリアルは段階2まで todo．作った担当が印を外す
+// source.js の約束（docs/CONTRACT.md 第5節）
 const { test } = require('node:test');
 const A = require('node:assert/strict');
 const U = require('../../web/core.js');
 const SRC = require('../../web/source.js');
-const TODO = { todo: '結合' };
 
 /* 手で進める時計と，onLinesの記録 */
 function watch(source) {
@@ -54,7 +53,7 @@ const gaps = (calls) => {
   const t = calls.flatMap((c) => c.lines.filter((l) => l.startsWith('$GNGGA')).map(() => c.t));
   return t.slice(1).map((x, i) => x - t[i]);
 };
-test('log：行の中の時刻に合わせて流す．終わったあとは時計だけ進む', TODO, async () => {
+test('log：行の中の時刻に合わせて流す．終わったあとは時計だけ進む', async () => {
   let now = 0;
   const s = SRC.log(LOG, 'a.log', { now: () => now }), calls = watch(s);
   A.deepEqual([s.kind, s.name, s.sim, s.state.total], ['log', 'a.log', false, 6]);
@@ -69,7 +68,7 @@ test('log：行の中の時刻に合わせて流す．終わったあとは時�
     A.deepEqual(await s.send('MODE'), { ok: false, error: '再生中は送れません' });
   } finally { await s.stop(); }
 });
-test('log：×5は，5分の1の時間で終わり，tの間隔は変わらない', TODO, async () => {
+test('log：×5は，5分の1の時間で終わり，tの間隔は変わらない', async () => {
   let now = 0;
   const s = SRC.log(LOG, 'a.log', { now: () => now }), calls = watch(s);
   await s.start();
@@ -81,7 +80,7 @@ test('log：×5は，5分の1の時間で終わり，tの間隔は変わらな�
     for (const g of gaps(calls)) A.ok(Math.abs(g - 1000) <= 250, String(g));
   } finally { await s.stop(); }
 });
-test('log：一時停止，1行送り，位置の移動', TODO, async () => {
+test('log：一時停止，1行送り，位置の移動', async () => {
   let now = 0;
   const s = SRC.log(LOG, 'a.log', { now: () => now }), calls = watch(s);
   await s.start();
@@ -116,7 +115,7 @@ const play = async (text, until, look = () => {}) => {
 };
 const gga = (utc) => U.nmea(`GNGGA,${utc},4004.73879510,N,11614.19821957,E,1,28,0.7,61.8089,M,-8.4923,M,,`);
 const NOTIME = U.nmea('GNGGA,,,,,,0,00,9999.0,,,,,,');
-test('log：時刻のない記録は，1秒200行で流す', TODO, async () => {
+test('log：時刻のない記録は，1秒200行で流す', async () => {
   const pos = {};
   await play(Array(1000).fill(NOTIME).join('\r\n'), 3000, (now, s) => { pos[now] = s.state.pos; });
   A.ok(Math.abs(pos[1000] - 200) <= 15 && Math.abs(pos[3000] - 600) <= 15, `${pos[1000]} ${pos[3000]}`);
@@ -124,7 +123,7 @@ test('log：時刻のない記録は，1秒200行で流す', TODO, async () => {
   await play([gga('030000.00'), ...Array(500).fill(NOTIME)].join('\n'), 1500, (now, s) => { pos[now] = s.state.pos; });
   A.ok(Math.abs(pos[50] - 211) <= 15 && Math.abs(pos[1000] - 401) <= 15, `${pos[50]} ${pos[1000]}`);
 });
-test('log：時刻が飛んだところ，戻ったところ，0時', TODO, async () => {
+test('log：時刻が飛んだところ，戻ったところ，0時', async () => {
   const far = await play([gga('030000.00'), gga('031000.00'), gga('031001.00')].join('\n'), 5000);
   A.ok(Math.abs(far.at(gga('031000.00')) - far.at(gga('030000.00')) - 3000) <= 50); // 10分の空白は3秒に縮める
   A.ok(Math.abs(far.at(gga('031001.00')) - far.at(gga('031000.00')) - 1000) <= 50);
@@ -139,7 +138,7 @@ test('log：時刻が飛んだところ，戻ったところ，0時', TODO, asyn
   const m = await play(mixed.join('\n'), 20000);
   A.ok(Math.abs(m.at(gga('030019.00')) - m.at(gga('030000.00')) - 19000) <= 50);
 });
-test('log：擬似UM982の記録は，どこから再生しても偽データと分かる', TODO, async () => {
+test('log：擬似UM982の記録は，どこから再生しても偽データと分かる', async () => {
   const version = (fw) => U.uni(`VERSIONA,89,GPS,FINE,2251,168052600,0,0,18,11;UM982,${fw},-,-,-,2026/12/27`);
   const s = SRC.log([gga('030000.00'), version('SIM-ESP32'), gga('030001.00')].join('\n'), 'a.log');
   A.equal(s.sim, true);
@@ -147,7 +146,7 @@ test('log：擬似UM982の記録は，どこから再生しても偽データと
   A.equal(s.sim, true);
   A.equal(SRC.log([gga('030000.00'), version('R4.10Build11826')].join('\n'), 'a.log').sim, false);
 });
-test('log：rows()は，再生の位置によらず全部の行', TODO, async () => {
+test('log：rows()は，再生の位置によらず全部の行', async () => {
   const s = SRC.log(LOG, 'a.log', { now: () => 0 });
   const rows = await s.rows();
   A.deepEqual(rows.map((r) => r.utc), [0, 1, 2, 3, 4].map((i) => 3 * 3600e3 + i * 1000));
@@ -173,13 +172,13 @@ const listen = (io, s) => {
   if (s) s.onLines = (lines, t) => seen.push(['lines', [...lines], t]);
   return seen;
 };
-test('poller：基板につないでいなくても，状態と補正データの写しを渡す', TODO, async () => {
+test('poller：基板につないでいなくても，状態と補正データの写しを渡す', async () => {
   const api = fake({ ...idle, state: 'closed', opens: 0, corr: { state: 'connecting' }, rtcm: [[120, '0wAT'], [170, '/w==']] });
   const io = SRC.poller(api, { now: () => 0 }), seen = listen(io);
   await io.tick();
   A.deepEqual(seen, [['status', 'closed', 0], ['rtcm', [0xd3, 0, 0x13], 120], ['rtcm', [0xff], 170]]);
 });
-test('serial：状態，補正データ，行の順に渡す．行は到着時刻ごと', TODO, async () => {
+test('serial：状態，補正データ，行の順に渡す．行は到着時刻ごと', async () => {
   const api = fake({ ...idle, state: 'closed', opens: 1 }), io = SRC.poller(api, { now: () => 0 });
   await io.tick();
   const s = SRC.serial(io, 'COM3', 'auto'), seen = listen(io, s);
@@ -201,12 +200,12 @@ test('serial：状態，補正データ，行の順に渡す．行は到着時�
   await io.tick();
   A.deepEqual(seen, [['status', 'open', 2]]); // 止めたあとも状態は渡す．行は渡さない
 });
-test('serial：開けなければ理由を返す', TODO, async () => {
+test('serial：開けなければ理由を返す', async () => {
   const api = fake(), s = SRC.serial(SRC.poller(api), 'COM9', 115200);
   api.open = async () => ({ ok: false, baud: null, error: 'COM9がありません' });
   A.deepEqual(await s.start(), { ok: false, error: 'COM9がありません' });
 });
-test('poller：poll()が失敗したら途切れたとみなし，時計は進める．返事を待つ間は次を呼ばない', TODO, async () => {
+test('poller：poll()が失敗したら途切れたとみなし，時計は進める．返事を待つ間は次を呼ばない', async () => {
   let now = 0;
   const api = fake({ ...idle, now: 1000 }), io = SRC.poller(api, { now: () => now }), s = SRC.serial(io, 'COM3', 115200), seen = listen(io, s);
   await s.start();
@@ -234,7 +233,7 @@ test('poller：poll()が失敗したら途切れたとみなし，時計は進�
   answer(idle);
   await second;
 });
-test('poller：start()のあとは自分で呼び続け，stop()で止まる', TODO, async () => {
+test('poller：start()のあとは自分で呼び続け，stop()で止まる', async () => {
   const api = fake(), io = SRC.poller(api);
   let n = 0;
   io.onStatus = () => n++;
