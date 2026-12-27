@@ -78,7 +78,7 @@ def _read(port):
     return data
 
 
-def _open_error(name, error):
+def open_error(name, error):
     """開けなかった理由を，画面に出す日本語にする．
 
     Windowsのpyserialは番号を持たせず，文の中に PermissionError(13, '…', None, 5) の形で入れる．
@@ -264,7 +264,7 @@ class _Session:
         try:
             port = _open_port(self._name, self._trying)
         except Exception as error:  # pyserialは，SerialExceptionのほかに，ValueErrorやtermios.errorも出す
-            self._settle(_open_error(self._name, error))
+            self._settle(open_error(self._name, error))
             return None
         if self._baud == 'auto':
             try:

@@ -1,13 +1,12 @@
 """app/store.py の細かい試験．約束そのものの試験は test/contract/test_store.py．
 
-Windowsの関数とエラー番号は偽物．本物のWindowsでは確かめていない．
+Windowsの関数とエラー番号は偽物．本物のWindowsの振る舞いは test/test_platform.py で見る．
 """
 
 import ctypes
 import errno
 import json
 import os
-import signal
 import subprocess
 import sys
 import tempfile
@@ -21,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from app import store  # noqa: E402
 from app.store import Store  # noqa: E402
+from test.needs import WINDOWS  # noqa: E402
 
 OK = {'ok': True, 'error': ''}
 JAPANESE = r'[ぁ-んァ-ン一-龥]'
@@ -223,6 +223,22 @@ class SaveTest(StoreCase):
                 self.assertEqual(self.names(), ['settings.json'])
         self.assertEqual(Store(self.folder).load(), {'a': 1})
 
+    def test_in_use_on_windows(self):
+        """open()の例外にはWindowsの番号が入らず，置き換えの例外は，使用中でも「権限なし」と同じ5になる．Windowsに聞き直して見分ける．"""
+        self.patch(sys, 'platform', 'win32')
+        fake = mock.Mock(GENERIC_READ=1, OPEN_EXISTING=3)
+        with mock.patch.dict(sys.modules, {'_winapi': fake}):
+            for number, word in ((32, 'ほかのソフトが使用中'), (33, 'ほかのソフトが使用中'), (5, '権限なし'), (None, '権限なし')):
+                answer = PermissionError(errno.EACCES, SECRET)
+                answer.winerror = number
+                fake.CreateFile.side_effect = answer if number else None
+                opened, replaced = PermissionError(errno.EACCES, SECRET, 'a.csv'), PermissionError(errno.EACCES, SECRET, 'a.tmp', None, 'a.json')
+                replaced.winerror = 5
+                self.assertEqual((store.file_error(opened), fake.CreateFile.call_args.args[0]), (word, 'a.csv'))
+                self.assertEqual((store.file_error(replaced), fake.CreateFile.call_args.args[0]), (word, 'a.json'))
+                self.assertEqual(fake.CreateFile.call_args.args[2], 0)  # だれにも許さない開き方．ほかが開いていれば断られる
+            self.assertEqual(fake.CloseHandle.call_count, 2)
+
     def test_folder_is_a_file(self):
         self.folder.parent.mkdir()
         self.folder.write_text('')
@@ -255,6 +271,8 @@ class TwoToolsTest(StoreCase):
         """2つが同時に書き続けても，読めるのは，どちらかの1回ぶん．"""
         writers, seen = [self.writer(n, 200) for n in (1, 2)], set()
         while any(writer.poll() is None for writer in writers):
+            if WINDOWS:  # 読んでいる間は置き換えが断られる．休まず読み続けると，書く側に順番が回らない
+                time.sleep(0.005)
             settings = Store(self.folder).load()
             if settings:
                 self.check(settings)
@@ -264,7 +282,6 @@ class TwoToolsTest(StoreCase):
         self.assertEqual(seen, {1, 2})
         self.assertEqual(self.names(), ['settings.json'])
 
-    @unittest.skipIf(os.name == 'nt', 'SIGKILLがない')
     def test_killed_while_writing(self):
         """書いている最中に強制終了しても，前の設定か新しい設定が残る．"""
         Store(self.folder).save({'n': 0, 'list': [0] * 3000})
@@ -273,7 +290,7 @@ class TwoToolsTest(StoreCase):
             while Store(self.folder).load()['n'] != number:
                 time.sleep(0.005)
             time.sleep(0.01 * number)
-            writer.send_signal(signal.SIGKILL)
+            writer.kill()  # LinuxではSIGKILL，WindowsではTerminateProcess
             writer.communicate()
             self.check(json.loads(self.file.read_bytes()))
             self.assertFalse((self.folder / 'settings.broken.json').exists())

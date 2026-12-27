@@ -21,7 +21,7 @@ from pathlib import Path
 import serial
 
 from app import __version__
-from app.link import now_ms
+from app.link import now_ms, open_error
 
 TICK = 0.05  # 秒．受信を待つ区切り．この間隔で，中止，位置の送信，途切れを見る
 HOLD = 0.2  # 秒．枠の続きを待つ長さ
@@ -712,7 +712,7 @@ class Corr:
                 port.reset_input_buffer = lambda: None
             port.open()
         except (OSError, ValueError) as error:
-            raise _Lost(_port_error(name, error)) from None
+            raise _Lost(open_error(name, error)) from None
         try:
             run.become('open')
             while not run.stop.is_set():
@@ -810,12 +810,3 @@ def _read(port):
     except OSError:
         pass  # 切れていれば，次に読むときにもう一度出る
     return data
-
-
-def _port_error(name, error):
-    text = f'{error!r}'  # Windowsでは，元の例外の名前が文の中にだけ入っている
-    if isinstance(error, FileNotFoundError) or 'FileNotFoundError' in text or getattr(error, 'errno', None) == 2:
-        return f'{name}がありません'
-    if 'PermissionError' in text or getattr(error, 'errno', None) in (13, 16):
-        return f'{name}を開けません．ほかのソフトが使用中'
-    return f'{name}を開けません．ポート，通信速度'

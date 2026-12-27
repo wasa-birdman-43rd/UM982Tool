@@ -4,6 +4,8 @@
     python tools/check.py              全部
     python tools/check.py --only 1,2   段を選ぶ
     python tools/check.py --final      まだないものと，todo・skip・expectedFailure の残りも失敗にする
+    python tools/check.py --windows    Windowsで動くものだけ．段1の画面の試験を除いたものと，段2．--final の決まりで見る．
+                                       理由が「Windowsにない機能：」のskip（test/needs.py）だけを認め，一覧に出す
 
 段と，試験の置き場所
 
@@ -33,6 +35,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 WINDOWS = os.name == 'nt'
 WORKERS = max(2, os.cpu_count() or 2)
+ABSENT = 'Windowsにない機能：'  # test/needs.py と同じ
+only_windows = False  # --windows
 
 
 # ---- 命令の実行 ----
@@ -47,6 +51,16 @@ class Result:
         self.out = out
         self.left = count_left(out)
         self.tests = count_tests(out)
+        self.absent = {}  # --windows で認めたskip．理由 → 試験の名前
+
+    def allow_absent(self):
+        """Windowsにない機能が要る試験のskipを，残りに数えない．"""
+        self.absent = {}
+        for name, reason in re.findall(rf"^\w+ \(([\w.]+)\)(?:\n.*)? \.\.\. skipped '{ABSENT}(.*)'$", self.out, re.M):
+            self.absent.setdefault(reason, []).append(name)
+        if self.absent:
+            self.left['skip'] -= sum(map(len, self.absent.values()))
+        self.left = {name: number for name, number in self.left.items() if number}
 
 
 def kill_tree(process):
@@ -122,6 +136,21 @@ def left_text(left):
     return '，'.join(f'{name} {number}' for name, number in left.items())
 
 
+def absent_text(results):
+    """動かしていない試験の一覧．理由，数，クラスごとの名前．"""
+    groups = {}
+    for result in results:
+        for reason, names in result.absent.items():
+            for name in names:
+                case, _, test = name.rpartition('.')
+                groups.setdefault(reason, {}).setdefault(f'{Path(result.name).parent.name}/{case}', []).append(test)
+    lines = []
+    for reason, cases in groups.items():
+        lines.append(f'\n動かしていない試験 {sum(map(len, cases.values()))}件．{ABSENT}{reason}')
+        lines += [f'\n  {case}：{"，".join(tests)}' for case, tests in cases.items()]
+    return ''.join(lines)
+
+
 def digest(out, limit=3800):
     """失敗の要点．limitはUTF-8のバイト数（GitHubは，注釈の文を約4 KBで切る）．
 
@@ -170,6 +199,10 @@ def name_of(path):
 def step_node():
     apart = {ROOT / 'test' / 'e2e', ROOT / 'test' / 'host'}
     tests = [path for path in files('test', '**/*.test.js') if not apart & set(path.parents)]
+    if only_windows:  # 画面の試験は，test/ui/_page.js でブラウザを開く
+        screen = [path for path in tests if '_page.js' in path.read_text(encoding='utf-8')]
+        tests = [path for path in tests if path not in screen]
+        print('画面の試験は除く：' + '，'.join(map(name_of, screen)))
     if not tests:
         return []
     return [run('node --test', ['node', '--test', '--test-reporter=spec', *tests])]
@@ -302,6 +335,9 @@ def check(number, final):
     started = time.monotonic()
     results = step()
     seconds = f'{time.monotonic() - started:.1f}秒'
+    if only_windows:
+        for result in results:
+            result.allow_absent()
 
     if not results:
         if final:
@@ -318,9 +354,12 @@ def check(number, final):
     failed = [r for r in results if not r.ok or (final and r.left)]
     tests = sum(r.tests for r in results)
     counts = f'{len(results)}本' + (f'，試験 {tests}件' if tests else '') + (f'，残り {left_text(left)}' if left else '')
+    absent = absent_text(results)
 
     if not failed:
-        print(f'{label}：合格（{counts}，{seconds}）')
+        print(f'{label}：合格（{counts}，{seconds}）{absent}')
+        if only_windows:
+            annotate('notice', f'{label}：合格', f'{counts}，{seconds}{absent}')
         return True
 
     print(f'{label}：失敗 {len(failed)}本（{counts}，{seconds}）')
@@ -335,26 +374,28 @@ def check(number, final):
 
 
 def main(argv=None):
-    global ROOT
+    global ROOT, only_windows
     parser = argparse.ArgumentParser(description='合格判定', epilog='段：' + '，'.join(f'{n} {t}' for n, (t, _) in STEPS.items()))
     parser.add_argument('--only', metavar='1,2', help='行う段')
     parser.add_argument('--final', action='store_true', help='まだないものと，todo・skip・expectedFailure の残りも失敗にする')
+    parser.add_argument('--windows', action='store_true', help='Windowsで動くものだけ．段1（画面の試験を除く）と段2')
     parser.add_argument('--root', type=Path, default=ROOT, help='調べるフォルダ（この道具自身の試験で使う）')
     args = parser.parse_args(argv)
     try:
-        numbers = sorted({int(part) for part in args.only.split(',')}) if args.only else list(STEPS)
+        numbers = sorted({int(part) for part in args.only.split(',')}) if args.only else [1, 2] if args.windows else list(STEPS)
     except ValueError:
         parser.error('--only は 1,2 のように書く')
     if not set(numbers) <= set(STEPS):
         parser.error('段は1から5')
     ROOT = args.root.resolve()
+    only_windows = args.windows
 
     for stream in (sys.stdout, sys.stderr):  # Windowsの既定の文字コードでは日本語を出せない
         stream.reconfigure(encoding='utf-8', errors='replace', line_buffering=True)
 
     started = time.monotonic()
     for number in numbers:
-        if not check(number, args.final):
+        if not check(number, args.final or args.windows):
             print('失敗．ここで止めた')
             return 1
     print(f'合格（{time.monotonic() - started:.1f}秒）')

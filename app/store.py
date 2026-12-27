@@ -14,7 +14,7 @@ from pathlib import Path
 
 NAME = 'UM982Tool'
 DOCUMENTS = '{FDD39AD0-238F-46AF-ADB4-6C85480369C7}'  # Windowsの「ドキュメント」の番号（FOLDERID_Documents）
-TRIES, PAUSE = 6, 0.1  # Windowsでは，もう1つのUM982Toolやウイルス対策が読んでいる間，置き換えも読み取りも断られる
+TRIES, PAUSE = 40, 0.025  # 合わせて1秒．Windowsでは，もう1つのUM982Toolやウイルス対策が読んでいる間，置き換えも読み取りも断られる
 
 
 # ---- 場所 ----
@@ -67,9 +67,27 @@ def log_folder():
     return documents_folder() / NAME
 
 
+def _refusal(path):
+    """Windowsがファイルを断る番号．使用中なら32．
+
+    open()の例外には，この番号が入らない．置き換えの例外は，使用中でも「権限なし」と同じ5になる．
+    ひとり占めで開けるかを，Windowsに直接聞く．中身は変えない．
+    """
+    import _winapi
+
+    try:
+        _winapi.CloseHandle(_winapi.CreateFile(str(path), _winapi.GENERIC_READ, 0, 0, _winapi.OPEN_EXISTING, 0, 0))
+    except OSError as error:
+        return error.winerror
+    return 0
+
+
 def file_error(error):
     """ファイルを読み書きできない理由．例外の文は使わない．"""
-    if getattr(error, 'winerror', None) in (32, 33):
+    number, path = getattr(error, 'winerror', None), error.filename2 or error.filename
+    if sys.platform == 'win32' and isinstance(error, PermissionError) and path and number not in (32, 33):
+        number = _refusal(path)
+    if number in (32, 33):
         return 'ほかのソフトが使用中'
     if error.errno == errno.ENOSPC:
         return '空き容量なし'

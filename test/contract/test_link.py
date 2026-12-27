@@ -13,8 +13,14 @@ import time
 import unittest
 from pathlib import Path
 
+try:
+    import termios
+except ImportError:
+    termios = None  # Windowsにはない
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from app.link import Link  # noqa: E402
+from test.needs import needs_pty  # noqa: E402
 
 GGA = '$GNGGA,055234.00,4004.73879510,N,11614.19821957,E,1,28,0.7,61.8089,M,-8.4923,M,,*50'
 HDG = (
@@ -255,105 +261,103 @@ class RecordTest(LinkCase):
             self.assertTrue(result['error'])
 
 
-if os.name == 'posix':
-    import termios
+@needs_pty
+class AutoTest(LinkCase):
+    def board(self, baud, talks):
+        """擬似端末．相手の速度がbaudのときだけ正しく話す．talksが偽なら，命令に答えるだけ．
 
-    class AutoTest(LinkCase):
-        def board(self, baud, talks):
-            """擬似端末．相手の速度がbaudのときだけ正しく話す．talksが偽なら，命令に答えるだけ．
+        違う速度で届いた文字は，捨てずに，改行のないゴミとして次の命令の前に付ける．
+        """
+        master, slave = os.openpty()
+        name, stop = os.ttyname(slave), threading.Event()
+        speed = getattr(termios, f'B{baud}')
 
-            違う速度で届いた文字は，捨てずに，改行のないゴミとして次の命令の前に付ける．
-            """
-            master, slave = os.openpty()
-            name, stop = os.ttyname(slave), threading.Event()
-            speed = getattr(termios, f'B{baud}')
+        def work():
+            os.set_blocking(master, False)
+            typed = b''
+            while not stop.wait(0.05):
+                match = termios.tcgetattr(slave)[4] == speed
+                try:
+                    asked = os.read(master, 4096)
+                except BlockingIOError:
+                    asked = b''
+                typed += asked if match else asked.translate(bytes((i * 7 + 3) % 256 | 0x80 for i in range(256)))
+                if talks:
+                    os.write(master, (GGA + '\r\n').encode() if match else b'\xf8\x1e\x80x\n')
+                *commands, typed = re.split(rb'[\r\n]+', typed)
+                for command in filter(None, commands):
+                    if command == b'VERSIONA':
+                        os.write(master, b'$command,VERSIONA,response: OK*45\r\n')
+                    else:
+                        os.write(master, b'$command,' + command + b',response: PARSING FAILD NO MATCHING FUNC*00\r\n')
 
-            def work():
-                os.set_blocking(master, False)
-                typed = b''
-                while not stop.wait(0.05):
-                    match = termios.tcgetattr(slave)[4] == speed
-                    try:
-                        asked = os.read(master, 4096)
-                    except BlockingIOError:
-                        asked = b''
-                    typed += asked if match else asked.translate(bytes((i * 7 + 3) % 256 | 0x80 for i in range(256)))
-                    if talks:
-                        os.write(master, (GGA + '\r\n').encode() if match else b'\xf8\x1e\x80x\n')
-                    *commands, typed = re.split(rb'[\r\n]+', typed)
-                    for command in filter(None, commands):
-                        if command == b'VERSIONA':
-                            os.write(master, b'$command,VERSIONA,response: OK*45\r\n')
-                        else:
-                            os.write(master, b'$command,' + command + b',response: PARSING FAILD NO MATCHING FUNC*00\r\n')
+        thread = threading.Thread(target=work, daemon=True)
+        thread.start()
 
-            thread = threading.Thread(target=work, daemon=True)
-            thread.start()
+        def finish():
+            stop.set()
+            thread.join()
+            os.close(master)
+            os.close(slave)
 
-            def finish():
-                stop.set()
-                thread.join()
-                os.close(master)
-                os.close(slave)
+        self.addCleanup(finish)
+        return name
 
-            self.addCleanup(finish)
-            return name
+    def check(self, baud, talks):
+        name, link = self.board(baud, talks), Link()
+        self.addCleanup(link.close)
+        result = link.open(name, 'auto')
+        self.assertEqual(result, {'ok': True, 'baud': baud, 'error': ''})
+        self.assertEqual((link.poll()['state'], link.poll()['baud']), ('open', baud))
 
-        def check(self, baud, talks):
-            name, link = self.board(baud, talks), Link()
-            self.addCleanup(link.close)
-            result = link.open(name, 'auto')
-            self.assertEqual(result, {'ok': True, 'baud': baud, 'error': ''})
-            self.assertEqual((link.poll()['state'], link.poll()['baud']), ('open', baud))
+    def test_auto_with_output(self):
+        self.check(230400, True)
 
-        def test_auto_with_output(self):
-            self.check(230400, True)
+    def test_auto_silent_board(self):
+        self.check(460800, False)
 
-        def test_auto_silent_board(self):
-            self.check(460800, False)
+    def test_auto_can_be_stopped(self):
+        master, slave = os.openpty()  # 何も答えない相手
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        name, link, results = os.ttyname(slave), self.link(), []
+        thread = threading.Thread(target=lambda: results.append(link.open(name, 'auto')))
+        thread.start()
+        _, _, state = self.until(link, lambda _, state: state['state'] == 'opening' and state['baud'])
+        self.assertEqual((state['port'], state['baud']), (name, 115200))
+        started = time.monotonic()
+        self.assertEqual(link.close(), {'ok': True, 'error': ''})
+        thread.join(3)
+        self.assertLess(time.monotonic() - started, 1)
+        self.assertEqual(results, [{'ok': False, 'baud': None, 'error': ''}])
+        self.assertEqual(link.poll()['state'], 'closed')
 
-        def test_auto_can_be_stopped(self):
-            master, slave = os.openpty()  # 何も答えない相手
-            self.addCleanup(os.close, master)
-            self.addCleanup(os.close, slave)
-            name, link, results = os.ttyname(slave), self.link(), []
-            thread = threading.Thread(target=lambda: results.append(link.open(name, 'auto')))
-            thread.start()
-            _, _, state = self.until(link, lambda _, state: state['state'] == 'opening' and state['baud'])
-            self.assertEqual((state['port'], state['baud']), (name, 115200))
-            started = time.monotonic()
-            self.assertEqual(link.close(), {'ok': True, 'error': ''})
-            thread.join(3)
-            self.assertLess(time.monotonic() - started, 1)
-            self.assertEqual(results, [{'ok': False, 'baud': None, 'error': ''}])
-            self.assertEqual(link.poll()['state'], 'closed')
+    def test_moves_only_to_a_port_that_came_later(self):
+        """シリアル番号のない変換ICは，同じ部品なら全部同じidになる．"""
+        same = '1A86:7523:'
+        pairs = [os.openpty() for _ in range(3)]
+        names = [os.ttyname(slave) for _, slave in pairs]
+        left = set(pairs)
 
-        def test_moves_only_to_a_port_that_came_later(self):
-            """シリアル番号のない変換ICは，同じ部品なら全部同じidになる．"""
-            same = '1A86:7523:'
-            pairs = [os.openpty() for _ in range(3)]
-            names = [os.ttyname(slave) for _, slave in pairs]
-            left = set(pairs)
+        def finish(pair):
+            if pair in left:
+                left.remove(pair)
+                os.close(pair[0])
+                os.close(pair[1])
 
-            def finish(pair):
-                if pair in left:
-                    left.remove(pair)
-                    os.close(pair[0])
-                    os.close(pair[1])
-
-            for pair in pairs:
-                self.addCleanup(finish, pair)
-            link, shown = self.link(), [0, 1]
-            link.ports = lambda: [{'device': names[i], 'name': '', 'id': same} for i in shown]
-            self.assertTrue(link.open(names[0], 115200)['ok'])
-            shown[:] = [1]
-            finish(pairs[0])  # 抜いた．別の機器（1）は前から挿さっている
-            self.until(link, lambda _, state: state['state'] == 'lost')
-            time.sleep(1.5)
-            self.assertEqual(link.poll()['state'], 'lost')
-            shown[:] = [1, 2]
-            _, _, state = self.until(link, lambda _, state: state['state'] == 'open')
-            self.assertEqual(state['port'], names[2])
+        for pair in pairs:
+            self.addCleanup(finish, pair)
+        link, shown = self.link(), [0, 1]
+        link.ports = lambda: [{'device': names[i], 'name': '', 'id': same} for i in shown]
+        self.assertTrue(link.open(names[0], 115200)['ok'])
+        shown[:] = [1]
+        finish(pairs[0])  # 抜いた．別の機器（1）は前から挿さっている
+        self.until(link, lambda _, state: state['state'] == 'lost')
+        time.sleep(1.5)
+        self.assertEqual(link.poll()['state'], 'lost')
+        shown[:] = [1, 2]
+        _, _, state = self.until(link, lambda _, state: state['state'] == 'open')
+        self.assertEqual(state['port'], names[2])
 
 
 if __name__ == '__main__':
