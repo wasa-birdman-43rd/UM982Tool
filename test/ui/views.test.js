@@ -51,7 +51,7 @@ for (const [i, id] of Object.keys(VIEWS).entries()) {
           if (c.borderRadius !== '0px' || c.boxShadow !== 'none' || c.textShadow !== 'none' || /gradient/.test(c.backgroundImage) || c.animationName !== 'none' || c.transitionDuration !== '0s') out.style.push(`${n.tagName} ${n.className}`);
         }
         for (const n of document.querySelectorAll('#menu span,#tb button,#tb input,.p th,.p button,.p input,.p select,.p h2,.band,#sb > span,.p tr:not(.g) > td')) if (seen(n) && !n.closest('[data-help]') && !(n.tagName === 'TD' && n.closest('table').rows[0].cells[n.cellIndex].dataset.help)) out.bare.push(n.outerHTML.slice(0, 90));
-        for (const n of document.querySelectorAll('[data-help]')) if (seen(n) && !n.closest('#tree')) out.nums.push(n.dataset.help);
+        for (const n of document.querySelectorAll('[data-help]')) if (seen(n) && !n.closest('#tree') && !n.matches('#tb > span')) out.nums.push(n.dataset.help); // ツールバーの字は，隣の欄と同じ番号（test/help.test.js）
         return out;
       });
       A.deepEqual(got.page, [w, h]);

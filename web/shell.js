@@ -28,7 +28,9 @@
      APP.limit(項目, 範囲)  入れた値が範囲外だと知らせる．範囲が空なら，その知らせを消す
      APP.clock(t)      補正データの時計の t を，PCの時計の時刻（UTC）の文字にする
      APP.rich(文)      バッククォートの中を等幅にした要素の並び
+     APP.folds(文)     「最後に|届いた時刻」のように，折り返してよいところに | を入れた文を，要素の並びにする
      APP.titles()      枠の [id, 題] の並び
+     APP.focusTip()    キーで移った先のヘルプを出し直す．フォーカスを動かさずに中の行を選ぶ部品（aria-activedescendant を持つもの）が，選んだあとに呼ぶ
      APP.on の config（設定ファイルを読んだ．{values,ignored}），corr の引数（'state' 'list' 'setup' 欄へ移る 'lack' 足りない欄へ移る），load（保存した設定を読んだ），
        source（値の出どころが別のものになった．前の受信元でためた結果は，ここで捨てる） */
 (function (root) {
@@ -58,6 +60,8 @@ const LOW = { level: [150, 110], series: [250, 186], console: [110, 78], heading
   scatter: [330, 256], corr: [380, 120], rtcm: [120, 80], static: [221, 120], twopoint: [220, 120], config: [150, 120], fields: [120, 80] };
 /* 横に欠けない幅 */
 const WIDE = { message: 190, diag: 250, nav: 230, heading: 240, sky: 200, static: 376, scatter: 230, corr: 306, config: 392, level: 460, series: 460, console: 460, rtcm: 460, fields: 460, twopoint: 460 };
+/* 枠を足すときに要る幅．これより狭い列には足さない．図と，狭い幅の形がある表は，中央の列の一番狭いところまで使える */
+const LEAST = { ...WIDE, level: 240, series: 240, console: 240, rtcm: 240, fields: 240, static: 348, twopoint: 292 };
 const MIDDLE = 240; // 中央の列は，左右の列がWIDEまで縮んでも足りないときに，ここまで縮める
 const GROW = { diag: 0, nav: 0, console: 0, level: 0.25 }; // 余りを受け取る割合
 const GAP = 4, PAD = 4, HARD = 44;
@@ -88,6 +92,7 @@ function fill(node, attrs, kids) {
 APP.el = (tag, attrs, ...kids) => fill(document.createElement(tag), attrs, kids);
 APP.svg = (tag, attrs, ...kids) => fill(document.createElementNS('http://www.w3.org/2000/svg', tag), attrs, kids);
 const el = APP.el;
+APP.folds = (s) => s.split('|').flatMap((x, i) => (i ? [el('wbr'), x] : [x]));
 APP.text = (node, s) => { if (node.textContent !== s) node.textContent = s; };
 const flag = (node, name, on) => { if (node.classList.contains(name) !== !!on) node.classList.toggle(name, !!on); };
 const off = (node, yes) => { if (node.disabled !== !!yes) node.disabled = !!yes; };
@@ -251,7 +256,7 @@ function settle() {
 function toggleLink() {
   if (APP.src || APP.link.state === 'opening') return disconnect();
   if (!APP.api || (port && port.demo)) return connect(() => SRC.demo());
-  if (!port) { APP.say('ポートなし'); return; }
+  if (!port) return choosePort();
   const { device } = port, baud = settings.baud;
   return connect(() => SRC.serial(APP.poller, device, baud));
 }
@@ -278,8 +283,9 @@ function onStatus(p) {
     APP.rec = p.rec;
   }
   if (p.corr) {
-    const before = APP.corr.state, kept = p.corr.state === 'closed' && !p.corr.error ? APP.corr.error : p.corr.error;
+    const { state: before, error: had } = APP.corr, kept = p.corr.state === 'closed' && !p.corr.error ? APP.corr.error : p.corr.error;
     APP.corr = { ...p.corr, error: kept || '' };
+    if (p.corr.error && p.corr.error !== had && p.corr.state !== 'open') APP.say(`補正データ　${p.corr.error}`); // 枠が隠れていても，つながらない理由が分かるように
     if (p.corr.state !== before) emit('corr', 'state');
   }
   const link = APP.link, again = p.state === 'open' && opens !== null && p.opens !== opens;
@@ -433,10 +439,10 @@ const ACTS = {
       APP.corr = { ...APP.corr, error: '' };
       APP.mon.reset(); // 返事より先に届いた枠を消さないように，呼ぶ前に
       const r = await call('corr_open', APP.corrConfig);
-      if (!r.ok) APP.corr = { ...APP.corr, error: r.error };
+      if (!r.ok) { APP.corr = { ...APP.corr, error: r.error }; APP.say(`補正データ　${r.error}`); }
     } finally { corrBusy = false; emit('corr', 'state'); }
   } },
-  corrList: { label: '配信局の一覧', can: () => !!APP.api && has('corr'), run: () => { show('corr'); emit('corr', 'list'); } },
+  corrList: { label: '配信局の一覧', can: () => !!APP.api && has('corr') && !(corrOn() && APP.corr.kind !== 'ntrip'), run: () => { show('corr'); emit('corr', 'list'); } },
   corrSetup: { label: '受け取り方', can: () => has('corr'), run: () => { show('corr'); emit('corr', 'setup'); } },
   clear: { label: '統計を消去', run: () => APP.rx.clear() },
 
@@ -583,17 +589,26 @@ function buildTools() {
   $('tb').append(
     icon('connect', '接続'), combo('port', 'port', openPorts), combo('baud', 'baud', pick('baud', ['auto', ...BAUDS], ['自動', ...BAUDS.map(String)])), line(),
     icon('record', '記録'), icon('play', '再生'), icon('pause', '一時停止'), icon('step', '1行送り'), combo('speed', 'speed', pick('speed', [1, 2, 5, 10], ['×1', '×2', '×5', '×10'])), seek, line(),
-    el('span', null, '配置'), combo('layout', 'layout', pick('layout', Object.keys(LAYOUTS), Object.values(LAYOUTS).map((l) => l.name))), line(),
-    el('span', null, '基線長'), base, el('span', null, 'cm'));
+    el('span', { 'data-help': 'tool.layout' }, '配置'), combo('layout', 'layout', pick('layout', Object.keys(LAYOUTS), Object.values(LAYOUTS).map((l) => l.name))), line(),
+    el('span', { 'data-help': 'tool.base' }, '基線長'), base, el('span', { 'data-help': 'tool.base' }, 'cm'));
   // 押しても入力欄からフォーカスを取らない．Spaceが，直前に押したボタンに効かないように
   $('tb').addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
 }
 const showBase = () => (APP.base == null ? '' : (APP.base * 100).toFixed(1));
 let seeking = false;
 async function openPorts() {
-  const r = await call('ports');
-  if (!closed()) return; // 待つ間につないだ
-  ports = Array.isArray(r) ? r : [];
+  await findPorts();
+  if (closed()) showPorts(); // 待つ間につないだときは，出さない
+}
+async function findPorts() { const r = await call('ports'); ports = Array.isArray(r) ? r : []; }
+/* ポートを選ばずに「接続」を押した．選ぶ一覧を開く */
+async function choosePort() {
+  await findPorts();
+  if (!closed() || port) return;
+  APP.say(ports.length ? 'ポート未選択' : 'ポートなし');
+  if (ports.length) showPorts();
+}
+function showPorts() {
   APP.popup([...(ports.length ? ports.map((p) => ({ label: portName(p), check: !!port && port.device === p.device, run: () => APP.act('port', p) })) : [{ label: 'ポートなし', off: true, run() {} }]),
     null, { label: 'デモ', check: !!port && !!port.demo, run: () => APP.act('port', { demo: true }) }], tools.port);
 }
@@ -621,7 +636,7 @@ function drawTools() {
 /* ---- 枠の配置 ---- */
 let active = 'series', maxed = null, peek = null, columns = [], shownIds = [];
 const guts = new Map();
-const listed = (c) => APP.view.panes[c].filter(([id]) => has(id));
+const listed = (c, view = APP.view) => view.panes[c].filter(([id]) => has(id));
 const inView = (id) => APP.view.panes.some((col) => col.some(([x]) => x === id));
 
 function useLayout() {
@@ -653,8 +668,14 @@ function share(want, low, floor, grow, total) {
   let used = 0; // 端数は切り捨て，最後の1つで合わせる
   return size.map((s, i) => { const v = i === size.length - 1 ? total - used : Math.round(s); used += v; return Math.max(0, v); });
 }
+/* 列の幅．cs は枠のある列 */
+function across(view, W) {
+  const cs = [0, 1, 2].filter((c) => listed(c, view).length), wide = (c) => Math.min(view.cols[c], Math.max(...listed(c, view).map(([id]) => WIDE[id] || 200)));
+  return { cs, widths: share(cs.map((c) => view.cols[c]), cs.map(wide), cs.map((c) => (c === 1 ? Math.min(MIDDLE, wide(c)) : wide(c))), cs.map((c) => (c === 1 || !cs.includes(1) ? 1 : 0)), W - GAP * (cs.length - 1)) };
+}
 function box(node, x, y, w, h) { Object.assign(node.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` }); }
 function place() {
+  unhint(); // 項目が動く
   const W = $('w').clientWidth - 2 * PAD, H = $('w').clientHeight - 2 * PAD, shown = new Set(), used = new Set();
   let old = false; // 隠れていた枠を出すか．前の値が残っているので，次の描画を待たずに描き直す
   const put = (id, x, y, w, h) => { const p = panes.get(id); if (p.node && p.node.hidden) old = true; mount(p); box(p.node, x, y, w, h); shown.add(id); };
@@ -668,9 +689,7 @@ function place() {
   columns = [];
   if (maxed) put(maxed, PAD, PAD, W, H);
   else {
-    const cs = [0, 1, 2].filter((c) => listed(c).length);
-    const wide = (c) => Math.min(APP.view.cols[c], Math.max(...listed(c).map(([id]) => WIDE[id] || 200)));
-    const widths = share(cs.map((c) => APP.view.cols[c]), cs.map(wide), cs.map((c) => (c === 1 ? Math.min(MIDDLE, wide(c)) : wide(c))), cs.map((c) => (c === 1 || !cs.includes(1) ? 1 : 0)), W - GAP * (cs.length - 1));
+    const { cs, widths } = across(APP.view, W);
     let x = PAD;
     cs.forEach((c, k) => {
       const list = listed(c), low = (k) => list.map(([id, s]) => Math.min(s, (LOW[id] || [120, 80])[k]));
@@ -735,11 +754,12 @@ function mount(p) {
       onkeydown: (e) => { if (e.key === 'Enter' && e.target === e.currentTarget) APP.act('maximize', p.id); } }, el('span', null, p.title), head), body);
   p.node.addEventListener('pointerdown', () => { if (active !== p.id) { active = p.id; for (const q of panes.values()) if (q.node) flag(q.node, 'a', q.id === active); } }, true);
   $('w').append(p.node);
+  if (p.id === 'manual') head.append(el('button', { class: 'lk', 'data-help': 'manual.close', onclick: closeManual }, '閉じる'));
   try { p.mount(body, head); } catch (e) { console.error(p.id, e); p.dead = true; APP.say(`${p.title}　表示できません`); }
 }
 const closeManual = () => { maxed = peek ? peek.back : null; peek = null; place(); };
 function paneMenu(id, at) {
-  if (id === 'manual') { APP.popup([{ label: '閉じる', help: 'menu.close', run: closeManual }], at); return; }
+  if (id === 'manual') { APP.popup([{ label: '閉じる', help: 'manual.close', run: closeManual }], at); return; }
   APP.popup([...[...panes.values()].filter((q) => q.id !== 'manual').map((q) => ({ label: q.title, check: q.id === id, help: 'menu.swap', run: () => swap(id, q.id) })), null,
     { label: maxed ? '元の大きさに戻す' : '最大化', help: 'menu.maximize', run: () => APP.act('maximize', id) }, { label: '閉じる', help: 'menu.close', run: () => hide(id) }], at);
 }
@@ -761,14 +781,30 @@ function hide(id) {
   place();
   keep();
 }
+/* 列 c に枠を足した配置．列が枠より狭ければ，足りない分を中央の列から取って広げる */
+function joined(id, c, height, at = Infinity) {
+  const v = { ...APP.view, cols: [...APP.view.cols], panes: APP.view.panes.map((p) => [...p]) }, lack = (WIDE[id] || 0) - v.cols[c];
+  v.panes[c].splice(at, 0, [id, height]);
+  if (lack > 0) { v.cols[c] += lack; if (c !== 1) v.cols[1] = Math.max(MIDDLE, v.cols[1] - lack); }
+  return v;
+}
+/* 今の窓で，足した列 to と中央の列に，中の枠に要る幅があるか */
+function roomy(view, to) {
+  const { cs, widths } = across(view, $('w').clientWidth - 2 * PAD);
+  return cs.every((c, k) => (c !== to && c !== 1) || listed(c, view).every(([id]) => widths[k] >= (LEAST[id] || 200)));
+}
 function show(id) {
   if (!has(id)) return;
   active = id;
   if (!inView(id)) {
     const d = LAYOUTS[settings.layout].panes, own = d.findIndex((c) => c.some((p) => p[0] === id));
-    const c = own >= 0 ? own : HOME[id] ?? 1, order = own >= 0 ? d[own].map((p) => p[0]) : [];
-    const list = APP.view.panes[c], at = own >= 0 ? list.filter((p) => order.includes(p[0]) && order.indexOf(p[0]) < order.indexOf(id)).length : list.length;
-    list.splice(at, 0, [id, own >= 0 ? d[own].find((p) => p[0] === id)[1] : 220]);
+    if (own >= 0) { // はじめからある枠は，元の場所へ
+      const order = d[own].map((p) => p[0]), at = APP.view.panes[own].filter((p) => order.includes(p[0]) && order.indexOf(p[0]) < order.indexOf(id)).length;
+      APP.view = joined(id, own, d[own][order.indexOf(id)][1], at);
+    } else { // 決まった列に幅が足りなければ，足りる列へ
+      const to = [HOME[id] ?? 1, 1, 0, 2], tries = to.map((c) => joined(id, c, 220));
+      APP.view = tries.find((v, i) => roomy(v, to[i])) || tries[0];
+    }
     keep();
   }
   if (maxed && maxed !== id) maxed = null;
@@ -858,7 +894,7 @@ function find(node) {
   }
   return null;
 }
-function unhint() { clearTimeout(tip.timer); tip.open = false; if (tip.node) tip.node.remove(); }
+function unhint() { clearTimeout(tip.timer); tip.timer = null; tip.open = false; if (tip.node) tip.node.remove(); }
 /* 半角のバッククォートで囲んだところを等幅にする */
 const rich = APP.rich = (s) => String(s).split('`').map((x, i) => (i % 2 ? el('code', null, x) : x));
 function helpNode(id) {
@@ -899,33 +935,43 @@ function arm(at) {
   if (tip.at && at && tip.at.el === at.el && tip.at.fn === at.fn) return false;
   unhint();
   tip.at = at;
-  if (at) tip.timer = setTimeout(() => { tip.open = true; hint(); }, DELAY);
+  if (at) waitTip();
   return true;
 }
+function waitTip() { tip.timer = setTimeout(() => { tip.timer = null; tip.open = true; hint(); }, DELAY); }
 /* F1で開く番号．乗せている項目，なければフォーカスのある項目 */
 function helpAt() {
-  const a = tip.at || find(document.activeElement);
+  const a = tip.at || find(focused());
   if (!a) return '';
   if (!a.fn) return a.help;
   const r = a.el.getBoundingClientRect(), v = a.fn(tip.x - r.left, tip.y - r.top), section = a.el.closest('.p');
   return (v && v.help) || (section ? `${section.id.slice(2)}.pane` : '');
 }
+/* キーで選んでいる要素．木では選んでいる行．番号のないもの（送って見る枠の中身など）は，その枠の見出し */
+function focused() {
+  const n = document.activeElement, id = n && n.getAttribute('aria-activedescendant'), row = id && $(id);
+  if (row && row.getClientRects().length) return row;
+  const pane = n && !find(n) && n.closest('.p');
+  return pane && pane.id !== 'p-manual' ? pane.firstElementChild : n;
+}
+APP.focusTip = () => {
+  if (!byKey || asking) return;
+  const node = focused(), at = find(node), section = at && at.fn && at.el.closest('.p'); // キーで移った図には，カーソルの場所の値ではなく，その枠のヘルプ
+  ({ left: tip.x, top: tip.y } = node.getBoundingClientRect()); // 前にカーソルがあった場所に出さない
+  arm(section ? { el: at.el, help: `${section.id.slice(2)}.pane` } : at);
+};
 function buildTips() {
   document.addEventListener('pointermove', (e) => {
     byKey = false;
     tip.x = e.clientX;
     tip.y = e.clientY;
-    if (!arm(asking ? null : find(e.target)) && tip.open && tip.at && tip.at.fn) hint();
+    if (arm(asking ? null : find(e.target)) || !tip.at || !tip.at.fn) return;
+    if (tip.open) hint(); else if (!tip.timer && !e.buttons) waitTip(); // 図は広いので，押して消えたあとも，中で動けばまた出す
   });
   document.addEventListener('pointerdown', () => { byKey = false; barFrom = null; unhint(); }, true);
   document.addEventListener('wheel', unhint, { passive: true, capture: true });
   document.documentElement.addEventListener('pointerleave', () => arm(null));
-  document.addEventListener('focusin', (e) => {
-    if (!byKey || asking) return;
-    ({ left: tip.x, top: tip.y } = e.target.getBoundingClientRect()); // 前にカーソルがあった場所に出さない
-    const at = find(e.target), section = at && at.fn && at.el.closest('.p'); // キーで移った図には，カーソルの場所の値ではなく，その枠のヘルプ
-    arm(section ? { el: at.el, help: `${section.id.slice(2)}.pane` } : at);
-  });
+  document.addEventListener('focusin', APP.focusTip);
 }
 
 /* ---- キー ---- */
@@ -978,7 +1024,7 @@ function frame() {
   drawTools();
   drawStatus();
   if (!APP.frozen || dirty) draw();
-  if (tip.open && tip.at) { if (tip.at.fn || !tip.at.el.isConnected) hint(); }
+  if (tip.open && tip.at) { if (tip.at.fn || !tip.at.el.isConnected || !tip.at.el.getClientRects().length) hint(); }
 }
 function draw() {
   dirty = false;

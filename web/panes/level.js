@@ -34,7 +34,7 @@ APP.pane({
     }
     // 並びは主に合わせ，副だけが見ている衛星も落とさない
     const order = (k) => UM.SYS.findIndex(([c]) => c === k[0]), keys = [...new Set([...A.keys(), ...B.keys()])].sort((a, b) => order(a) - order(b) || a.slice(1) - b.slice(1));
-    const step = Math.min(40, (w - x0 - 44) / Math.max(1, keys.length)), size = step < 14 ? 10 : 11, skip = step < 12 ? 2 : 1;
+    const step = Math.min(40, (w - x0 - 44) / Math.max(1, keys.length)), size = step < 14 ? 10 : 11, skip = step < 12 ? Math.ceil(14 / step) : 1; // 番号は，14 px空けて並べる
     const wide = Object.fromEntries(UM.SYS.map(([c, name]) => [c, g.measureText(name).width])), many = (c) => keys.filter((k) => k[0] === c).length; // 字の大きさは，目盛りと同じ11 px
     let x = x0 + 4, last = '';
     bars = [];

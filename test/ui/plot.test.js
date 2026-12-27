@@ -16,6 +16,13 @@ test('ticks：同じ値だけのとき，least より狭いときも幅を持つ
   const r = PLOT.ticks(3, 3, {});
   A.ok(r.lo < 3 && r.hi > 3 && r.list.length >= 2);
 });
+test('ticks：下限 floor より下へは広げない．幅は保つ', () => {
+  A.equal(labels(PLOT.ticks(0, 0.3, { least: 1, digits: 1, floor: 0 })), '0.0 0.5 1.0'); // 補正の古さが0〜0.3 s．なければ -0.5 から
+  A.equal(labels(PLOT.ticks(0, 0.3, { least: 1, digits: 1 })), '-0.5 0.0 0.5 1.0');
+  A.equal(labels(PLOT.ticks(0.002, 0.002, { least: 0.01, digits: 3, floor: 0 })), '0.000 0.005 0.010');
+  A.equal(labels(PLOT.ticks(0, 0, { floor: 0, digits: 1 })), '0.0 0.5 1.0');
+  A.equal(labels(PLOT.ticks(0.45, 0.51, { digits: 3, floor: 0 })), '0.44 0.46 0.48 0.50 0.52'); // 離れていれば，変わらない
+});
 test('ticks：0°をまたぐ方位は，360を引いた数で書く', () => {
   A.equal(labels(PLOT.ticks(345, 385, { wrap: 360, digits: 1 })), '340 0 20 40');
   A.equal(labels(PLOT.ticks(-15, 25, { wrap: 360, digits: 1 })), '340 0 20 40');
@@ -30,6 +37,13 @@ test('window と near：間の点，離れた点，nullの点', () => {
   A.equal(PLOT.near(p, 4000), null); // どちらからも1.5秒より離れている
   A.equal(PLOT.near(p, 9000), null);
   A.equal(PLOT.near([], 0), null);
+});
+test('near：3秒以上あいたところでは，点のすぐ近くだけ値を出す', () => {
+  const p = [[0, 1], [1000, 2], [4000, null], [6000, 4]]; // 1000で途切れ，4000に切れた印
+  A.deepEqual([1400, 1500, 1501, 2400, 3400].map((t) => PLOT.near(p, t)), [2, 2, null, null, null]);
+  const q = [[0, 1], [2999, 2], [5999, 3]]; // 2999は，あいたところではない．3000は，あいたところ
+  A.deepEqual([1400, 1600, 3499, 3500, 5400, 5500].map((t) => PLOT.near(q, t)), [1, 2, 2, null, null, 3]);
+  A.equal(PLOT.near(q, 3500, { hole: 5000 }), 2);
 });
 
 /* 描いた命令を記録するだけの相手 */

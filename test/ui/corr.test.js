@@ -142,7 +142,7 @@ test('切断したあとも，理由は次の接続まで残る．解の古い�
   await ev(() => { window.refuse = 'マウントポイントの書式が不正'; });
   await press('open');
   await drawn();
-  A.equal(await line('error').textContent(), 'マウントポイントの書式が不正');
+  A.deepEqual([await line('error').textContent(), await said()], ['マウントポイントの書式が不正', '補正データ　マウントポイントの書式が不正']); // 枠を見ていなくても分かる
   await ev(() => { window.refuse = ''; });
   await press('open');
   await drawn();
@@ -173,12 +173,45 @@ test('配信局の一覧：近い順．選ぶとマウントポイントに入�
   A.equal(await line('table').textContent(), '配信局の一覧　ntrip.example.jp　0 件　ntrip.example.jp:2101から応答なし．アドレス，ポート番号，ネットワーク');
   A.equal(await rows().then((r) => r.length), 0);
 });
-test('配信局の一覧：長い名前があっても，ほかの列が押し出されない．長いマウントポイントは折り返して全部見える', async () => {
+test('低い枠：失敗の理由と，配信局の一覧は，見える所まで送る．理由は知らせにも出る', async () => {
+  /* 枠の中で見えている割合（縦） */
+  const part = (sel) => p.locator(sel).evaluate((n) => { const r = n.getBoundingClientRect(), b = document.querySelector('.pane-corr').getBoundingClientRect(); return Math.max(0, Math.min(r.bottom, b.bottom) - Math.max(r.top, b.top)) / r.height; });
+  const why = 'マウントポイントNOSUCHがありません';
+  await ev(() => { window.noList = ''; });
+  for (const [l, w, h] of [['std', 1440, 860], ['std', 911, 512], ['corr', 911, 512]]) {
+    await p.setViewportSize({ width: w, height: h });
+    await ev((l) => { APP.act('layout', l); APP.act('layoutReset'); APP.act('show', 'corr'); APP.say(''); document.querySelector('.pane-corr').scrollTop = 0; poll({ state: 'connecting', error: '' }); }, l);
+    await drawn();
+    await ev((e) => poll({ state: 'closed', error: e }), why); // つなぎに行ったあとで，失敗が分かる
+    await drawn();
+    A.deepEqual([await line('error').textContent(), await said()], [why, `補正データ　${why}`]);
+    A.ok(await part('#corrError') > 0.95, `${l} ${w}：理由が見えない`);
+    // 送ったあとは，利用者が動かした位置を変えない
+    await ev(() => { document.querySelector('.pane-corr').scrollTop = 0; });
+    await drawn();
+    A.equal(await ev(() => document.querySelector('.pane-corr').scrollTop), 0);
+    await menu('配信局の一覧');
+    await drawn();
+    A.ok(await part('.pane-corr .roll tbody tr >> nth=0') > 0.95, `${l} ${w}：一覧が見えない`);
+    A.equal(await p.locator('.pane-corr .roll').evaluate((n) => n.scrollWidth - n.clientWidth), 0);
+    await ev(() => { document.querySelector('.pane-corr').scrollTop = 0; });
+  }
+  await p.setViewportSize({ width: 1366, height: 768 });
+  await ev(() => { APP.act('layout', 'std'); APP.act('layoutReset'); APP.act('layout', 'corr'); });
+  await drawn();
+  await calls();
+});
+test('配信局の一覧：長い名前があっても，5つの列が全部，横に送らずに見える．長いものは折り返す', async () => {
   await ev(() => { window.noList = ''; const list = api.corr_list; api.corr_list = async (c) => { const r = await list(c); r.list.push({ mount: 'VERY-LONG-MOUNTPOINT-NAME-RTCM33-MSM7-0001', name: '長い名前'.repeat(30), format: 'RTCM 3.3', nav: 'GPS+GLO+GAL+BDS+QZS', lat: null, lon: null }); api.corr_list = list; return r; }; });
   await press('list');
   await drawn();
-  const got = await p.locator('.pane-corr .roll').evaluate((n) => { const r = n.getBoundingClientRect(), of = (c) => c.getBoundingClientRect(), long = [...n.querySelectorAll('tbody tr')].at(-1).cells[0]; return { shown: [...n.querySelectorAll('th')].filter((c) => of(c).right <= r.left + n.clientWidth).map((c) => c.textContent), cut: long.scrollWidth > long.clientWidth || long.scrollHeight > long.clientHeight + 1, text: long.textContent, rows: n.querySelectorAll('tbody tr').length }; });
-  A.deepEqual(got, { shown: ['マウントポイント', '距離 [km]', '形式'], cut: false, text: 'VERY-LONG-MOUNTPOINT-NAME-RTCM33-MSM7-0001', rows: 4 });
+  for (const width of [1366, 911]) { // 補正の配置の枠．911では，縦のスクロールバーも出る
+    await p.setViewportSize({ width, height: width === 911 ? 512 : 768 });
+    await drawn();
+    const got = await p.locator('.pane-corr .roll').evaluate((n) => { const r = n.getBoundingClientRect(), of = (c) => c.getBoundingClientRect(), long = [...n.querySelectorAll('tbody tr')].at(-1).cells; return { wide: n.scrollWidth - n.clientWidth, shown: [...n.querySelectorAll('th')].filter((c) => of(c).right <= r.left + n.clientWidth).map((c) => c.textContent), cut: [...long].filter((c) => c.scrollWidth > c.clientWidth || c.scrollHeight > c.clientHeight + 1).map((c) => c.textContent), text: [...long].map((c) => c.textContent), rows: n.querySelectorAll('tbody tr').length }; });
+    A.deepEqual(got, { wide: 0, shown: ['マウントポイント', '距離 [km]', '形式', '衛星系', '名前'], cut: [], text: ['VERY-LONG-MOUNTPOINT-NAME-RTCM33-MSM7-0001', '—', 'RTCM 3.3', 'GPS+GLO+GAL+BDS+QZS', '長い名前'.repeat(30)], rows: 4 }, `${width}`);
+  }
+  await p.setViewportSize({ width: 1366, height: 768 });
 });
 test('接続の設定：実際の長さの配信局の名前が，切れずに入る', async () => {
   for (const [id, v] of [['host', 'ntrip.example-network.co.jp'], ['mount', 'RTCM33-MSM7-TOKYO-01']]) {
@@ -199,13 +232,17 @@ test('2台目のシリアルとファイル：渡す設定', async () => {
   await pick('baud', '57600');
   A.deepEqual(await opened(), [['open', { kind: 'serial', device: 'COM5', baud: 57600 }]]);
   // 別の受け取り方でつないでいる間は，設定を配信局へ切り替えない
-  await ev(() => poll({ state: 'open' }));
+  await ev(() => { APP.say(''); poll({ state: 'open', kind: 'serial' }); });
   await drawn();
   A.equal(await line('list').isDisabled(), true);
-  await menu('配信局の一覧');
+  await p.locator('#menu span').nth(3).click();
+  const item = p.locator('.pop [role^=menuitem]', { hasText: '配信局の一覧' });
+  A.equal(await item.getAttribute('aria-disabled'), 'true'); // メニューも，枠のボタンと同じに灰色
+  await item.click({ force: true }); // 灰色でも押してみる
   await drawn();
-  A.deepEqual([await said(), await ev(() => APP.corrConfig.kind), (await calls()).length], ['配信局の一覧　接続中', 'serial', 0]);
-  await ev(() => poll({ state: 'closed' }));
+  A.deepEqual([await said(), await ev(() => APP.corrConfig.kind), (await calls()).length], ['', 'serial', 0]);
+  await p.keyboard.press('Escape');
+  await ev(() => poll({ state: 'closed', kind: null }));
   await drawn();
   await pick('kind', 'ファイル');
   await press('browse');

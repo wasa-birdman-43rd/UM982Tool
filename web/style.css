@@ -103,7 +103,8 @@ td{user-select:text}
 #sb #fake{border:0;margin-left:auto;flex:none}
 
 /* ヘルプ */
-#tip{position:fixed;z-index:30;max-width:300px;background:#ffffe1;border:1px solid #767676;padding:4px 7px;line-height:17px;pointer-events:none}
+/* 幅は中身で決める．置いた場所の右の空きで縮むと，高さと置き場所の計算がずれる */
+#tip{position:fixed;z-index:30;width:max-content;max-width:300px;background:#ffffe1;border:1px solid #767676;padding:4px 7px;line-height:17px;pointer-events:none}
 #tip b{font-weight:400;display:block;border-bottom:1px solid #d8d8b0;margin-bottom:3px;padding-bottom:2px}
 #tip div{display:flex}
 #tip p{margin:0;word-break:auto-phrase}
@@ -114,7 +115,7 @@ td{user-select:text}
 
 /* 確認 */
 #ask{position:fixed;inset:0;z-index:40;display:grid;place-items:center}
-#ask>div{width:420px;border:1px solid #555;background:var(--face)}
+#ask>div{width:500px;border:1px solid #555;background:var(--face)}
 #ask h2{margin:0;font-size:12px;font-weight:400;height:20px;line-height:19px;background:var(--act);border-bottom:1px solid var(--line);padding:0 8px}
 #ask p{margin:0;word-break:auto-phrase;padding:12px 12px 14px;background:#fff;border-bottom:1px solid var(--line);user-select:text;white-space:pre-line}
 #ask footer{display:flex;justify-content:flex-end;gap:6px;padding:6px 8px}
@@ -203,8 +204,7 @@ td.in>div{display:flex}
 .pane-corr>.roll{flex:1 0 96px}
 .pane-corr>table{min-width:290px}
 #stages{border-top:1px solid var(--line)}
-.pane-corr .roll table{min-width:560px}
-.pane-corr .roll td:first-child{white-space:normal;overflow-wrap:anywhere;line-height:16px}
+.pane-corr .roll td{white-space:normal;overflow-wrap:anywhere;line-height:16px}
 /* 表が枠より広いときは，枠の中を横に送る */
 #static,#static+table{min-width:360px}
 #config,#cmds{min-width:374px}
@@ -212,11 +212,41 @@ td.in>div{display:flex}
 #config .now{width:133px}
 #config .new{width:145px}
 #cmds .new{width:180px}
-#rtcm{min-width:440px}
 #fields{min-width:290px}
 #fields th:nth-child(1){width:44px}#fields th:nth-child(2){width:160px}#fields th:nth-child(3){width:240px}
 #fields td:nth-child(3){white-space:normal;overflow-wrap:anywhere}
-.pane-config,.pane-fields{container-type:inline-size}
+/* 枠が狭いときの形．列は減らさない */
+.pane-config,.pane-fields,.pane-corr,.pane-rtcm,.pane-static{container-type:inline-size}
+@container (max-width:559px){
+  /* 配信局の一覧：1つの基準局を2行に書く．上にマウントポイント，距離，形式，下に衛星系，名前 */
+  .pane-corr .roll :is(table,thead,tbody){display:block}
+  .pane-corr .roll thead{position:sticky;top:0}
+  .pane-corr .roll tr{display:grid;grid-template-columns:minmax(0,1fr) 64px 70px}
+  .pane-corr .roll :is(th,td){width:auto!important;height:auto;min-height:18px}
+  .pane-corr .roll :is(th,td):nth-child(-n+3){border-bottom:0}
+  .pane-corr .roll :is(th,td):nth-child(3){border-right:0}
+  .pane-corr .roll :is(th,td):nth-child(5){grid-column:2/4}
+}
+@container (max-width:439px){
+  /* RTCM：見出しを2行に折る */
+  #rtcm th,#rtcm td:nth-child(2){white-space:normal;word-break:keep-all;line-height:16px}
+  #rtcm td:nth-child(2){word-break:normal;overflow-wrap:anywhere}
+  #rtcm th:nth-child(1){width:42px!important}#rtcm th:nth-child(3){width:56px!important}#rtcm th:nth-child(4){width:74px!important}#rtcm th:nth-child(5){width:72px!important}
+}
+@container (max-width:359px){
+  #static,#static+table{min-width:332px}
+  #static th{white-space:normal;word-break:keep-all;line-height:16px}
+  #static th:nth-child(1){width:46px!important}#static th:nth-child(3){width:52px!important}#static th:nth-child(4){width:56px!important}#static th:nth-child(5){width:34px!important}#static th:nth-child(6){width:44px!important}#static th:nth-child(7){width:38px!important}
+}
+@container (max-width:299px){
+  /* RTCM：1つの番号を2行に書く．上に番号，内容，下に周期，時刻，CRCエラー */
+  #rtcm{display:block}
+  #rtcm tr{display:grid;grid-template-columns:56px minmax(0,1fr) 72px}
+  #rtcm tr:first-child{position:sticky;top:0}
+  #rtcm :is(th,td){width:auto!important;height:auto;min-height:18px}
+  #rtcm :is(th,td):nth-child(-n+2){border-bottom:0}
+  #rtcm :is(th,td):nth-child(2){grid-column:2/4;border-right:0}
+}
 @container (max-width:482px){
   #config .now{width:110px}
   #config .new{width:128px}

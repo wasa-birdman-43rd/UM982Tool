@@ -14,12 +14,13 @@ let tree, count, rtcm = [];
 
 function pick(name) {
   APP.pick = name;
+  tree.setAttribute('aria-activedescendant', `tree-${name}`); // キーで選んだ行のヘルプを出すため
   for (const g of groups) for (const [k, r] of g.rows) r.node.classList.toggle('sel', k === name);
 }
 function toggle(g, open = !g.open) { g.open = open; mark(g); for (const r of g.rows.values()) r.node.hidden = !open; }
 const mark = (g) => text(g.arrow, `${g.open ? '▾' : '▸'} ${g.title}`);
 function key(e) {
-  const all = groups.flatMap((g) => (g.open ? [...g.rows.keys()] : [])), i = all.indexOf(APP.pick), step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  const all = groups.flatMap((g) => (g.open ? [...g.rows.keys()].sort() : [])), i = all.indexOf(APP.pick), step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
   // 左右は，組を閉じる，次の閉じた組を開く
   if (e.key === 'ArrowLeft') { const g = groups.find((x) => x.open && x.rows.has(APP.pick)); if (g) toggle(g, false); return; }
   if (e.key === 'ArrowRight') { const g = groups.find((x) => !x.open); if (g) toggle(g, true); return; }
@@ -28,9 +29,10 @@ function key(e) {
   const next = all[Math.max(0, Math.min(all.length - 1, i < 0 ? 0 : i + step))];
   pick(next);
   for (const g of groups) if (g.rows.has(next)) g.rows.get(next).node.scrollIntoView({ block: 'nearest' });
+  APP.focusTip();
 }
 function row(g, name) {
-  const value = el('span'), node = el('div', { role: 'treeitem', class: name === APP.pick ? 'sel' : null, 'data-help': g.id === 'rtcm' ? 'message.rtcmRow' : help(name), onclick: () => pick(name) }, el('span', { class: 'mono' }, name), value);
+  const value = el('span'), node = el('div', { id: `tree-${name}`, role: 'treeitem', class: name === APP.pick ? 'sel' : null, 'data-help': g.id === 'rtcm' ? 'message.rtcmRow' : help(name), onclick: () => pick(name) }, el('span', { class: 'mono' }, name), value);
   node.hidden = !g.open;
   const r = { node, value }, after = [...g.rows.keys()].sort().find((k) => k > name);
   if (after) g.rows.get(after).node.before(node); else g.end.before(node);
@@ -41,7 +43,7 @@ APP.pane({
   id: 'message', title: 'メッセージ',
   mount(body, head) {
     count = head;
-    tree = el('div', { id: 'tree', role: 'tree', tabindex: 0, 'aria-label': 'メッセージ', onkeydown: key });
+    tree = el('div', { id: 'tree', role: 'tree', tabindex: 0, 'aria-label': 'メッセージ', 'aria-activedescendant': `tree-${APP.pick}`, onkeydown: key });
     groups.forEach((g, i) => {
       g.rows = new Map();
       g.arrow = el('span');

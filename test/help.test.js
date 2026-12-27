@@ -82,6 +82,7 @@ test('画面を動かして番号を集める：付ける範囲の全部に番�
   const all = (list, n, what) => { A.equal(list.length, n, what); A.ok(list.every(Boolean), `${what}：${JSON.stringify(list)}`); };
   const own = (list, n, what) => { all(list, n, what); A.equal(new Set(list).size, n, `${what}：番号が重なっている`); };
   own(await count('#tb button, #tb input'), 11, 'ツールバー'); // docs/SPEC.md：接続，ポート，速度，記録，再生，一時停止，1行送り，倍率，位置，配置，基線長
+  A.deepEqual(await count('#tb > span'), ['tool.layout', 'tool.base', 'tool.base'], '字は，隣の欄と同じ番号'); // 「配置」「基線長」「cm」
   own(await count('#sb > span'), 9, 'ステータスバー');
   own(await count('#menu > *'), 7, 'メニューの見出し');
   const rows = { file: 6, view: 6, device: 6, corr: 3, analysis: 3, window: 15, help: 3 };
@@ -134,6 +135,56 @@ test('画面を動かして番号を集める：付ける範囲の全部に番�
 });
 const order = ([id]) => ['p-level', 'p-series', 'p-sky', 'p-scatter'].indexOf(id);
 
+/* ---- 番号と，画面の名前 ----
+   画面の名前は，見出しの字，表の1列目，ボタンの字．題と同じ（単位は [ ] の中）．違うものは，ここに [画面の名前, 題] で書く */
+const outputs = { GPGGA: ['位置', '位置の出力'], GPRMC: ['速度，日付', '速度の出力'], GPGST: ['位置のσ', '位置のσの出力'], UNIHEADINGA: ['方位，ピッチ', '方位の出力'], GPGSV: ['衛星（主）', '主の衛星の出力'], GPGSVH: ['衛星（副）', '副の衛星の出力'], AGCA: ['増幅度', '増幅度の出力'], FREQJAMSTATUSA: ['妨害電波', '妨害電波の出力'] };
+const NAMES = {
+  'heading.base': ['設定', '基線長の設定'], 'heading.diff': ['差', '基線長の差'], 'heading.rel': ['相対', '相対方位'],
+  'nav.utc': ['UTC', '時刻（UTC）'], 'nav.fix': ['解', '解の種類'], 'nav.agcMain': ['増幅度 主', '主の増幅度'], 'nav.agcSub': ['増幅度 副', '副の増幅度'], 'twopoint.quality': ['解', '解の種類'],
+  'corr.password': ['パスワード（保存しない）', 'パスワード'], 'corr.open': ['切断', '補正データの接続，切断'], 'config.read': ['読む', '今の設定を読む'], 'config.open': ['ファイルを開く', '設定ファイルを開く'], 'config.save': ['ファイルに保存', '設定ファイルを保存'],
+  ...Object.fromEntries(Object.entries(outputs).map(([k, v]) => [`config.${k}`, v])),
+  ...Object.fromEntries(['A', 'B'].flatMap((x) => [['start', '開始'], ['stop', '停止']].map(([k, s]) => [`twopoint.${k}${x}`, [`点${x}　${s}`, `点${x}の${s}`]]))),
+};
+/* 見えている名前と単位．[番号, 名前, 単位]．単位の列がなければ null */
+const named = () => {
+  const out = [], own = (n) => (n.firstChild && n.firstChild.nodeType === 3 ? n.firstChild : n).textContent.trim();
+  /* 行の単位の欄．見出しに「単位」があればその列，なければ3つ目の欄 */
+  const unit = (tr) => {
+    if (tr.closest('#diag') || (tr.closest('#stages') && tr.dataset.help !== 'corr.distance')) return null; // 診断は値の欄．補正データの4行の単位は，「量」の列のもの
+    const at = tr.closest('#stages') ? -1 : [...tr.closest('table').rows[0].cells].findIndex((c) => c.textContent === '単位'), cell = tr.cells[at < 0 ? 2 : at];
+    return cell ? own(cell) : null;
+  };
+  for (const n of document.querySelectorAll('.p:not([hidden]) [data-help]')) {
+    const id = n.dataset.help, c = [...n.children];
+    if (n.matches('h2')) out.push([id, own(c[0]), null]);
+    else if (n.matches('th')) out.push([id, own(n) === '今の値' ? '今の値' : n.textContent, null]); // 「未読」が続く
+    else if (n.matches('.btn')) out.push([id, n.getAttribute('aria-label') || n.textContent, null]);
+    else if (n.matches('.band')) out.push([id, own(c[0]), null]);
+    else if (n.matches('#hv > div')) { // σは，上の値のもの
+      const above = n.previousElementSibling, name = own(c[0]);
+      out.push([id, name === 'σ' ? `${own(above.children[0])}のσ` : name, own(c[2])]);
+    } else if (n.matches('tr') && c.length > 1) out.push([id, own(c[0]), unit(n)]);
+  }
+  return out;
+};
+test('番号は，画面に出ている名前と単位のものに付いている', async () => {
+  const got = new Map(), part = (s) => /^(.*?)(?: \[(.+)\])?$/.exec(s).slice(1), bad = [];
+  await ev(() => { APP.openFile = async () => ({ ok: false }); }); // ここまでの試験が，ログを開いている
+  for (const id of LAYOUTS) for (const more of [null, ['twopoint', ['hdg', 'pitch', 'hs', 'ps', 'len']], ['config', ['alt', 'sh', 'q', 'age', 'cn']]]) {
+    await ev(([l, x]) => { APP.act('layout', l); if (x) { APP.act('show', x[0]); APP.act('show', 'series'); APP.view.bands = x[1]; APP.keep(); } }, [id, more]);
+    await drawn();
+    for (const x of await ev(named)) got.set(x[0], x);
+    await ev(() => APP.act('layoutReset'));
+  }
+  for (const [id, name, unit] of got.values()) {
+    const [shown, inside] = part(name), [title, of] = part(HELP[id].title.replaceAll('`', '')), [a, b] = NAMES[id] || [title, title];
+    if (shown !== a || title !== b) bad.push(`${id}：画面「${shown}」，題「${title}」`);
+    if ((unit ?? inside) !== undefined && (unit ?? inside) !== (of || '')) bad.push(`${id}：画面の単位「${unit ?? inside}」，題の単位「${of || ''}」`);
+  }
+  A.deepEqual(bad, []);
+  A.deepEqual(Object.keys(NAMES).filter((id) => !got.has(id)), [], '画面で見ていない名前');
+  for (const [pane, n] of Object.entries({ heading: 9, nav: 14, config: 26, corr: 24, static: 15, twopoint: 23, series: 11, scatter: 7, rtcm: 6 })) A.ok([...got.keys()].filter((id) => id.startsWith(`${pane}.`)).length >= n, `${pane} ${[...got.keys()].filter((id) => id.startsWith(`${pane}.`)).length}`);
+});
 test('番号と文が，過不足なく合う', () => {
   A.deepEqual([...seen].filter((id) => !HELP[id]).sort(), [], '文のない番号');
   A.deepEqual(ITEMS.filter((id) => !seen.has(id)), [], '画面にない番号の文');
@@ -151,7 +202,7 @@ test('文の形：項目', () => {
     const h = HELP[id];
     A.deepEqual(Object.keys(h), KEYS.filter((k) => k in h), `${id}：欄の名前と順`);
     A.ok(h.title && h.what, `${id}：題と，表すもの`);
-    A.ok((h.what.match(/．/g) || []).length <= 4, `${id}：長い`);
+    A.ok((h.what.match(/．/g) || []).length <= 3, `${id}：長い`);
     A.match(h.what, /．$/, id);
     if (h.change) A.match(h.change, /．$/, id);
     A.doesNotMatch(h.title, /．/, id);
@@ -185,6 +236,41 @@ test('使い方の章', () => {
   A.ok(look.some((s) => s.includes(`${hs.toFixed(1)}°まで`) && s.includes(`${len * 100} cmまで`)));
   A.ok(HELP['manual.trouble'].text.some((s) => s.includes(`直近300行の${bad * 100}%を超えて`)));
   A.ok(HELP['manual.unsure'].text.some((s) => s.includes(`${sat}機，${cn} dB-Hz，σ ${hs.toFixed(1)}°，基線長の差 ${len * 100} cm，エラー${bad * 100}%`)));
+});
+/* 直した説明が，動きとずれて戻らないように，先に動きを確かめ，そのうえで文を見る */
+test('使い方の文が，動きと合っている', () => {
+  const has = (id, ...all) => { for (const re of all) A.match([HELP[id].text || KEYS.map((k) => HELP[id][k]).join('\n')].flat().join('\n'), re, id); };
+  const diag = (r, more = {}) => UM.diagnose(r, { now: 6000, state: 'open', since: 0, ...more }).map((x) => x.text);
+  // 通信速度が違うと，読めない行だけが届く．「受信なし」になり，F5では直らない
+  const bad = new UM.Rx();
+  for (let i = 0; i < 20; i++) bad.feed('$GN\ufffdA,1*00', i * 300);
+  A.equal(diag(bad)[0], '受信なし');
+  has('manual.trouble', /「受信なし」（赤）：`F5`を押す．それでも出なければ，[^．]*「自動」にしてつなぎ直す．[^\n]*「エラー」が増え続けているなら，通信速度の違い/);
+  has('manual.start', /動かなければ，「うまくいかないとき」を見る/);
+  // 一部の出力だけの基板では，通信は正常で，ほかの項目が，アンテナの異常と同じ字になる
+  const part = new UM.Rx();
+  for (const t of [0, 1000, 2000, 3000, 4000, 5000]) part.feed(UM.nmea(`GNRMC,03000${t / 1000}.00,A,3523.7100,N,13614.7700,E,0.0,0.0,271226,,,A,V`), t); // 衛星は4秒，ほかは3秒までは「受信待ち」
+  const [link, main, fix, sub, hdg] = diag(part);
+  A.match(link, /^\d+ \/ \d+$/);
+  A.deepEqual([main, fix, sub, hdg], ['衛星なし', 'GGAなし', '衛星なし', 'UNIHEADINGAなし']);
+  has('manual.start', /「通信」が正常でも，「衛星なし」「GGAなし」「UNIHEADINGAなし」が出ていれば[^\n]*`F5`/);
+  has('manual.look', /「衛星なし」は，衛星の出力（`GPGSV`）が止まっているときにも出る/);
+  has('manual.sub', /`GPGSVH`を見る．ないか，灰色で周期が「—」なら，副アンテナの出力が止まっている/);
+  // 補正データの「受信待ち」は，注意．待っても直らない
+  A.equal(UM.diagnose(part, { now: 6000, state: 'open', since: 0, corr: { state: 'open', kind: 'ntrip', bytes: 0, rate: 0 } })[5].st, 'warn');
+  has('manual.look', /補正データの行に黄色で出る「受信待ち」は[^\n]*待っても直らない/);
+  // 基線長と許容差は，組でないと送れない．決めていない基板では「—」で，ファイルにも入らない
+  A.deepEqual(UM.commands({}, { 'HEADING.LENGTH': 50 }), { list: [], need: ['HEADING.TOL'] });
+  A.doesNotMatch(UM.exportConfig({ 'OUT.GPGGA': 0.2 }), /LENGTH/);
+  has('manual.config', /「基線長」と「基線長の許容差」は，まだ決めていない[^．]*ときも「—」/, /片方だけでは「送る」を押せない/, /「—」だった基線長と許容差はファイルに入らず/, /足す向き（正負）は，実機で確かめていない/);
+  has('config.HEADING_LENGTH', /許容差と組で送る/);
+  has('manual.unsure', /方位の補正とピッチの補正を足す向き/);
+  has('manual.trouble', /「基線長」と「基線長の許容差」だけが「—」なのは[^．]*故障ではない/);
+  has('corr.list', /つないでいる間は入らないので，先に切断する/);
+  has('manual.record', /補正データの受け取りと，送った命令は，記録に入らない/);
+  has('manual.static', /デモ，ログ，基板の間で替えると，結果は消える．基板を別の基板に替えたときは残る/);
+  has('manual.twopoint', /楕円体から140 mの高さで/);
+  has('manual.demo', /増幅度の値は，実物の目安に合わせていない/);
 });
 test('変えられる項目には，変えるとどうなるかがある', () => {
   const fields = [...UM.SETTINGS.filter((s) => s.type !== 'read').map((s) => `config.${s.key.replace('OUT.', '').replace('.', '_')}`), ...['kind', 'host', 'port', 'mount', 'user', 'password', 'gga', 'device', 'baud', 'path', 'rate', 'loop'].map((x) => `corr.${x}`),

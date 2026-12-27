@@ -55,7 +55,7 @@ test('項目のヘルプ：0.5秒，離れる，押す，Esc，Tab，文がな�
   await tip.waitFor();
   await p.mouse.move(700, 5);
   // Tabで移ったとき
-  await p.focus('[data-help="tool.layout"]');
+  await p.focus('button[data-help="tool.layout"]');
   await p.keyboard.press('Tab');
   await tip.waitFor();
   A.match(await tip.innerText(), /^基線長/);
@@ -74,16 +74,124 @@ test('ヒントを出す：止められる', async () => {
 });
 test('付ける範囲：ツールバー，枠の見出し，表の見出し，段，ステータスバーに番号がある', async () => {
   const lack = await p.evaluate(() => {
-    const out = [], need = '#menu span, #tb button, #tb input, .p > h2, #p-nav tr, #diag tr:not(:first-child), #diag th, .band, #hv > div, #zero, #dial circle[fill="#0050b4"], #dial path[fill="#d04000"], #tree > div, #sb > span, #cmd input, #cmd button, .p > h2 button';
+    const out = [], need = '#menu span, #tb button, #tb input, #tb > span, .p > h2, #p-nav tr, #diag tr:not(:first-child), #diag th, .band, #hv > div, #zero, #dial circle[fill="#0050b4"], #dial path[fill="#d04000"], #tree > div, #sb > span, #cmd input, #cmd button, .p > h2 button';
     for (const n of document.querySelectorAll(need)) if (!/^[a-z]+\.\w+$/i.test(n.dataset.help || '')) out.push(n.outerHTML.slice(0, 80));
     return out;
   });
   A.deepEqual(lack, []);
-  // 違う項目に同じ番号を付けていない．木の行は，知らないメッセージが message.other を共有する
-  const nums = await p.evaluate(() => [...document.querySelectorAll('[data-help]')].filter((n) => !n.closest('#tree') && !n.closest('[hidden]')).map((n) => n.dataset.help));
+  // 違う項目に同じ番号を付けていない．木の行は，知らないメッセージが message.other を共有する．ツールバーの字は，隣の欄と同じ番号
+  A.deepEqual(await p.locator('#tb > span').evaluateAll((a) => a.map((n) => [n.textContent, n.dataset.help])), [['配置', 'tool.layout'], ['基線長', 'tool.base'], ['cm', 'tool.base']]);
+  const nums = await p.evaluate(() => [...document.querySelectorAll('[data-help]')].filter((n) => !n.closest('#tree') && !n.closest('[hidden]') && !n.matches('#tb > span')).map((n) => n.dataset.help));
   await p.locator('#menu span').nth(3).click();
   nums.push(...(await p.locator('.pop [data-help]').evaluateAll((a) => a.map((n) => n.dataset.help))));
   await p.keyboard.press('Escape');
   A.deepEqual(nums.filter((x, i) => nums.indexOf(x) !== i), []);
+});
+/* 出ているヒントの題．なければ '' */
+const title = () => p.evaluate(() => { const t = document.querySelector('#tip'); return t ? t.firstChild.textContent : ''; });
+const at = async (sel, x, y) => { const b = await p.locator(sel).boundingBox(); await p.mouse.move(b.x + (x < 0 ? b.width + x : x), b.y + y); };
+const REAL = require('../../web/help.js');
+test('前のヒントが窓の右の端にあっても，次のヒントは縮まず，項目に重ならない', async () => {
+  await p.evaluate((h) => Object.assign(HELP, h), REAL); // ここから下は，本物の文で見る
+  for (const [w, h] of [[1366, 768], [911, 512]]) {
+    await p.setViewportSize({ width: w, height: h });
+    await sleep(200);
+    await p.mouse.move(700, 5);
+    // 一番右の衛星に乗せて，小さい値のヒントを出す．場所は，衛星配置の図の決まり（中心が真上，外の円が地平線）から
+    const [x, y] = await p.evaluate(() => {
+      const c = document.querySelector('#p-sky canvas').getBoundingClientRect(), R = Math.min(c.height, c.width) / 2 - 14;
+      return [...APP.rx.live('m', APP.t)].map(([, o]) => { const r = (R * (90 - o.el)) / 90, q = (o.az * Math.PI) / 180; return [c.left + c.width / 2 + r * Math.sin(q), c.top + c.height / 2 - r * Math.cos(q)]; }).sort((m, n) => n[0] - m[0])[0];
+    });
+    const small = async () => { await p.mouse.move(700, 5); await p.mouse.move(x, y); await p.locator('#tip').waitFor(); const r = await p.locator('#tip').boundingBox(); A.ok(r.width < 250 && w - r.x < 300, `${w}：小さいヒントが右に出ていない ${JSON.stringify(r)}`); };
+    await small();
+    await p.click('#p-sky h2', { button: 'right' });
+    const row = p.locator('.pop [role^=menuitem]').nth(3);
+    await row.hover();
+    await p.locator('#tip').waitFor();
+    const a = await p.locator('#tip').boundingBox(), b = await row.boundingBox();
+    A.equal(a.width, 300, `${w}`);
+    A.ok(a.x + a.width <= b.x || a.x >= b.x + b.width || a.y + a.height <= b.y || a.y >= b.y + b.height, `${w}：項目に重なる ${JSON.stringify([a, b])}`);
+    await p.keyboard.press('Escape');
+    await p.keyboard.press('Escape');
+    await small();
+    await p.mouse.move(700, 5);
+    await p.hover('[data-help="nav.agcSub"]');
+    await p.locator('#tip').waitFor();
+    A.equal((await p.locator('#tip').boundingBox()).width, 300, `${w}`);
+  }
+  await p.setViewportSize({ width: 1366, height: 768 });
+  await steady();
+});
+test('図の上では，押す，Esc，ホイールで消えたあとも，中で動けばまた出る', async () => {
+  for (const [name, act] of [['押す', async () => { await p.mouse.down(); await p.mouse.up(); }], ['Esc', () => p.keyboard.press('Escape')], ['ホイール', () => p.mouse.wheel(0, 10)]]) {
+    await p.mouse.move(700, 5);
+    await at('#p-series canvas', 100, 20);
+    await p.locator('#tip').waitFor();
+    await act();
+    await sleep(50);
+    A.equal(await p.locator('#tip').count(), 0, `${name}：消える`);
+    await sleep(600);
+    A.equal(await p.locator('#tip').count(), 0, `${name}：動かさなければ出ない`);
+    await at('#p-series canvas', 110, 20);
+    await sleep(200);
+    A.equal(await p.locator('#tip').count(), 0, `${name}：0.5秒待つ`);
+    await p.locator('#tip').waitFor();
+  }
+  await p.mouse.move(700, 5);
+});
+test('乗せた項目が見えなくなったら，ヒントも消える', async () => {
+  await p.hover('[data-help="nav.alt"]');
+  await p.locator('#tip').waitFor();
+  await p.keyboard.press('Control+4'); // 測位の枠のない配置
+  await sleep(200);
+  A.equal(await title(), '');
+  await p.keyboard.press('Control+1');
+  await p.mouse.move(700, 5);
+  await p.keyboard.press('Space');
+  await sleep(200);
+  await p.hover('#s-paused');
+  await p.locator('#tip').waitFor();
+  await p.keyboard.press('Space');
+  await sleep(300);
+  A.equal(await title(), '');
+  await p.mouse.move(700, 5);
+  // 見出しへキーで移り，Enterで最大化
+  await p.focus('#p-message h2');
+  await p.keyboard.press('Tab');
+  await p.keyboard.press('Shift+Tab');
+  await p.locator('#tip').waitFor();
+  await p.keyboard.press('Enter');
+  await sleep(200);
+  A.equal(await title(), '');
+  await p.keyboard.press('Enter');
+  await steady();
+});
+test('時系列：左の目盛りの数字に乗せると，その段の説明', async () => {
+  const { height } = await p.locator('#p-series canvas').boundingBox(), got = [];
+  for (let i = 0; i < 4; i++) {
+    await p.mouse.move(700, 5);
+    await at('#p-series canvas', 30, ((height - 18) * (i + 0.5)) / 4); // 18 px は時間軸
+    await p.locator('#tip').waitFor();
+    got.push(await title());
+  }
+  A.deepEqual(got, ['方位 [°]', 'ピッチ [°]', '基線長 [m]', '受信強度 [dB-Hz]']); // 標準の配置の4段．docs/UI.md
+  await p.mouse.move(700, 5);
+});
+test('メッセージの木：キーで移ったときと選んだとき，選んでいる行のヘルプ．F1でその項目が開く', async () => {
+  await p.evaluate(() => { APP.pick = 'UNIHEADINGA'; });
+  await p.focus('#p-message h2');
+  await p.keyboard.press('Tab');
+  await p.locator('#tip').waitFor();
+  A.equal(await title(), '方位');
+  await p.keyboard.press('ArrowUp');
+  A.equal(await title(), ''); // 前の行のものは，すぐ消える
+  await p.locator('#tip').waitFor();
+  const [name, above, a, b] = await p.evaluate(() => { const row = document.getElementById(`tree-${APP.pick}`), r = row.getBoundingClientRect(), t = document.getElementById('tip').getBoundingClientRect(); return [APP.pick, row.nextElementSibling.id, [r.top, r.bottom], [t.top, t.bottom]]; });
+  A.deepEqual([name, above, await title()], ['FREQJAMSTATUSA', 'tree-UNIHEADINGA', '妨害電波']); // 見えている順の，1つ上
+  A.ok(b[0] <= a[1] + 4 && b[1] >= a[0] - 4, JSON.stringify([a, b])); // 選んだ行の隣
+  await p.keyboard.press('F1');
+  A.equal(await p.evaluate(() => APP.manualAt), 'message.FREQJAMSTATUSA');
+  await p.keyboard.press('Escape');
+  await steady();
 });
 test('画面の中で例外が出ていない', () => A.deepEqual(ui.errors, []));

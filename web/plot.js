@@ -3,10 +3,10 @@
    PLOT.fit(canvas)                     大きさと表示倍率を合わせて消す．{g,w,h} を返す．見えていなければ null．g.dpr は表示倍率，g.px は一番細い線の太さ
    PLOT.text(g, s, x, y, {align,color,size})
    PLOT.rule(g, x1, y1, x2, y2, color)  にじまない縦横の線
-   PLOT.ticks(lo, hi, {least,most,wrap,digits})  目盛り．{lo,hi,step,list:[[値,文字],…]}
+   PLOT.ticks(lo, hi, {least,most,wrap,digits,floor})  目盛り．{lo,hi,step,list:[[値,文字],…]}．floor は，それより下へは広げない値
    PLOT.window(points, from, to)        [[t,値],…] のうち，その間のもの（線がつながるように，前の1点を含む）
    PLOT.trace(g, points, X, Y, {width,jump,steps})  線．nullで切る．jumpを超える段差もつながない
-   PLOT.near(points, t, within)         tに一番近い点の値．離れていれば null
+   PLOT.near(points, t, {within,hole,edge})  tに一番近い点の値．within[ms]より離れていれば null．点の間が hole[ms] 以上あいたところでは，edge[ms] より離れていれば null
    PLOT.AXIS，PLOT.LEFT                 時系列の時間軸の高さと，縦の目盛りの数字の幅
    PLOT.bands(canvas, bands, {t,span,right})  段に分けた時系列．位置の計算に使う {x0,x1,top,height,at(x)} を返す */
 (function (root) {
@@ -45,9 +45,10 @@ function rule(g, x1, y1, x2, y2, color = COLOR.grid) {
 
 /* 目盛り．間隔は1，2，5の並び．角度は360を割り切る数だけ（どこから始まっても同じ目盛りになるように） */
 const ANGLES = [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 30, 45, 90, 180, 360];
-function ticks(lo, hi, { least = 0, most = 3, wrap = null, digits = 2 } = {}) {
+function ticks(lo, hi, { least = 0, most = 3, wrap = null, digits = 2, floor = -Infinity } = {}) {
   if (hi - lo < least) { const mid = (lo + hi) / 2; lo = mid - least / 2; hi = mid + least / 2; }
   if (!(hi > lo)) { lo -= 0.5; hi += 0.5; }
+  if (lo < floor) { hi += floor - lo; lo = floor; }
   const range = hi - lo;
   let step;
   if (wrap) step = ANGLES.find((s) => range / s <= most) || Math.ceil(range / most / 360) * 360;
@@ -71,10 +72,10 @@ function from(points, t) {
   return a;
 }
 const windowed = (points, t0, t1) => points.slice(Math.max(0, from(points, t0) - 1), from(points, t1 + 1e-6));
-function near(points, t, within = 1500) {
-  const i = from(points, t);
+function near(points, t, { within = 1500, hole = 3000, edge = 500 } = {}) {
+  const i = from(points, t), [a, b] = [points[i - 1], points[i]], reach = a && b && b[0] - a[0] >= hole ? edge : within;
   let best = null;
-  for (const p of [points[i - 1], points[i]]) if (p && Math.abs(p[0] - t) <= within && (!best || Math.abs(p[0] - t) < Math.abs(best[0] - t))) best = p;
+  for (const p of [a, b]) if (p && Math.abs(p[0] - t) <= reach && (!best || Math.abs(p[0] - t) < Math.abs(best[0] - t))) best = p;
   return best ? best[1] : null;
 }
 
@@ -105,7 +106,7 @@ function trace(g, points, X, Y, { jump = Infinity, steps = false } = {}) {
 }
 
 const AXIS = 18, LEFT = 52; // 時間軸の高さと，縦の目盛りの数字の幅
-/* bands：[{lines:[{points,color}], digits, least, wrap, names}]．namesがあれば，値を名前の並びとして段にする（解の種類） */
+/* bands：[{lines:[{points,color}], digits, least, floor, wrap, names}]．namesがあれば，値を名前の並びとして段にする（解の種類） */
 function bands(canvas, list, { t, span, right = 92 }) {
   const area = fit(canvas);
   if (!area) return null;

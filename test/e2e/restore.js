@@ -38,11 +38,11 @@ suite(() => {
     await page.locator('#base').fill('48.5');
     await ui.menu('ヘルプ', 'ヒントを出す');
     // 標準の配置：段を変え，枠を1つ閉じる
-    await choose(ui, '#p-series canvas', '水平σ');
+    await choose(ui, '#p-series canvas', '水平 σ');
     await choose(ui, '#p-series canvas', '方位');
     await ui.until('段だけ変えても保存', () => ui.settings()?.layouts?.std?.bands?.length, 4);
     await ui.menu('ウィンドウ', '衛星配置');
-    await ui.until('段', async () => (await look(ui)).bands, ['ピッチ', '基線長', '受信強度', '水平σ']);
+    await ui.until('段', async () => (await look(ui)).bands, ['ピッチ', '基線長', '受信強度', '水平 σ']);
     const std = await look(ui);
     A.ok(!std.panes['p-sky'] && std.panes['p-nav'], Object.keys(std.panes).join());
     // 補正の配置：接続の設定

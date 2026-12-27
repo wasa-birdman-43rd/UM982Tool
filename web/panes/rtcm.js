@@ -2,7 +2,7 @@
 (function () {
 'use strict';
 const { el, text } = APP;
-const COLS = [['num', '番号', 'r', 52], ['title', '内容', '', null], ['period', '周期 [s]', 'r', 64], ['last', '最後に届いた時刻', 'r', 116], ['bad', 'CRCエラー [回]', 'r', 96]];
+const COLS = [['num', '番号', 'r', 52], ['title', '内容', '', null], ['period', '周期 [s]', 'r', 64], ['last', '最後に|届いた時刻', 'r', 116], ['bad', 'CRC|エラー [回]', 'r', 96]]; // | は，狭い枠で見出しを折り返すところ
 const rows = new Map();
 let table, totals;
 
@@ -11,7 +11,7 @@ APP.pane({
   mount(body, head) {
     totals = ['frames', 'rate', 'errors'].map((id) => el('span', { 'data-help': `rtcm.${id}` }));
     head.append(...totals);
-    table = el('table', { id: 'rtcm', class: 'list' }, el('tr', null, COLS.map(([id, title, cls, w]) => el('th', { class: cls || null, style: w ? `width:${w}px` : null, 'data-help': `rtcm.${id}` }, title))));
+    table = el('table', { id: 'rtcm', class: 'list' }, el('tr', null, COLS.map(([id, title, cls, w]) => el('th', { class: cls || null, style: w ? `width:${w}px` : null, 'data-help': `rtcm.${id}` }, APP.folds(title)))));
     body.append(table);
   },
   draw() {

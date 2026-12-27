@@ -2,18 +2,18 @@
 (function () {
 'use strict';
 const { el, text } = APP, { main: M, sub: S } = PLOT.COLOR;
-/* least は，縦の目盛りの最小の幅．細かいゆらぎを大きく見せないため */
+/* least は，縦の目盛りの最小の幅．細かいゆらぎを大きく見せないため．floor は，負にならない値の下の端 */
 const BANDS = {
   hdg: { title: '方位', unit: '°', digits: 1, least: 1, wrap: 360, spread: (v) => STATS.circSd(v) },
   pitch: { title: 'ピッチ', unit: '°', digits: 1, least: 1, spread: (v) => STATS.sd(v) },
-  hs: { title: '方位のσ', unit: '°', digits: 2, least: 0.1 },
-  ps: { title: 'ピッチのσ', unit: '°', digits: 2, least: 0.1 },
-  len: { title: '基線長', unit: 'm', digits: 3, least: 0.01, spread: (v) => STATS.sd(v) },
+  hs: { title: '方位のσ', unit: '°', digits: 2, least: 0.1, floor: 0 },
+  ps: { title: 'ピッチのσ', unit: '°', digits: 2, least: 0.1, floor: 0 },
+  len: { title: '基線長', unit: 'm', digits: 3, least: 0.01, floor: 0, spread: (v) => STATS.sd(v) },
   alt: { title: '標高', unit: 'm', digits: 2, least: 0.05, spread: (v) => STATS.sd(v) },
-  sh: { title: '水平σ', unit: 'm', digits: 3, least: 0.01 },
+  sh: { title: '水平 σ', unit: 'm', digits: 3, least: 0.01, floor: 0 },
   q: { title: '解の種類', unit: '', digits: 0, names: [[0, 'なし'], [6, '推測'], [8, '模擬'], [7, '手入力'], [1, '単独'], [3, 'PPS'], [2, 'DGNSS'], [5, 'Float'], [4, 'Fix']], show: (v) => UM.QUAL[v] },
-  age: { title: '補正の古さ', unit: 's', digits: 1, least: 1 },
-  cn: { title: '受信強度', unit: 'dB-Hz', digits: 0, least: 5, keys: [['cm', M, '主'], ['cs', S, '副']] },
+  age: { title: '補正の古さ', unit: 's', digits: 1, least: 1, floor: 0 },
+  cn: { title: '受信強度', unit: 'dB-Hz', digits: 0, least: 5, floor: 0, keys: [['cm', M, '主'], ['cs', S, '副']] },
 };
 const SPANS = [[30, '30 s'], [60, '60 s'], [120, '2 min'], [300, '5 min'], [600, '10 min']];
 const keysOf = (id) => BANDS[id].keys || [[id, M, '']];
@@ -49,10 +49,11 @@ function build(ids, top, height) {
     return { id, node, values, sigma };
   });
 }
-function look(x) {
-  if (!plot || !seen || x < plot.x0 || x > plot.x1) return { help: 'series.pane' };
+function look(x, y) {
+  if (!plot || !seen || y >= plot.bottom) return { help: 'series.pane' };
+  if (x < plot.x0 || x > plot.x1) return { help: `series.${seen.bands[Math.max(0, plot.top.findLastIndex((v) => y >= v))].id}` }; // 縦の目盛りの数字のところは，その段の説明
   const at = plot.at(x), rows = [];
-  for (const { id, lines } of seen.bands) lines.forEach((l, i) => rows.push([`${BANDS[id].title}${keysOf(id)[i][2] && `　${keysOf(id)[i][2]}`}`, show(id, PLOT.near(l.raw, at))]));
+  for (const { id, lines } of seen.bands) lines.forEach((l, i) => rows.push([`${BANDS[id].title}${keysOf(id)[i][2] && `　${keysOf(id)[i][2]}`}`, show(id, PLOT.near(l.raw, at, { hole: UM.STALE }))]));
   return { title: `${UM.hms(seen.rx.utc(at))}　${((at - seen.t) / 1000).toFixed(1)} s`, rows };
 }
 APP.pane({

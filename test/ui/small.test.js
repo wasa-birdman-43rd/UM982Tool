@@ -9,7 +9,9 @@ window.api = { load: async () => ({ port: { device: 'COM13', id: 'x' } }), save:
 SRC.poller = () => ({ start() {}, stop() {}, async tick() {} });
 APP.boot({ source: src, api }).then(() => { src.feed('ok', 20); src.feed('weak', 10); APP.act('base', 0.5); });`;
 let ui, p;
-before(async () => { ui = await open({ size: [911, 512], scale: 1.5, boot: BOOT }); p = ui.page; await p.locator('#p-nav').waitFor(); await sleep(300); });
+/* 補正データの行．名前と番号は RTCM 3 の一番長いもの */
+const RTCM_ROWS = `RTCM.Monitor.prototype.list = () => [[1005, '基準局の座標', 10, 0], [1077, 'GPS MSM7', 1, 0], [1230, 'GLONASSの符号と搬送波のずれ', 10, 12]].map(([num, title, period, bad]) => ({ num, title, n: 120, bad, period, rate: 1 / period, last: APP.tc - 100 }));`;
+before(async () => { ui = await open({ size: [911, 512], scale: 1.5, boot: BOOT }); p = ui.page; await p.locator('#p-nav').waitFor(); await p.evaluate(RTCM_ROWS); await sleep(300); });
 after(() => ui.close());
 
 /* 見えている部品のうち，切れているものを集める．縦横に送れる枠の中は，送れば見えるので数えない */
@@ -20,13 +22,13 @@ const look = () => p.evaluate(() => {
   for (const s of document.querySelectorAll('.p:not([hidden])')) {
     const body = s.children[1], c = getComputedStyle(body), b = body.getBoundingClientRect();
     if (!/auto/.test(c.overflowY) && body.scrollHeight > body.clientHeight + 1) out.push(`${s.id} 縦に届かない ${body.scrollHeight}/${body.clientHeight}`);
-    if (body.scrollWidth > body.clientWidth + 1 && !(/auto/.test(c.overflowX) && innerWidth < 1000 && /^p-(fields|rtcm)$/.test(s.id))) out.push(`${s.id} 横に切れる ${body.scrollWidth}/${body.clientWidth}`); // 列の多い2つの表は，150%では横に送る
+    if (body.scrollWidth > body.clientWidth + 1) out.push(`${s.id} 横に切れる ${body.scrollWidth}/${body.clientWidth}`);
     for (const n of s.querySelectorAll('th,td,h2 span,button,.band,.band div,.band p,#hv b,#hv span')) {
       if (!seen(n) || n.closest('.roll,#fields') || getComputedStyle(n).display === 'inline') continue;
       if (n.scrollWidth > n.clientWidth + 1 && n.clientWidth) out.push(`${s.id} 字が切れる ${n.textContent}`);
       if (n.matches('.band') && n.scrollHeight > n.clientHeight) out.push(`${s.id} 段の字が切れる ${n.textContent}`);
       const r = n.getBoundingClientRect();
-      if (r.right > b.right + 1 && !n.closest('h2') && !(innerWidth < 1000 && n.closest('#rtcm'))) out.push(`${s.id} 右に切れる ${n.textContent}`);
+      if (r.right > b.right + 1 && !n.closest('h2')) out.push(`${s.id} 右に切れる ${n.textContent}`);
     }
     // 診断と方位は，送らなくても全部見える
     if (/diag|heading/.test(s.id) && body.scrollHeight > body.clientHeight + 1) out.push(`${s.id} 1度に見えない ${body.scrollHeight}/${body.clientHeight}`);
@@ -48,6 +50,84 @@ for (const [w, h, scale] of [[911, 512, '150%'], [1280, 720, '150%'], [1366, 697
     A.deepEqual(bad, {});
   });
 }
+test('どの配置にどの枠を足しても，横に送らずに見える', async () => {
+  for (const [w, h] of [[1440, 860], [1366, 768], [1280, 720], [911, 512]]) { // docs/UI.md の3つと，1366×768の150%
+    await p.setViewportSize({ width: w, height: h });
+    const bad = await p.evaluate(async () => {
+      const out = [], wait = () => new Promise((r) => setTimeout(r, 130)), over = () => [...document.querySelectorAll('.p:not([hidden])')].map((s) => [s.id, s.children[1]]).filter(([, b]) => b.scrollWidth > b.clientWidth + 1).map(([id, b]) => `${id} ${b.scrollWidth}/${b.clientWidth}`);
+      for (const l of ['std', 'head', 'corr', 'conf']) {
+        for (const [id] of APP.titles().filter(([x]) => x !== 'manual')) {
+          APP.act('layout', l);
+          APP.act('layoutReset');
+          if (document.querySelector(`#p-${id}:not([hidden])`)) continue;
+          APP.act('show', id);
+          await wait();
+          const n = document.querySelector(`#p-${id}`).getBoundingClientRect(), list = over();
+          if (list.length) out.push(`${l}＋${id}：${list}`);
+          if (n.width < 200 || n.right > innerWidth) out.push(`${l}＋${id}：幅 ${n.width}`);
+        }
+      }
+      for (const l of ['std', 'head', 'corr', 'conf']) { APP.act('layout', l); APP.act('layoutReset'); }
+      APP.act('layout', 'std');
+      return out;
+    });
+    A.deepEqual(bad, [], `${w}×${h}`);
+  }
+});
+test('枠を足すと，足りない分だけ列が広がる．足した枠を閉じて，初期状態に戻せば，元の幅', async () => {
+  await p.setViewportSize({ width: 1440, height: 860 });
+  await p.keyboard.press('Control+Digit1');
+  await sleep(150);
+  const wide = () => p.evaluate(() => ['message', 'level', 'heading'].map((id) => document.getElementById(`p-${id}`).getBoundingClientRect().width));
+  A.deepEqual(await wide(), [264, 824, 336]);
+  await p.evaluate(() => APP.act('show', 'config'));
+  await sleep(150);
+  // 設定の枠に要る幅は392（枠線2，表374，縦のスクロールバー14と，端数2）．足りない128は，中央から
+  A.deepEqual(await wide(), [392, 696, 336]);
+  await p.evaluate(() => { APP.act('pane', 'config'); APP.act('layoutReset'); });
+  await sleep(150);
+  A.deepEqual(await wide(), [264, 824, 336]);
+});
+test('RTCM：狭い枠でも，5つの列が全部見える．見出しも切れない', async () => {
+  await p.setViewportSize({ width: 911, height: 512 });
+  for (const [l, id] of [['corr', 'rtcm'], ['std', 'rtcm'], ['conf', 'rtcm']]) { // conf では，いちばん狭い（240 px台）
+    const got = await p.evaluate(async ([l, id]) => {
+      APP.act('layout', l);
+      APP.act('show', id);
+      await new Promise((r) => setTimeout(r, 300));
+      const t = document.querySelector('#rtcm'), b = t.parentElement.getBoundingClientRect(), all = [...t.querySelectorAll('th,td')];
+      const out = { head: [...t.querySelectorAll('th')].map((n) => n.textContent), rows: [...t.rows].slice(1).map((r) => r.cells.length), cut: all.filter((n) => { const r = n.getBoundingClientRect(); return r.right > b.right + 1 || n.scrollWidth > n.clientWidth + 1; }).map((n) => n.textContent) };
+      APP.act('layoutReset');
+      return out;
+    }, [l, id]);
+    A.deepEqual(got, { head: ['番号', '内容', '周期 [s]', '最後に届いた時刻', 'CRCエラー [回]'], rows: [5, 5, 5], cut: [] }, l);
+  }
+});
+test('小さい方位計：針が，どの向きでも方位の字に重ならない', async () => {
+  for (const [w, h] of [[911, 512], [1280, 720], [1366, 768], [1440, 860]]) {
+    await p.setViewportSize({ width: w, height: h });
+    await p.keyboard.press('Control+Digit1');
+    await sleep(300);
+    const hit = await p.evaluate(() => {
+      const dial = document.querySelector('#dial'), needle = dial.querySelectorAll('g')[1], arrow = needle.querySelector('path[fill]'), texts = [...dial.querySelectorAll('text')].map((n) => [n.textContent, n.getBBox()]), keep = needle.getAttribute('transform'), out = [];
+      const box = dial.getBoundingClientRect(), root = dial.createSVGPoint();
+      for (let a = 0; a < 360; a++) {
+        needle.setAttribute('transform', `rotate(${a} ${needle.center})`);
+        const m = dial.getScreenCTM().inverse().multiply(arrow.getScreenCTM());
+        for (let s = 0; s <= arrow.getTotalLength(); s += 0.5) { // 矢の輪郭
+          const q = arrow.getPointAtLength(s);
+          Object.assign(root, { x: q.x, y: q.y });
+          const { x, y } = root.matrixTransform(m);
+          for (const [name, b] of texts) if (x > b.x && x < b.x + b.width && y > b.y + 3 && y < b.y + b.height - 3 && !out.includes(name)) out.push(name); // 字の箱は，上下に3 pxほど余る
+        }
+      }
+      needle.setAttribute('transform', keep);
+      for (const [name, b] of texts) if (b.x < 0 || b.y < -3 || b.x + b.width > box.width || b.y + b.height > box.height + 3) out.push(`図の外 ${name}`);
+      return out;
+    });
+    A.deepEqual(hit, [], `${w}×${h}`);
+  }
+});
 test('1366×697：標準の全部の枠が，送らずに見える', async () => {
   await p.setViewportSize({ width: 1366, height: 697 });
   await p.keyboard.press('Control+Digit1');

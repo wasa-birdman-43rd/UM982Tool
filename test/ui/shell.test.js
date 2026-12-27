@@ -152,6 +152,7 @@ test('確認：既定は「やめる」．EnterでもEscでも送らない', asy
   for (const [name, text] of [['初期化', '保存した設定と衛星の情報をすべて消し，再起動する．通信速度は115200に戻る'], ['再起動', '再起動する．保存していない設定と，記憶した衛星の情報が消える'], ['基板に保存', '今の設定を基板に保存する．前に保存した内容は上書きされる']]) {
     await ask(name);
     A.equal(await p.locator('#ask p').textContent(), text);
+    A.equal(await p.locator('#ask p').evaluate((n) => { const r = document.createRange(); r.selectNodeContents(n); return new Set([...r.getClientRects()].map((b) => b.top)).size; }), 1, `${name}：1行`); // docs/UI.md
     A.equal(await p.evaluate(() => document.activeElement.textContent), 'やめる');
     await p.keyboard.press(name === '再起動' ? 'Escape' : 'Enter');
     A.equal(await p.locator('#ask').count(), 0);

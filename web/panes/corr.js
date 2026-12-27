@@ -16,7 +16,7 @@ const FIELDS = [
 const START = { kind: 'ntrip', host: '', port: 2101, mount: '', user: '', gga: 0, device: '', baud: 115200, path: '', rate: 500, loop: false };
 const STATE = { closed: '未接続', connecting: '接続中', open: '受信中', lost: '切断' };
 const STAGES = [['caster', '配信局', 'B/s'], ['pc', 'PC', '枠'], ['um982', 'UM982', 'B'], ['fix', '解', '機']];
-const LIST = [['mount', 'マウントポイント', '', 112], ['dist', '距離 [km]', 'r', 68], ['format', '形式', '', 76], ['nav', '衛星系', '', 150], ['name', '名前', '', null]];
+const LIST = [['mount', 'マウントポイント', '', 112], ['dist', '距離 [km]', 'r', 68], ['format', '形式', '', 76], ['nav', '衛星系', '', 150], ['name', '名前', '', null]]; // 狭い枠では，1つの基準局を2行に書く（style.css）
 const WHOLE = 1029; // バイト．RTCMの枠の最大．これを超えて届いても枠が1つも読めなければ，RTCMではない
 const set = { ...START }, inputs = {}, lines = {}, stages = {};
 let body, table, error, away, caption, roll, box, open, listing, password = '', found = null, fetching = false, picked = [];
@@ -74,25 +74,28 @@ function missing() {
 
 /* ---- 配信局の一覧 ---- */
 async function fetchList() {
-  if (fetching || !APP.api) return;
-  if (set.kind !== 'ntrip' && APP.corr.state !== 'closed') { APP.say('配信局の一覧　接続中'); return; }
+  if (fetching || !APP.can('corrList')) return;
   if (set.kind !== 'ntrip') put('kind', 'ntrip');
   if (!set.host || !set.port) { APP.say(`${set.host ? 'ポート番号' : '配信局'}なし`); focus(set.host ? 'port' : 'host'); return; }
   fetching = true;
   found = null;
   drawList();
+  reveal();
   const { host, port, user } = set, r = await APP.call('corr_list', { kind: 'ntrip', host, port, mount: '', user, password, gga: 0 });
   fetching = false;
   found = { rows: r.ok && Array.isArray(r.list) ? r.list : [], error: r.error || '', host };
   drawList();
+  reveal();
 }
+/* 低い枠では，一覧は下に隠れる．題が一番上に来るまで送る */
+function reveal() { body.scrollTop = caption.offsetTop; }
 function drawList() {
   const g = APP.rx.fresh(APP.rx.gga, APP.t), rows = found ? found.rows.map((m) => ({ ...m, dist: g && m.lat != null && m.lon != null ? RTCM.distance({ lat: m.lat, lon: m.lon }, g.lat, g.lon) : null })) : [];
   rows.sort((a, b) => (a.dist ?? Infinity) - (b.dist ?? Infinity) || (a.mount < b.mount ? -1 : 1));
   text(caption, fetching ? '配信局の一覧　取得中' : !found ? '配信局の一覧　—' : `配信局の一覧　${found.host}　${rows.length} 件${found.error ? `　${found.error}` : ''}`);
   caption.classList.toggle('bad', !!found && !!found.error);
   picked = rows.map((m) => {
-    const tr = el('tr', { onclick: () => { if (inputs.mount.disabled) return; inputs.mount.value = m.mount; put('mount', m.mount); } }, LIST.map(([id, , cls]) => el('td', { class: cls || null }, id === 'dist' ? num(m.dist == null ? null : m.dist / 1000, 1) : m[id] || '—')));
+    const tr = el('tr', { onclick: () => { if (inputs.mount.disabled) return; inputs.mount.value = m.mount; put('mount', m.mount); } }, LIST.map(([id, , cls]) => el('td', { class: cls || null }, id === 'dist' ? num(m.dist == null ? null : m.dist / 1000, 1) : APP.folds((m[id] || '—').replaceAll('+', '+|')))));
     return { tr, mount: m.mount };
   });
   box.replaceChildren(...picked.map((p) => p.tr));
@@ -119,7 +122,7 @@ function update() {
   text(inputs.device, set.device || '—');
   if (set.kind === 'file') inputs.path.scrollLeft = 1e4; // 長い場所は，終わりのファイル名を見せる
   text(open, on ? '切断' : '接続');
-  for (const [b, off] of [[open, !APP.can('corr')], [listing, !APP.api || fetching || (on && set.kind !== 'ntrip')], [away, !APP.api || on]]) if (b.disabled !== off) b.disabled = off;
+  for (const [b, off] of [[open, !APP.can('corr')], [listing, fetching || !APP.can('corrList')], [away, !APP.api || on]]) if (b.disabled !== off) b.disabled = off;
   for (const p of picked) p.tr.classList.toggle('sel', p.mount === set.mount);
 }
 function stage(id, state, amount, age, cls = '') {
@@ -170,9 +173,11 @@ APP.pane({
     stage('fix', g ? UM.QUAL[g.q] || '—' : '—', g && g.n, g && g.age, g ? '' : 'O');
     const far = g ? RTCM.distance(mon.station, g.lat, g.lon) : null;
     text(stages.far, num(far == null ? null : far / 1000, 2));
-    text(error, stuck && corr.error === '未接続' ? '基板：未接続' : corr.error); // 送り先の返事．そのままでは，配信局のことと紛れる
-    error.hidden = !corr.error;
+    const why = stuck && corr.error === '未接続' ? '基板：未接続' : corr.error, fresh = !!why && (error.hidden || error.textContent !== why); // 送り先の返事は，そのままでは，配信局のことと紛れる
+    text(error, why);
+    error.hidden = !why;
     update();
+    if (fresh) error.scrollIntoView({ block: 'nearest' }); // 低い枠では，下に隠れている
   },
 });
 })();

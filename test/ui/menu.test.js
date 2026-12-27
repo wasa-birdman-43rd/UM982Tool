@@ -55,9 +55,13 @@ async function common(p, t) { // 受信元によらない項目
   await press('補正データ', '受け取り方');
   await until('補正データの枠', async () => (await shown()).includes('補正データ'));
   A.equal(await p.evaluate(() => document.activeElement.closest('[data-help]').dataset.help), 'corr.kind');
-  await press('ヘルプ', '使い方');
-  A.deepEqual(await shown(), ['使い方']);
-  await p.keyboard.press('Escape');
+  const before = await shown();
+  for (const close of [() => p.keyboard.press('Escape'), () => p.locator('#p-manual h2').getByRole('button', { name: '閉じる' }).click()]) { // キーを知らなくても，見出しのボタンで閉じられる
+    await press('ヘルプ', '使い方');
+    A.deepEqual(await shown(), ['使い方']);
+    await close();
+    A.deepEqual(await shown(), before);
+  }
   const hints = () => p.evaluate(() => APP.set.hints);
   await press('ヘルプ', 'ヒントを出す');
   A.equal(await hints(), false);
@@ -66,6 +70,28 @@ async function common(p, t) { // 受信元によらない項目
 }
 
 describe('メニュー', { concurrency: true }, () => { // 別々の窓なので，並べて動かす
+test('ポートを選ばずに接続を押す：あれば一覧を開き，なければ「ポートなし」', async () => {
+  const ui = await open({ size: [1366, 768], boot: `${API} APP.boot({ api }).then(() => { window.done = true; });` }), p = ui.page, { until, said } = tools(p), rows = () => p.locator('.pop [role^=menuitem] span').allTextContents();
+  try {
+    await p.waitForFunction(() => window.done);
+    await p.locator('[data-help="tool.connect"]').click();
+    await until('知らせ', async () => (await said()) === 'ポート未選択');
+    A.deepEqual(await rows(), ['COM3　CH340', 'デモ']);
+    await p.locator('.pop').getByText('COM3　CH340').click();
+    await until('選んだポート', async () => (await p.locator('#port').textContent()) === 'COM3　CH340');
+    A.equal(await p.evaluate(() => APP.link.state), 'closed'); // 選んだだけでは，つながらない
+    A.deepEqual(ui.errors, []);
+  } finally { await ui.close(); }
+  const none = await open({ size: [1366, 768], boot: `${API} api.ports = async () => []; APP.boot({ api }).then(() => { window.done = true; });` });
+  try {
+    await none.page.waitForFunction(() => window.done);
+    await none.page.keyboard.press('F2');
+    const t = tools(none.page);
+    await t.until('知らせ', async () => (await t.said()) === 'ポートなし');
+    A.equal(await none.page.locator('.pop').count(), 0);
+    A.deepEqual(none.errors, []);
+  } finally { await none.close(); }
+});
 test('シリアル：全部の項目が働く', async () => {
   const ui = await open({ size: [1366, 768], boot: SERIAL }), p = ui.page, t = tools(p), { until, names, press, calls, sent, said } = t;
   try {

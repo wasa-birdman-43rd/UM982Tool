@@ -2,7 +2,7 @@
 (function () {
 'use strict';
 const { el, text, num } = APP;
-const COLS = [['item', '項目', '', 52], ['mean', '平均', 'r', null], ['sd', 'σ', 'r', 56], ['max', '最大の偏り', 'r', 72], ['unit', '単位', '', 36], ['count', '点数', 'r', 46], ['miss', '欠落', 'r', 40]];
+const COLS = [['item', '項目', '', 52], ['mean', '平均', 'r', null], ['sd', 'σ', 'r', 56], ['max', '最大の|偏り', 'r', 72], ['unit', '単位', '', 36], ['count', '点数', 'r', 46], ['miss', '欠落', 'r', 40]];
 let test, from = '', begun = false, early = false, seen = 0, at = -Infinity, result = null, table, dur, buttons, rows = [], place = [];
 
 const time = (s) => `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(Math.floor(s) % 60).padStart(2, '0')}`;
@@ -35,7 +35,7 @@ APP.pane({
     const b = (id, label, run) => el('button', { class: 'btn', 'data-help': `static.${id}`, onclick: run }, label);
     buttons = [b('start', '開始', start), b('stop', '停止', stop), b('csv', 'CSVで書き出す', () => APP.saveCsv('static_', STATS.staticCsv(result, from)))];
     dur = el('b');
-    table = el('table', { id: 'static', class: 'fix' }, el('tr', null, COLS.map(([id, title, cls, w]) => el('th', { class: cls || null, style: w ? `width:${w}px` : null, 'data-help': `static.${id}` }, title))));
+    table = el('table', { id: 'static', class: 'fix' }, el('tr', null, COLS.map(([id, title, cls, w]) => el('th', { class: cls || null, style: w ? `width:${w}px` : null, 'data-help': `static.${id}` }, APP.folds(title)))));
     place = ['緯度', '経度'].map(() => el('td', { class: 'r' }));
     body.append(el('div', { class: 'bar' }, buttons[0], buttons[1], el('span', { 'data-help': 'static.dur' }, '経過時間', dur), el('i'), buttons[2]), table,
       el('table', { class: 'fix' }, ['緯度', '経度'].map((name, i) => el('tr', { 'data-help': `static.${['lat', 'lon'][i]}` }, el('th', { style: 'width:84px' }, `平均${name}`), place[i], el('td', { style: 'width:122px' }, '°')))));

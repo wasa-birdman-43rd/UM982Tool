@@ -484,6 +484,9 @@ test('診断：つながっていても，補正データが来ていない間�
   A.deepEqual(at({state:'open',bytes:900,rate:0}),none); // 途中で止まった
   A.deepEqual(at({state:'open',bytes:900,rate:180}),unused);
   A.deepEqual(at({state:'open'}),unused);
+  // 処置：位置を送る間隔があるのは，NTRIPだけ
+  const fix=(kind)=>U.diagnose(r,{now:1000,state:'open',corr:{state:'open',kind,bytes:0,rate:0}})[5].fix;
+  A.deepEqual(['ntrip','serial','file'].map(fix),['補正データの接続先，位置の送信間隔','補正データの接続先','補正データの接続先']);
 });
 
 /* ======== 角度と位置 ======== */
