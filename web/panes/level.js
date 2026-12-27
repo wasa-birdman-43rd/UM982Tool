@@ -21,8 +21,10 @@ APP.pane({
   },
   draw(rx, t) {
     const A = new Map(rx.live('m', t)), B = new Map(rx.live('s', t));
-    text(main, `主 ${A.size}`);
-    text(sub, `副 ${B.size}`);
+    // 0機と，衛星の行が来ていないことを区別する
+    const heard = (re) => Object.keys(rx.msgs).some((k) => re.test(k) && t - rx.msgs[k].last < 4000);
+    text(main, `主 ${A.size || heard(/GSV$/) ? A.size : '—'}`);
+    text(sub, `副 ${B.size || heard(/GSVH$/) ? B.size : '—'}`);
     const area = PLOT.fit(canvas);
     if (!area) return;
     const { g, w, h } = area, x0 = 30, base = h - 34, y = (v) => base - (Math.min(v, MAX) / MAX) * (base - 20);

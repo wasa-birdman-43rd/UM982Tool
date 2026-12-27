@@ -7,6 +7,7 @@
    PLOT.window(points, from, to)        [[t,値],…] のうち，その間のもの（線がつながるように，前の1点を含む）
    PLOT.trace(g, points, X, Y, {width,jump,steps})  線．nullで切る．jumpを超える段差もつながない
    PLOT.near(points, t, within)         tに一番近い点の値．離れていれば null
+   PLOT.AXIS                            時系列の時間軸の高さ
    PLOT.bands(canvas, bands, {t,span,right})  段に分けた時系列．位置の計算に使う {x0,x1,top,height,at(x)} を返す */
 (function (root) {
 'use strict';
@@ -105,26 +106,25 @@ function bands(canvas, list, { t, span, right = 92 }) {
   if (!area) return null;
   const { g, w, h } = area, x0 = 52, x1 = Math.max(x0 + 40, w - right), bottom = h - AXIS;
   const X = (at) => x1 - ((t - at) / span) * (x1 - x0), height = bottom / list.length, top = [];
-  const unit = span > 120e3 ? 60e3 : 1e3;
-  for (let i = 0; i <= 6; i++) {
+  const unit = span > 120e3 ? 60e3 : 1e3, every = x1 - x0 < 240 ? (x1 - x0 < 130 ? 3 : 2) : 1; // 狭いときは，数字が重ならないように間引く
+  for (let i = 0; i <= 6; i += every) {
     const x = x0 + ((x1 - x0) * i) / 6, v = -(span * (6 - i)) / 6 / unit;
     rule(g, x, 0, x, bottom);
     text(g, i < 6 ? String(+v.toFixed(1)) : unit === 1e3 ? '0 s' : '0 min', x, h - 5, { align: i ? 'center' : 'left', color: COLOR.gray, size: 11 });
   }
   list.forEach((band, i) => {
-    const y0 = Math.round(i * height), values = band.lines.flatMap((l) => l.points.map((p) => p[1])).filter((v) => v != null);
+    const y0 = Math.round(i * height), seen = band.names && new Set(); // 1万点を超えるので，配列を作り直さずに調べる
+    let lo = Infinity, hi = -Infinity;
+    for (const { points } of band.lines) for (const p of points) { const v = p[1]; if (v == null) continue; if (v < lo) lo = v; if (v > hi) hi = v; if (seen) seen.add(v); }
     top.push(y0);
     if (i) rule(g, 0, y0, w, y0, COLOR.line);
-    if (!values.length) return;
-    let lo = Infinity, hi = -Infinity, rank = (v) => v, axis;
+    if (lo > hi) return;
+    let rank = (v) => v, axis;
     if (band.names) {
-      const order = band.names.map(([v]) => v), used = order.filter((v) => values.includes(v));
+      const order = band.names.map(([v]) => v), used = order.filter((v) => seen.has(v));
       rank = (v) => used.indexOf(v);
       axis = { lo: used.length > 1 ? 0 : -1, hi: used.length > 1 ? used.length - 1 : 1, list: used.map((v, k) => [k, band.names.find(([x]) => x === v)[1]]) };
-    } else {
-      for (const v of values) { if (v < lo) lo = v; if (v > hi) hi = v; }
-      axis = ticks(lo, hi, { ...band, most: height > 56 ? 3 : height > 34 ? 2 : 1 });
-    }
+    } else axis = ticks(lo, hi, { ...band, most: height > 56 ? 3 : height > 34 ? 2 : 1 });
     const pad = Math.min(8, height / 5), Y = (v) => y0 + pad + ((axis.hi - v) / (axis.hi - axis.lo)) * (height - 2 * pad);
     let above = Infinity; // 低い段では，数字が重ならないように間引く
     for (const [v, label] of axis.list) {
@@ -148,6 +148,6 @@ function bands(canvas, list, { t, span, right = 92 }) {
   return { x0, x1, top, height, bottom, at: (x) => t - ((x1 - x) / (x1 - x0)) * span };
 }
 
-const api = { COLOR, fit, text, rule, ticks, window: windowed, near, trace, bands };
+const api = { COLOR, AXIS, fit, text, rule, ticks, window: windowed, near, trace, bands };
 if (typeof module !== 'undefined') module.exports = api; else root.PLOT = api;
 })(this);

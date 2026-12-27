@@ -44,15 +44,16 @@ function restore() {
   for (const id of ['host', 'port', 'mount', 'user', 'path', 'rate']) inputs[id].value = String(set[id] || '');
   changed(false);
 }
-function field([id, title, , , type]) {
+function field([id, title, unit, , type]) {
   const attrs = { 'aria-label': title };
-  if (Array.isArray(type)) return el('button', { class: 'pick', 'aria-haspopup': 'menu', ...attrs, onclick: () => APP.popup(type.map(([v, name]) => ({ label: name, check: set[id] === v, run: () => put(id, v) })), inputs[id]) });
+  if (Array.isArray(type)) return el('button', { class: unit ? 'pick r' : 'pick', 'aria-haspopup': 'menu', ...attrs, onclick: () => APP.popup(type.map(([v, name]) => ({ label: name, check: set[id] === v, run: () => put(id, v) })), inputs[id]) });
   if (type === 'port') return el('button', { class: 'pick', 'aria-haspopup': 'menu', ...attrs, onclick: ports });
   const input = el('input', { ...attrs, type: type === 'password' ? 'password' : 'text', class: type === 'number' ? 'r' : null, inputmode: type === 'number' ? 'numeric' : null, readonly: type === 'path', autocomplete: type === 'password' ? 'new-password' : 'off', spellcheck: 'false', maxlength: 200,
     oninput: () => {
       if (type === 'password') { password = input.value; changed(false); return; }
-      const s = input.value.normalize('NFKC').trim(), v = +s, good = type !== 'number' || (s && Number.isInteger(v) && v > 0 && v <= (id === 'port' ? 65535 : 1e6));
+      const s = input.value.normalize('NFKC').trim(), v = +s, most = id === 'port' ? 65535 : 1000000, good = type !== 'number' || (s && Number.isInteger(v) && v > 0 && v <= most);
       input.classList.toggle('bad', !good && !!s);
+      if (type === 'number') APP.limit(title, !good && s && `1〜${most}`);
       put(id, type !== 'number' ? s : good ? v : 0);
     } });
   return input;
@@ -119,7 +120,7 @@ function stage(id, state, amount, age, cls = '') {
   if (tr.className !== cls) tr.className = cls;
 }
 APP.pane({
-  id: 'corr', title: '補正データ', min: 380,
+  id: 'corr', title: '補正データ',
   mount(node) {
     body = node;
     open = el('button', { class: 'btn', 'data-help': 'corr.open', onclick: () => APP.act('corr') }, '接続');

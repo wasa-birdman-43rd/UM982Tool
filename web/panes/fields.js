@@ -28,7 +28,7 @@ APP.pane({
     title = el('span', { class: 'mono', 'data-help': 'fields.name' });
     age = el('span', { 'data-help': 'fields.age' });
     head.append(title, age);
-    table = el('table', { id: 'fields', class: 'list' }, el('tr', null, el('th', { class: 'r', style: 'width:44px', 'data-help': 'fields.number' }, '番号'), el('th', { style: 'width:160px', 'data-help': 'fields.item' }, '項目'), el('th', { class: 'r', style: 'width:240px', 'data-help': 'fields.value' }, '値'), el('th', { 'data-help': 'fields.unit' }, '単位')));
+    table = el('table', { id: 'fields', class: 'list' }, el('tr', null, el('th', { class: 'r', 'data-help': 'fields.number' }, '番号'), el('th', { 'data-help': 'fields.item' }, '項目'), el('th', { class: 'r', 'data-help': 'fields.value' }, '値'), el('th', { 'data-help': 'fields.unit' }, '単位')));
     body.append(table);
   },
   draw(rx, t) {

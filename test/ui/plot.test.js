@@ -55,3 +55,21 @@ test('trace：点が多くても，1画素の列あたり数点．山と谷は�
   const y = g.ops.map((o) => o[2]);
   A.deepEqual([Math.max(...y), Math.min(...y)], [99, -99]);
 });
+/* 書いた文字と位置を記録するだけのcanvas */
+function paper(w, h) {
+  const texts = [], g = { texts, fillText: (s, x, y) => texts.push({ s, x, y, align: g.textAlign }) };
+  for (const f of ['setTransform', 'clearRect', 'fillRect', 'save', 'restore', 'beginPath', 'rect', 'clip', 'moveTo', 'lineTo', 'stroke']) g[f] = () => {};
+  return { clientWidth: w, clientHeight: h, width: 0, height: 0, getContext: () => g, texts };
+}
+test('時間軸：幅が狭くても，数字が重ならない．両端は残る', () => {
+  for (const [w, span] of [[260, 60e3], [330, 60e3], [260, 600e3], [820, 60e3], [260, 30e3]]) {
+    const c = paper(w, 200);
+    PLOT.bands(c, [{ lines: [{ points: [[0, 1], [1000, 2]], color: '#000' }], digits: 1, least: 1 }], { t: 1000, span });
+    // 数字の幅は，11 pxの字で1文字およそ6.5 px
+    const axis = c.texts.filter((o) => o.y > 190).map((o) => { const n = o.s.length * 6.5; return [o.align === 'left' ? o.x : o.x - n / 2, o.align === 'left' ? o.x + n : o.x + n / 2, o.s]; }).sort((a, b) => a[0] - b[0]);
+    A.ok(axis.length >= 3, `${w} ${axis.length}`);
+    axis.slice(1).forEach((o, i) => A.ok(o[0] > axis[i][1] + 2, `${w}：${axis[i][2]} と ${o[2]}`));
+    A.equal(axis[0][2], span === 60e3 ? '-60' : span === 30e3 ? '-30' : '-10');
+    A.match(axis.at(-1)[2], /^0 /);
+  }
+});

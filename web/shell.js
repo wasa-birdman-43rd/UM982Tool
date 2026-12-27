@@ -10,7 +10,7 @@
      ヘルプ     manual(番号) hints about console
 
    枠を作るときに使うもの（担当Eの中だけ）
-     APP.pane の mount(el, head)  headは見出しの右側．min は，窓が小さいときに先に縮めない高さ
+     APP.pane の mount(el, head)  headは見出しの右側
      APP.el(tag, 属性, …中身)  APP.svg(tag, 属性, …中身)
      APP.popup(項目, 場所の要素か{x,y})  項目は {label,key,help,check,off,run} か null（区切り）
      APP.can(name)     その操作が今できるか
@@ -24,6 +24,7 @@
      APP.call(名前, …引数)  Pythonの関数．例外も {ok:false,error} にする
      APP.order(題, 命令)  APP.run で送り，結果をステータスバーに出す
      APP.num(値, 小数の桁)  nullなら —
+     APP.limit(項目, 範囲)  入れた値が範囲外だと知らせる．範囲が空なら，その知らせを消す
      APP.clock(t)      補正データの時計の t を，PCの時計の時刻（UTC）の文字にする
      APP.rich(文)      バッククォートの中を等幅にした要素の並び
      APP.titles()      枠の [id, 題] の並び
@@ -47,13 +48,17 @@ const LAYOUTS = {
     panes: [[['diag', 190], ['nav', 582]], [['series', 600], ['console', 172]], [['heading', 262], ['static', 510]]] },
   corr: { name: '補正', cols: [336, 752, 336], bands: ['q', 'age', 'sh'],
     panes: [[['corr', 582], ['diag', 190]], [['series', 300], ['rtcm', 296], ['console', 172]], [['scatter', 502], ['nav', 270]]] },
-  conf: { name: '設定', cols: [480, 680, 264], bands: ['hdg', 'pitch', 'len', 'cn'],
+  conf: { name: '設定', cols: [500, 660, 264], bands: ['hdg', 'pitch', 'len', 'cn'],
     panes: [[['config', 776]], [['fields', 600], ['console', 172]], [['message', 582], ['diag', 190]]] },
 };
 const HOME = { corr: 0, config: 0, scatter: 2 }; // 配置にない枠を出す列．ほかは中央
-/* 縮めてよい下限と，余りを受け取る割合 */
-const LOW = { level: 150, series: 250, console: 110, heading: 214, sky: 130, nav: 269, diag: 190, message: 150 };
-const GROW = { diag: 0, nav: 0, console: 0, level: 0.25 };
+/* 高さ．まず左の値まで縮め，まだ足りなければ右の値まで縮める（右は，中を縦に送って見る枠と，小さくしても読める図） */
+const LOW = { level: [150, 110], series: [250, 186], console: [110, 78], heading: [214, 214], sky: [122, 122], nav: [269, 60], diag: [190, 190], message: [150, 80],
+  scatter: [330, 256], corr: [380, 120], rtcm: [120, 80], static: [221, 120], twopoint: [220, 120], config: [150, 120], fields: [120, 80] };
+/* 横に欠けない幅 */
+const WIDE = { message: 190, diag: 250, nav: 230, heading: 240, sky: 200, static: 376, scatter: 230, corr: 306, config: 392, level: 460, series: 460, console: 460, rtcm: 460, fields: 460, twopoint: 460 };
+const MIDDLE = 240; // 中央の列は，左右の列がWIDEまで縮んでも足りないときに，ここまで縮める
+const GROW = { diag: 0, nav: 0, console: 0, level: 0.25 }; // 余りを受け取る割合
 const GAP = 4, PAD = 4, HARD = 44;
 
 const events = {}, panes = new Map(), settings = { version: 1, port: null, baud: 'auto', base: null, hints: true, layout: 'std', layouts: {}, corr: {} };
@@ -175,6 +180,7 @@ let opens = null; // poll() で最後に見た，開いた回数
 const live = () => APP.src && APP.link.state === 'open';
 const canSend = () => live() && APP.link.kind !== 'log';
 const isLog = () => !!APP.src && APP.link.kind === 'log';
+const playing = () => isLog() && APP.src.state.playing && !APP.src.state.ended;
 
 /* 値の出どころ．ログは名前まで，基板は擬似かどうかまで見る（つなぎ直しでポートの名前は変わることがある） */
 let origin = null;
@@ -384,12 +390,12 @@ const ACTS = {
   connect: { label: () => (closed() ? '接続' : '切断'), key: 'F2', run: toggleLink },
   port: { can: () => !!APP.api && closed(), run: (p) => { port = p; if (!p.demo) { settings.port = { device: p.device, id: p.id }; APP.save(); } } },
   baud: { can: () => !!APP.api && closed(), run: (v) => { settings.baud = v; APP.save(); } },
-  base: { run: (m) => { APP.base = settings.base = m; dirty = true; APP.save(); } },
-  pause: { can: () => !!APP.src, run: () => { if (isLog()) APP.src.state.playing ? APP.src.pause() : resume(); else freeze(!APP.frozen); } },
+  base: { run: (m) => { APP.base = settings.base = m; if (tools.base !== document.activeElement) tools.base.value = showBase(); dirty = true; APP.save(); } },
+  pause: { can: () => !!APP.src, run: () => { if (isLog()) playing() ? APP.src.pause() : resume(); else freeze(!APP.frozen); } },
   play: { can: () => !!APP.src, run: () => { if (isLog()) resume(); else freeze(false); } },
   step: { can: isLog, run: () => { APP.src.pause(); APP.src.step(); } },
   speed: { can: isLog, check: (n) => isLog() && APP.src.speed === n, run: (n) => { APP.src.speed = n; } },
-  seek: { can: isLog, run: (r) => { wipe(); APP.src.seek(r); } },
+  seek: { can: isLog, run: rewind },
   scene: { can: () => !!APP.src && !!APP.src.machine, check: (s) => !!APP.src && !!APP.src.machine && APP.src.machine.scn === s, run: (s) => { APP.src.machine.scn = s; } },
 
   basic: { label: '基本の出力を始める', key: 'F5', can: canSend, run: () => order('基本の出力', [...UM.BASIC, ...UM.READ]) },
@@ -421,7 +427,9 @@ const ACTS = {
 const label = (a) => (typeof a.label === 'function' ? a.label() : a.label);
 APP.can = (name, ...args) => { const a = ACTS[name]; return !!a && (!a.can || !!a.can(...args)); };
 APP.act = (name, ...args) => (APP.can(name, ...args) ? ACTS[name].run(...args) : undefined);
-function resume() { if (APP.src.state.ended) { wipe(); APP.src.seek(0); } APP.src.resume(); }
+function resume() { if (APP.src.state.ended) rewind(0); APP.src.resume(); }
+/* ログの位置を移す．移した先の最初の行を待つ間は，つないだ直後と同じ扱い */
+function rewind(at) { wipe(); first = true; APP.link.since = APP.t; APP.src.seek(at); }
 
 /* 表示の一時停止．止めた時点の写しを持ち，枠の大きさを変えたときは写しから描き直す */
 let frozenAt = null;
@@ -544,8 +552,9 @@ const portName = (p) => (!p ? '—' : p.demo ? 'デモ' : [p.device, String(p.na
 function buildTools() {
   const line = () => el('i');
   const base = tools.base = el('input', { class: 'fd', id: 'base', 'aria-label': '基線長 cm', inputmode: 'decimal', maxlength: 8, 'data-help': 'tool.base', oninput: () => {
-    const s = base.value.normalize('NFKC').trim(), v = +s, good = s === '' || (v > 0 && v <= 10000);
+    const s = base.value.normalize('NFKC').trim(), v = +s, good = s === '' || (v >= 0.1 && v <= 10000);
     flag(base, 'bad', !good);
+    APP.limit('基線長', !good && '0.1〜10000 cm');
     APP.act('base', s && good ? Math.round(v * 1e3) / 1e5 : null);
   }, onkeydown: (e) => { if (e.key === 'Enter') base.blur(); }, onblur: () => { if (!base.classList.contains('bad')) base.value = showBase(); } });
   const seek = tools.seek = el('input', { type: 'range', id: 'seek', min: 0, max: 1000, value: 0, 'aria-label': '再生の位置', 'data-help': 'tool.seek',
@@ -573,12 +582,12 @@ function findPort(saved) {
   return ports.find((p) => p.device === saved.device && p.id === saved.id) || (same.length === 1 ? same[0] : null);
 }
 function drawTools() {
-  const log = isLog(), playing = log && APP.src.state.playing;
+  const log = isLog(), on = playing();
   flag(tools.connect, 'on', !closed());
   tools.connect.setAttribute('aria-pressed', String(!closed()));
   flag(tools.record, 'on', APP.rec.on);
-  flag(tools.play, 'on', playing);
-  flag(tools.pause, 'on', log ? !playing && !APP.src.state.ended : APP.frozen);
+  flag(tools.play, 'on', on);
+  flag(tools.pause, 'on', log ? !on && !APP.src.state.ended : APP.frozen);
   for (const name of ['record', 'play', 'pause', 'step', 'port', 'baud', 'speed', 'seek']) off(tools[name], !APP.can(name));
   APP.text(tools.port, APP.api ? portName(port) : 'デモ');
   APP.text(tools.baud, settings.baud === 'auto' ? '自動' : String(settings.baud));
@@ -603,16 +612,17 @@ function useLayout() {
 function keep() { settings.layouts[settings.layout] = APP.view; dirty = true; APP.save(); }
 APP.keep = keep;
 
-/* 覚えている大きさ want を，今の幅 total に合わせる．余りは伸びる枠へ，不足は伸びる枠から下限まで縮める */
-function share(want, low, grow, total) {
+/* 覚えている大きさ want を，今の幅 total に合わせる．余りは伸びる枠へ．
+   不足は，まず伸びる枠から low まで，次に全部から low まで，それでも足りなければ floor まで縮める */
+function share(want, low, floor, grow, total) {
   const size = [...want], sum = (a) => a.reduce((x, y) => x + y, 0);
   let left = total - sum(size);
   if (left > 0) {
     const w = sum(grow) ? grow : grow.map(() => 1), all = sum(w);
     size.forEach((_, i) => { size[i] += (left * w[i]) / all; });
   } else {
-    for (const some of [(i) => grow[i] > 0, () => true]) {
-      const room = size.map((s, i) => (some(i) ? Math.max(0, s - low[i]) : 0)), all = sum(room), cut = Math.min(all, -left);
+    for (const [some, to] of [[(i) => grow[i] > 0, low], [() => true, low], [() => true, floor]]) {
+      const room = size.map((s, i) => (some(i) ? Math.max(0, s - to[i]) : 0)), all = sum(room), cut = Math.min(all, -left);
       if (all) size.forEach((_, i) => { size[i] -= (cut * room[i]) / all; });
       left += cut;
     }
@@ -636,10 +646,12 @@ function place() {
   if (maxed) put(maxed, PAD, PAD, W, H);
   else {
     const cs = [0, 1, 2].filter((c) => listed(c).length);
-    const widths = share(cs.map((c) => APP.view.cols[c]), cs.map((c) => [200, 460, 300][c]), cs.map((c) => (c === 1 || !cs.includes(1) ? 1 : 0)), W - GAP * (cs.length - 1));
+    const wide = (c) => Math.min(APP.view.cols[c], Math.max(...listed(c).map(([id]) => WIDE[id] || 200)));
+    const widths = share(cs.map((c) => APP.view.cols[c]), cs.map(wide), cs.map((c) => (c === 1 ? Math.min(MIDDLE, wide(c)) : wide(c))), cs.map((c) => (c === 1 || !cs.includes(1) ? 1 : 0)), W - GAP * (cs.length - 1));
     let x = PAD;
     cs.forEach((c, k) => {
-      const list = listed(c), hs = share(list.map((p) => p[1]), list.map(([id, s]) => Math.min(s, panes.get(id).min || LOW[id] || 120)), list.map(([id]) => GROW[id] ?? 1), H - GAP * (list.length - 1));
+      const list = listed(c), low = (k) => list.map(([id, s]) => Math.min(s, (LOW[id] || [120, 80])[k]));
+      const hs = share(list.map((p) => p[1]), low(0), low(1), list.map(([id]) => GROW[id] ?? 1), H - GAP * (list.length - 1));
       let y = PAD;
       list.forEach(([id], i) => {
         put(id, x, y, widths[k], hs[i]);
@@ -656,8 +668,18 @@ function place() {
   for (const [key, g] of guts) if (!used.has(key)) { g.remove(); guts.delete(key); }
   for (const p of panes.values()) if (p.node) { p.node.hidden = !shown.has(p.id); flag(p.node, 'a', p.id === active); }
   shownIds = [...shown];
+  arrange();
   emit('layout');
   dirty = true;
+}
+/* Tabキーが見えている順に回るように，要素の並びもそろえる．動かすと消える，送った位置とフォーカスは戻す */
+function arrange() {
+  const nodes = shownIds.map((id) => panes.get(id).node), now = [...$('w').children].filter((n) => nodes.includes(n));
+  if (nodes.every((n, i) => n === now[i])) return;
+  const focus = document.activeElement, at = nodes.flatMap((n) => [...n.querySelectorAll('div')]).filter((n) => n.scrollTop || n.scrollLeft).map((n) => [n, n.scrollTop, n.scrollLeft]);
+  $('w').append(...nodes);
+  for (const [n, top, left] of at) { n.scrollTop = top; n.scrollLeft = left; }
+  if (focus !== document.activeElement && focus.getClientRects().length) focus.focus({ preventScroll: true });
 }
 function startDrag(e, g) {
   if (e.button) return;
@@ -735,6 +757,7 @@ APP.titles = () => [...panes.values()].map((p) => [p.id, p.title]);
 const cells = {};
 let said = '', saidAt = 0;
 APP.say = (text) => { said = String(text || ''); saidAt = performance.now(); };
+APP.limit = (name, range) => { const head = `${name}　範囲外`; if (range) APP.say(`${head}　${range}`); else if (said.startsWith(head)) APP.say(''); };
 function buildStatus() {
   for (const id of ['port', 'model', 'lines', 'last', 'diag', 'paused', 'rec', 'say', 'fake']) $('sb').append(cells[id] = el('span', { id: id === 'fake' ? 'fake' : `s-${id}`, 'data-help': `status.${id}` }));
 }
@@ -758,7 +781,7 @@ function drawStatus() {
   set('last', `最終受信 ${rx.last == null ? '—' : `${Math.max(0, (APP.t - rx.last) / 1000).toFixed(1)} s`}`);
   const rows = judge(rx, APP.t, link, APP.corr), hit = rows.find((r) => r.st === 'bad') || rows.find((r) => r.st === 'warn');
   set('diag', hit ? hit.note : '', hit ? (hit.st === 'bad' ? 'bad' : 'x') : '');
-  set('paused', APP.frozen || (isLog() && !APP.src.state.playing && !APP.src.state.ended) ? '一時停止' : '');
+  set('paused', isLog() ? (APP.src.state.ended ? '再生終了' : playing() ? '' : '一時停止') : APP.frozen ? '一時停止' : '');
   set('rec', APP.rec.on ? `記録 ${size(APP.rec.bytes)}` : '');
   if (said && performance.now() - saidAt > 6000) said = '';
   set('say', said);
@@ -888,8 +911,8 @@ function onKey(e) {
     return;
   }
   if (e.key === 'Escape') { if (tip.open) unhint(); else if (maxed === 'manual') closeManual(); return; }
-  // 押せる部品にフォーカスがあるときのSpaceは，その部品のもの
-  if (e.key === ' ' && !typing(e.target) && !(e.target.closest && e.target.closest('button,input:not([type=range])'))) { stop(); if (!e.repeat) APP.act('pause'); }
+  // Spaceは，文字の入力中のほかは，いつも一時停止（docs/UI.md）．ボタンはEnterで押す
+  if (e.key === ' ' && !typing(e.target)) { stop(); if (!e.repeat) APP.act('pause'); }
 }
 let altOnly = false;
 function onKeyUp(e) {

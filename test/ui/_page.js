@@ -41,7 +41,8 @@ function serve(boot) {
   return new Promise((done) => server.listen(0, '127.0.0.1', () => done(server)));
 }
 async function open({ size = [1440, 860], scale = 1, hash = '', init, arg, boot = '', hints } = {}) {
-  const server = await serve(boot), browser = await chromium.launch(), errors = [];
+  // スクロールバーは隠さない．実際の窓では幅を取るので，隠すと字の切れを見落とす
+  const server = await serve(boot), browser = await chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'] }), errors = [];
   const page = await browser.newPage({ viewport: { width: size[0], height: size[1] }, deviceScaleFactor: scale });
   page.setDefaultTimeout(5000);
   page.on('pageerror', (e) => errors.push(String(e)));
@@ -52,7 +53,7 @@ async function open({ size = [1440, 860], scale = 1, hash = '', init, arg, boot 
   return { page, errors, browser, async close() { await browser.close(); await new Promise((r) => { server.close(r); server.closeAllConnections(); }); } };
 }
 /* 見本と同じ条件：正常41秒のあと，副アンテナが弱い23秒．時計はそこで止まる */
-const MOCK = `window.src = hand(); APP.boot({ source: src }).then(() => { src.feed('ok', 41); src.feed('weak', 23); APP.act('base', 0.5); document.getElementById('base').value = '50.0'; });`;
+const MOCK = `window.src = hand(); APP.boot({ source: src }).then(() => { src.feed('ok', 41); src.feed('weak', 23); APP.act('base', 0.5); });`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 module.exports = { open, sleep, MOCK };

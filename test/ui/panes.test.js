@@ -56,6 +56,9 @@ test('3秒で，古い値が全部—に戻る．設定の基線長は残る', a
   await reads(head('base'), '0.500');
   for (const id of ['utc', 'fix', 'lat', 'lon', 'alt', 'sigma', 'used', 'hdop', 'speed', 'age', 'agcMain', 'agcSub', 'jam']) await reads(cell(id), '—');
   await reads(p.locator('.band p').first(), '—');
+  await lines([], 1000); // 衛星は4秒
+  await reads(p.locator('[data-help="level.main"]'), '主 —'); // 衛星の行が来ていないので，0機とは言えない
+  await reads(p.locator('[data-help="level.sub"]'), '副 —');
   A.equal(await p.locator('#dial g[visibility=hidden]').count(), 1);
   await reads(p.locator('#diag tr').nth(1).locator('td').nth(1), '異常');
   const old = p.locator('#tree [role=treeitem]');
@@ -123,6 +126,18 @@ test('押している最中の行は作り直されない：流れている間�
   await p.mouse.up();
   A.match(await p.locator('#diag tr').nth(4).getAttribute('class'), /pick/);
   await p.evaluate(() => clearInterval(run));
+});
+test('メッセージの木：キーだけで，選ぶ，組を閉じる，開く', async () => {
+  const open = () => p.locator('#tree .g').evaluateAll((a) => a.map((n) => n.textContent.trim()[0]));
+  await p.evaluate(() => { APP.pick = 'GNGGA'; });
+  await p.focus('#tree');
+  const before = await open();
+  await p.keyboard.press('ArrowLeft');
+  A.deepEqual((await open())[0], '▸');
+  await p.keyboard.press('ArrowRight');
+  A.deepEqual(await open(), before);
+  await p.keyboard.press('ArrowDown');
+  A.equal(await p.evaluate(() => APP.pick), 'GNGST');
 });
 test('診断：処置は，一番上の異常か注意．行を選ぶとその処置', async () => {
   await p.locator('#diag tr').nth(4).click(); // 選択を外す

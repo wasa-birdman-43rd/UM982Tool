@@ -112,6 +112,40 @@ test('Spaceは，入力中には効かない．ボタンを押したあとも，
   await p.keyboard.press('F2'); // ブラウザでは，SRC.demo() で始まる
   await until('接続', () => p.evaluate(() => APP.link.state === 'open' && APP.rx.lines > 0));
 });
+test('Spaceは，枠の中のボタンを押したあとも，Tabで移ったときも，一時停止に効く．ボタンはEnterで押せる', async () => {
+  const state = () => p.evaluate(() => [APP.frozen, document.querySelector('[data-help="console.hold"]').getAttribute('aria-pressed')]);
+  await p.click('[data-help="console.hold"]');
+  A.deepEqual(await state(), [false, 'true']);
+  await p.keyboard.press('Space');
+  A.deepEqual(await state(), [true, 'true']);
+  await p.keyboard.press('Space');
+  A.deepEqual(await state(), [false, 'true']);
+  await p.focus('[data-help="console.hold"]');
+  await p.keyboard.press('Enter');
+  A.deepEqual(await state(), [false, 'false']);
+  await steady();
+});
+test('基線長：範囲外は，赤い地だけでなく文字でも出し，比べる値に使わない', async () => {
+  for (const v of ['-5', '0', 'abc', '99999']) {
+    await p.fill('#base', v);
+    A.equal(await p.locator('#base').evaluate((n) => getComputedStyle(n).backgroundColor), 'rgb(255, 217, 214)', v);
+    A.equal(await p.evaluate(() => APP.base), null, v);
+    await until(v, async () => (await status('say').textContent()) === '基線長　範囲外　0.1〜10000 cm');
+  }
+  await p.fill('#base', '５０．５'); // 全角でも読む
+  await until('消える', async () => !(await status('say').isVisible()));
+  A.equal(await p.evaluate(() => APP.base), 0.505);
+  await p.keyboard.press('Enter');
+  A.equal(await p.inputValue('#base'), '50.5');
+  await p.fill('#base', '');
+  A.equal(await p.evaluate(() => APP.base), null);
+  await p.keyboard.press('Enter');
+  await p.evaluate(() => APP.act('base', 1.25)); // 欄の外から変えても，欄と食い違わない
+  A.equal(await p.inputValue('#base'), '125.0');
+  await p.evaluate(() => APP.act('base', null));
+  A.equal(await p.inputValue('#base'), '');
+  await steady();
+});
 test('確認：既定は「やめる」．EnterでもEscでも送らない', async () => {
   const tx = () => p.evaluate(() => APP.rx.raw.filter((r) => r.kind === 'tx').map((r) => r.text));
   const ask = async (name) => { await steady(); await p.locator('#menu span').nth(2).click(); await p.click(`.pop >> text=${name}`); await p.locator('#ask').waitFor(); };

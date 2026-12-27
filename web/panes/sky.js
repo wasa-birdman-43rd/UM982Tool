@@ -48,9 +48,9 @@ APP.pane({
     for (const m of marks) {
       g.fillStyle = m.a && m.b ? M : '#fff';
       g.strokeStyle = m.a ? M : S;
-      const x = Math.round(m.x) - 3.5, y = Math.round(m.y) - 3.5;
-      g.fillRect(x, y, 8, 8);
-      g.strokeRect(x, y, 8, 8);
+      const q = R < 60 ? 4 : 8, x = Math.round(m.x) - q / 2 + 0.5, y = Math.round(m.y) - q / 2 + 0.5; // 図が小さいときは，印も小さくする
+      g.fillRect(x, y, q, q);
+      g.strokeRect(x, y, q, q);
     }
     // 番号は，印とほかの番号に重ならないところにだけ書く
     taken.push(...marks.map((m) => [m.x - 5, m.y - 5, m.x + 5, m.y + 5]));

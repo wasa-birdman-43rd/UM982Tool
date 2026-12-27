@@ -19,6 +19,9 @@ function toggle(g, open = !g.open) { g.open = open; mark(g); for (const r of g.r
 const mark = (g) => text(g.arrow, `${g.open ? '▾' : '▸'} ${g.title}`);
 function key(e) {
   const all = groups.flatMap((g) => (g.open ? [...g.rows.keys()] : [])), i = all.indexOf(APP.pick), step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  // 左右は，組を閉じる，次の閉じた組を開く
+  if (e.key === 'ArrowLeft') { const g = groups.find((x) => x.open && x.rows.has(APP.pick)); if (g) toggle(g, false); return; }
+  if (e.key === 'ArrowRight') { const g = groups.find((x) => !x.open); if (g) toggle(g, true); return; }
   if (!step || !all.length) return;
   e.preventDefault();
   const next = all[Math.max(0, Math.min(all.length - 1, i < 0 ? 0 : i + step))];

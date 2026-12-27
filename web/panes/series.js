@@ -30,6 +30,8 @@ function menu(e) {
   e.preventDefault();
   APP.popup(Object.entries(BANDS).map(([id, b]) => ({ label: b.title, check: chosen().includes(id), help: `series.${id}`, run: () => toggle(id) })), { x: e.clientX, y: e.clientY });
 }
+/* 段の高さで決まる，右の欄の形．題，値，σの3行．低ければ題と値の2行，もっと低ければ1行 */
+const TALL = 57, SHORT = 35;
 /* 右の欄．段の数か大きさが変わったときだけ作り直す */
 function build(ids, top, height) {
   const key = `${ids}|${top}|${height}`;
@@ -38,8 +40,8 @@ function build(ids, top, height) {
   sigmaAt = -Infinity;
   labels.forEach((l) => l.node.remove());
   labels = ids.map((id, i) => {
-    const values = keysOf(id).map(([k, , who]) => el('p', { class: who === '副' ? 'slave' : 'main' })), sigma = BANDS[id].spread && height >= 54 ? el('small') : null;
-    const node = el('div', { class: `band${height < 54 ? ' low' : ''}`, 'data-help': `series.${id}` }, el('div', null, BANDS[id].title), values, sigma);
+    const values = keysOf(id).map(([k, , who]) => el('p', { class: who === '副' ? 'slave' : 'main' })), sigma = BANDS[id].spread && height >= TALL ? el('small') : null;
+    const node = el('div', { class: `band${height < SHORT ? ' flat' : height < TALL ? ' low' : ''}`, 'data-help': `series.${id}` }, el('div', null, BANDS[id].title), values, sigma);
     node.style.top = `${top[i] + 1}px`;
     node.style.height = `${Math.floor(height) - 1}px`;
     body.append(node);
@@ -71,7 +73,7 @@ APP.pane({
     APP.tip(canvas, look);
   },
   draw(rx, t) {
-    const ids = chosen(), ms = APP.view.span * 1000;
+    const ids = chosen(), ms = APP.view.span * 1000, height = (canvas.clientHeight - PLOT.AXIS) / ids.length;
     text(span, (SPANS.find(([s]) => s === APP.view.span) || [0, `${APP.view.span} s`])[1]);
     const bands = ids.map((id) => ({ ...BANDS[id], id, lines: keysOf(id).map(([key, color]) => {
       const raw = PLOT.window(rx.series(key), t - ms, t);
@@ -79,14 +81,14 @@ APP.pane({
       const flat = BANDS[id].wrap ? STATS.unwrap(raw.map((p) => p[1])) : null;
       return { raw, color, points: flat ? raw.map((p, i) => [p[0], flat[i]]) : raw };
     }) }));
-    plot = PLOT.bands(canvas, bands, { t, span: ms });
+    plot = PLOT.bands(canvas, bands, { t, span: ms, right: height < SHORT ? 152 : 92 });
     if (!plot) return;
     seen = { rx, t, bands };
     build(ids, plot.top, plot.height);
     const now = performance.now(), slow = now - sigmaAt >= 1000; // σは毎秒1回
     if (slow) sigmaAt = now;
     labels.forEach(({ id, values, sigma }, i) => {
-      bands[i].lines.forEach((l, k) => { const p = l.raw[l.raw.length - 1]; text(values[k], show(id, p && t - p[0] < UM.STALE ? p[1] : null)); });
+      bands[i].lines.forEach((l, k) => { const p = l.raw[l.raw.length - 1]; const s = show(id, p && t - p[0] < UM.STALE ? p[1] : null); text(values[k], k + 1 < values.length && plot.height < TALL ? s.split(' ')[0] : s); }); // 2つを1行に並べるときは，単位は後ろの1つだけ
       if (!sigma || !slow) return;
       const s = BANDS[id].spread(bands[i].lines[0].raw.filter((p) => p[0] >= t - ms).map((p) => p[1]));
       text(sigma, `σ ${s == null ? '—' : s.toFixed(BANDS[id].digits + 1)}`);

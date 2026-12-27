@@ -157,6 +157,8 @@ test('2台目のシリアルとファイル：渡す設定', async () => {
   A.equal(await line('path').locator('input').first().inputValue(), 'C:/log/base.rtcm3');
   await line('rate').locator('input').fill('0');
   A.equal(await line('rate').locator('input').getAttribute('class'), 'r bad');
+  await drawn();
+  A.equal(await said(), '流す速さ　範囲外　1〜1000000');
   await line('rate').locator('input').fill('800');
   await pick('loop', 'あり');
   A.deepEqual(await opened(), [['open', { kind: 'file', path: 'C:/log/base.rtcm3', rate: 800, loop: true }]]);

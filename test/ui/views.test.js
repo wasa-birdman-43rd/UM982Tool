@@ -90,6 +90,18 @@ test('右寄せと単位の列：数値は右，単位は別の列', async () =>
     for (const r of got) { for (const i of right) A.equal(r[i], 'right', `${sel} ${i}`); for (const i of left) A.notEqual(r[i], 'right', `${sel} ${i}`); }
   }
 });
+test('入力欄と一覧：線が二重にならない．スクロールバーも角を丸めない', async () => {
+  for (const key of ['Digit3', 'Digit4']) {
+    await p.keyboard.press(`Control+${key}`);
+    await sleep(150);
+    // 欄の枠線か，表の線の，どちらか片方だけ
+    const twice = await p.locator('td.in input:visible, td.in .pick:visible').evaluateAll((a) => a.filter((n) => { const c = getComputedStyle(n), t = getComputedStyle(n.closest('td')); return parseFloat(c.borderBottomWidth) && parseFloat(t.borderBottomWidth); }).length);
+    A.equal(twice, 0);
+  }
+  const bar = await p.evaluate(() => { const n = document.querySelector('.pane-fields'); return ['::-webkit-scrollbar', '::-webkit-scrollbar-thumb'].map((x) => { const c = getComputedStyle(n, x); return [c.width, c.borderRadius, c.backgroundColor]; }); });
+  A.equal(bar[0][0], '14px');
+  A.deepEqual(bar.map((b) => b[1]), ['0px', '0px']);
+});
 test('使い方：章，枠ごとの項目の順．F1でその項目まで送り，Escで元に戻る', async () => {
   await p.keyboard.press('Control+Digit1');
   await p.hover('#p-nav [data-help="nav.jam"]');

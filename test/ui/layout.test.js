@@ -115,6 +115,30 @@ test('配置を初期状態に戻す', async () => {
   A.deepEqual(await box('level'), { x: 272, y: 58, width: 824, height: 222 });
   A.deepEqual(await box('heading'), { x: 1100, y: 58, width: 336, height: 262 });
 });
+test('Tabキーは，見えている順（左の列から，上から下）に枠を回る．入れ替えても，送った位置と入力中の欄は残る', async () => {
+  const order = () => p.evaluate(() => [...document.querySelectorAll('.p:not([hidden])')].map((n) => { const b = n.getBoundingClientRect(); return [n.id.slice(2), b.left, b.top]; }));
+  for (const key of ['Digit4', 'Digit3', 'Digit2', 'Digit1']) {
+    await p.keyboard.press(`Control+${key}`);
+    const got = await order();
+    A.deepEqual(got.map((x) => x[0]), [...got].sort((a, b) => a[1] - b[1] || a[2] - b[2]).map((x) => x[0]), key);
+  }
+  await p.setViewportSize({ width: 1440, height: 500 });
+  await sleep(150);
+  await p.evaluate(() => { document.getElementById('tree').scrollTop = 40; });
+  await p.fill('#cmd input', 'MO');
+  await menu('diag', '衛星配置');
+  A.deepEqual((await order()).map((x) => x[0]).slice(0, 2), ['message', 'sky']);
+  A.equal(await p.evaluate(() => document.getElementById('tree').scrollTop), 40);
+  await p.click('#cmd input');
+  await p.keyboard.press('Control+Digit3');
+  await p.keyboard.type('DE');
+  A.equal(await p.inputValue('#cmd input'), 'MODE');
+  await p.fill('#cmd input', '');
+  await p.keyboard.press('Control+Digit1');
+  await menu('sky', '診断');
+  await p.setViewportSize({ width: 1440, height: 860 });
+  await sleep(150);
+});
 test('窓が小さくなっても収まり，戻すと元の大きさ', async () => {
   const at = async (width, height) => { await p.setViewportSize({ width, height }); await sleep(150); return p.evaluate(() => [...document.querySelectorAll('.p:not([hidden])')].every((n) => { const b = n.getBoundingClientRect(); return b.right <= innerWidth && b.bottom <= innerHeight - 22 && b.width > 100 && b.height >= 40; })); };
   A.equal(await at(1024, 600), true);

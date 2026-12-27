@@ -144,6 +144,17 @@ test('ログの操作：一時停止，1行送り，倍率，位置．命令と�
   await ev(() => { logs.at(-1).state.ended = true; logs.at(-1).state.playing = false; });
   await p.keyboard.press('Space');
   A.deepEqual(await did(), ['seek 0 0', 'resume']); // 終わったあとは，はじめから
+  // 終わったあとも playing が真のままの受信元でも，再生中とは扱わない
+  await ev(() => { logs.at(-1).state.ended = true; logs.at(-1).state.playing = true; });
+  await pass(150);
+  A.deepEqual([await p.locator('[data-help="tool.play"]').getAttribute('class'), await text('paused')], ['ib', '再生終了']);
+  await p.keyboard.press('Space');
+  A.deepEqual(await did(), ['seek 0 0', 'resume']);
+  // 止めたまま位置を移した直後は，まだ何も流れていないだけなので，「受信なし」（異常）にしない
+  await ev(() => { const s = logs.at(-1); s.onLines([gga()], 5000); s.onLines([], 60000); s.pause(); APP.act('seek', 0.5); });
+  await pass(150);
+  A.deepEqual([await ev(() => APP.diag[0].st), await p.locator('#s-diag').isVisible(), await text('paused')], ['off', false, '一時停止']);
+  await ev(() => { logs.at(-1).resume(); logs.at(-1).did.length = 0; });
   await pass(150);
   for (const name of ['record', 'port', 'baud']) A.equal(await p.locator(`[data-help="tool.${name}"]`).isDisabled(), true, name);
   A.equal(await p.locator('#cmd button').isDisabled(), true);

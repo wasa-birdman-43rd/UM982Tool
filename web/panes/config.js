@@ -114,7 +114,7 @@ APP.pane({
     body = node;
     const b = (id, label, run) => el('button', { class: 'btn', 'data-help': `config.${id}`, onclick: run }, label);
     buttons = { read: b('read', '読む', () => APP.act('read')), send: b('send', '送る', send), undo: b('undo', '取り消し', undo), store: b('store', '基板に保存', () => APP.act('store')), open: b('open', 'ファイルを開く', () => APP.act('configOpen')), save: b('save', 'ファイルに保存', () => APP.act('configSave')) };
-    const table = el('table', { id: 'config', class: 'fix' }, el('tr', null, el('th', { 'data-help': 'config.item' }, '項目'), el('th', { class: 'r', style: 'width:108px', 'data-help': 'config.now' }, '今の値'), el('th', { class: 'r', style: 'width:142px', 'data-help': 'config.new' }, '新しい値'), el('th', { style: 'width:36px', 'data-help': 'config.unit' }, '単位')));
+    const table = el('table', { id: 'config', class: 'fix' }, el('tr', null, el('th', { 'data-help': 'config.item' }, '項目'), el('th', { class: 'r now', 'data-help': 'config.now' }, '今の値'), el('th', { class: 'r new', 'data-help': 'config.new' }, '新しい値'), el('th', { style: 'width:36px', 'data-help': 'config.unit' }, '単位')));
     let group = '';
     for (const s of UM.SETTINGS) {
       if (s.group !== group) table.append(el('tr', { class: 'g' }, el('td', { colspan: 4 }, group = s.group)));
@@ -124,7 +124,7 @@ APP.pane({
     }
     list = el('tbody');
     body.append(el('div', { class: 'bar' }, Object.values(buttons)), table,
-      el('table', { id: 'cmds', class: 'fix' }, el('thead', null, el('tr', null, el('th', { 'data-help': 'config.commands' }, '送る命令'), el('th', { style: 'width:142px', 'data-help': 'config.reply' }, '返事'))), list));
+      el('table', { id: 'cmds', class: 'fix' }, el('thead', null, el('tr', null, el('th', { 'data-help': 'config.commands' }, '送る命令'), el('th', { class: 'new', 'data-help': 'config.reply' }, '返事'))), list));
     APP.on('config', load);
   },
   draw() { update(); },

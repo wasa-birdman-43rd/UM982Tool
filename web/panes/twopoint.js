@@ -36,7 +36,7 @@ function show(now = false) {
   if (csv.disabled !== !diff) csv.disabled = !diff;
 }
 APP.pane({
-  id: 'twopoint', title: '2点の差', min: 220,
+  id: 'twopoint', title: '2点の差',
   mount(body) {
     const b = (id, label, name, run) => el('button', { class: 'btn', 'aria-label': `${name}　${label}`, 'data-help': `twopoint.${id}`, onclick: run }, label);
     const tools = points.map((p, i) => {
