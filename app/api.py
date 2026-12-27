@@ -2,11 +2,35 @@
 
 公開するのは，この表の関数だけ．部品は _ で始まる名前に入れる（pywebviewは，公開の名前を画面へ出すため）．
 どの関数も例外を外へ出さず，{'ok': False, 'error': '日本語'} を返す．
+例外の文は，どこにも出さない．補正データのパスワードが入ることがあるため（pywebviewは，外へ出た例外を記録に書く）．
 pywebviewは呼び出しごとに別のスレッドで動かすので，同時に呼ばれてよいように作る．
-骨組み：形だけを返す（info だけは動く）．中身は結合の担当が作る．
 """
 
+import base64
+import functools
+from pathlib import Path
+
 from . import __version__
+from .store import file_error, log_folder
+
+LOG_LIMIT = 100_000_000  # 開くログの上限[バイト]．画面へ渡すのに，20倍ほどのメモリを使う
+CANCELED = {'ok': False, 'path': '', 'text': '', 'error': ''}
+
+
+def _safe(**empty):
+    """例外を，画面に出せる返事に替える．emptyは，ok と error のほかに返す欄．"""
+
+    def wrap(function):
+        @functools.wraps(function)
+        def call(self, *args):
+            try:
+                return function(self, *args)
+            except Exception as error:
+                return {'ok': False, **empty, 'error': f'プログラムの内部で失敗．{type(error).__name__}'}
+
+        return call
+
+    return wrap
 
 
 class Api:
@@ -21,44 +45,102 @@ class Api:
     def info(self):
         return {'version': __version__}
 
+    @_safe()
     def quit(self):
-        return {'ok': False, 'error': '未実装'}
+        self._window.quit()
+        return {'ok': True, 'error': ''}
+
+    # ---- 基板 ----
 
     def ports(self):
-        return []
+        try:
+            return self._link.ports()
+        except Exception:
+            return []
 
+    @_safe(baud=None)
     def open(self, port, baud):
-        return {'ok': False, 'baud': None, 'error': '未実装'}
+        return self._link.open(port, baud)
 
+    @_safe()
     def close(self):
-        return {'ok': False, 'error': '未実装'}
+        return self._link.close()
 
+    @_safe()
     def write(self, text):
-        return {'ok': False, 'error': '未実装'}
+        """命令を1つ送る．"""
+        if any(ord(c) < 32 for c in text):  # 途中に改行があると，確認を通っていない2つ目の命令になる
+            return {'ok': False, 'error': '送れない文字．改行，制御文字'}
+        try:
+            data = text.encode('latin-1')
+        except UnicodeEncodeError:
+            return {'ok': False, 'error': '送れない文字．日本語，全角'}
+        return self._link.write(data + b'\r\n')
 
+    @_safe()
     def poll(self):
-        return {'ok': False, 'error': '未実装'}
+        # 補正データが先．行は1度しか取り出せないので，あとの失敗でなくさないように
+        corr, copies = self._corr.poll()
+        return {**self._link.poll(), 'corr': corr, 'rtcm': [[t, base64.b64encode(data).decode()] for t, data in copies]}
 
+    @_safe(path='', bytes=0)
     def record(self, on):
-        return {'ok': False, 'path': '', 'bytes': 0, 'error': '未実装'}
+        return self._link.record(on, log_folder())
 
+    # ---- 補正データ ----
+
+    @_safe()
     def corr_open(self, config):
-        return {'ok': False, 'error': '未実装'}
+        return self._corr.open(config)
 
+    @_safe()
     def corr_close(self):
-        return {'ok': False, 'error': '未実装'}
+        return self._corr.close()
 
+    @_safe(list=[])
     def corr_list(self, config):
-        return {'ok': False, 'error': '未実装', 'list': []}
+        return self._corr.list(config)
+
+    # ---- 設定とファイル ----
 
     def load(self):
-        return {}
+        try:
+            return self._store.load()
+        except Exception:
+            return {}
 
+    @_safe()
     def save(self, settings):
-        return {'ok': False, 'error': '未実装'}
+        return self._store.save(settings)
 
+    @_safe(path='', text='')
     def save_file(self, name, text):
-        return {'ok': False, 'path': '', 'text': '', 'error': '未実装'}
+        """場所を選んで，UTF-8で書く．改行は変えない．CSVのBOMは，作る側（core.js，stats.js）が先頭に入れている．"""
+        path = self._window.save(name)
+        if not path:
+            return dict(CANCELED)
+        try:
+            Path(path).write_bytes(text.encode())
+        except OSError as error:
+            return {**CANCELED, 'error': f'{Path(path).name}を保存できません．{file_error(error)}'}
+        return {'ok': True, 'path': path, 'text': '', 'error': ''}
 
+    @_safe(path='', text='')
     def open_file(self, kind):
-        return {'ok': False, 'path': '', 'text': '', 'error': '未実装'}
+        """場所を選んで読む．logはlatin-1，configはUTF-8．rtcmは場所だけ返す（流すのは ntrip.py）．"""
+        if kind not in ('log', 'config', 'rtcm'):
+            return {**CANCELED, 'error': 'ファイルの種類が不正'}
+        path = self._window.open(kind)
+        if not path:
+            return dict(CANCELED)
+        name, text = Path(path).name, ''
+        try:
+            if kind != 'rtcm':
+                if Path(path).stat().st_size > LOG_LIMIT:
+                    return {**CANCELED, 'error': f'{name}を開けません．{LOG_LIMIT // 1_000_000} MBを超える大きさ'}
+                text = Path(path).read_bytes().decode('latin-1' if kind == 'log' else 'utf-8')
+        except UnicodeDecodeError:
+            return {**CANCELED, 'error': f'{name}を開けません．UTF-8でない文字'}
+        except OSError as error:
+            return {**CANCELED, 'error': f'{name}を開けません．{file_error(error)}'}
+        return {'ok': True, 'path': path, 'text': text, 'error': ''}

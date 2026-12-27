@@ -1,0 +1,283 @@
+"""app/store.py の細かい試験．約束そのものの試験は test/contract/test_store.py．
+
+Windowsの関数とエラー番号は偽物．本物のWindowsでは確かめていない．
+"""
+
+import ctypes
+import errno
+import json
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from app import store  # noqa: E402
+from app.store import Store  # noqa: E402
+
+OK = {'ok': True, 'error': ''}
+JAPANESE = r'[ぁ-んァ-ン一-龥]'
+SECRET = 'himitsu-9713'
+
+# 同じフォルダへ，番号だけが違う設定を書き続ける
+WRITER = """
+import sys
+from app.store import Store
+store, number = Store(sys.argv[1]), int(sys.argv[2])
+for _ in range(int(sys.argv[3])):
+    result = store.save({'n': number, 'list': [number] * 3000})
+    assert result['ok'], result
+"""
+
+
+class FakeWindows:
+    """ctypes.WinDLL の代わり．path が None なら失敗の番号を返す．"""
+
+    def __init__(self, path):
+        self.path, self.asked, self.freed = path, [], []
+        self.SHGetKnownFolderPath = mock.Mock(side_effect=self._find)
+        self.CoTaskMemFree = mock.Mock(side_effect=lambda pointer: self.freed.append(pointer.value))
+
+    def __call__(self, name):
+        self.asked.append(name)
+        return self
+
+    def _find(self, number, flags, token, out):
+        self.number, self.flags = number, flags
+        if self.path is None:
+            return -2147024894  # 0x80070002
+        self.buffer = ctypes.create_unicode_buffer(self.path)
+        out._obj.value = ctypes.addressof(self.buffer)
+        return 0
+
+
+class StoreCase(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name) / '鳥人間 電装班' / 'UM982Tool'
+        self.file = self.folder / 'settings.json'
+
+    def patch(self, target, name, *value, **options):
+        patch = mock.patch.object(target, name, *value, **options)
+        self.addCleanup(patch.stop)
+        return patch.start()
+
+    def names(self):
+        return sorted(path.name for path in self.folder.iterdir())
+
+
+class FolderTest(StoreCase):
+    def windows(self, path=None):
+        self.patch(sys, 'platform', 'win32')
+        return self.patch(ctypes, 'WinDLL', FakeWindows(path), create=True)
+
+    def test_config_folder(self):
+        self.windows()
+        with mock.patch.dict(os.environ, {'APPDATA': '/Users/昌樹/AppData/Roaming'}):
+            self.assertEqual(store.config_folder(), Path('/Users/昌樹/AppData/Roaming/UM982Tool'))
+        with mock.patch.dict(os.environ), mock.patch.object(Path, 'home', return_value=Path('/Users/昌樹')):
+            os.environ.pop('APPDATA', None)
+            self.assertEqual(store.config_folder(), Path('/Users/昌樹/AppData/Roaming/UM982Tool'))
+
+    def test_config_folder_elsewhere(self):
+        self.patch(sys, 'platform', 'linux')
+        self.patch(Path, 'home', return_value=Path('/home/wasa'))
+        self.assertEqual(store.config_folder(), Path('/home/wasa/.config/UM982Tool'))
+        self.assertEqual(store.log_folder(), Path('/home/wasa/Documents/UM982Tool'))
+
+    def test_moved_documents(self):
+        """「ドキュメント」をOneDriveへ移したPC．"""
+        moved = r'C:\Users\昌樹\OneDrive - 早稲田\ドキュメント'
+        fake = self.windows(moved)
+        self.assertEqual(store.documents_folder(), Path(moved))
+        self.assertEqual(store.log_folder(), Path(moved) / 'UM982Tool')
+        # {FDD39AD0-238F-46AF-ADB4-6C85480369C7} は，前の3つの組だけが逆順に並ぶ
+        self.assertEqual(fake.number, bytes.fromhex('D09AD3FD 8F23 AF46 ADB4 6C85480369C7'))
+        self.assertEqual(fake.asked[:2], ['shell32', 'ole32'])
+        self.assertEqual(fake.freed[-1], ctypes.addressof(fake.buffer))
+
+    def test_no_documents(self):
+        """移した先のドライブがない，関数がない．"""
+        self.patch(Path, 'home', return_value=Path('/Users/昌樹'))
+        self.windows(None)
+        self.assertEqual(store.documents_folder(), Path('/Users/昌樹/Documents'))
+        self.patch(ctypes, 'WinDLL', side_effect=OSError('himitsu'), create=True)
+        self.assertEqual(store.documents_folder(), Path('/Users/昌樹/Documents'))
+
+    def test_no_home(self):
+        self.patch(sys, 'platform', 'linux')
+        self.patch(Path, 'home', side_effect=RuntimeError)
+        self.assertEqual(store.config_folder().name, 'UM982Tool')
+        self.assertEqual(store.log_folder().name, 'UM982Tool')
+
+
+class LoadTest(StoreCase):
+    def write(self, data):
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self.file.write_bytes(data)
+
+    def test_bom(self):
+        self.write(b'\xef\xbb\xbf{"baud": 9600}')
+        self.assertEqual(Store(self.folder).load(), {'baud': 9600})
+
+    def test_broken(self):
+        for data in (b'', b'\0' * 300, b'\xff\xfe{', '{"基線長": 1}'.encode('cp932'), b'[' * 200000, b'null', b'"a"'):
+            with self.subTest(data=data[:10]):
+                self.write(data)
+                self.assertEqual(Store(self.folder).load(), {})
+                self.assertEqual((self.folder / 'settings.broken.json').read_bytes(), data)
+                self.assertEqual(Store(self.folder).save({'version': 1}), OK)
+                self.assertEqual(Store(self.folder).load(), {'version': 1})
+
+    def test_refused_once(self):
+        """Windowsで，もう1つのUM982Toolが置き換えている最中．"""
+        self.write(b'{"baud": 9600}')
+        self.patch(store, 'PAUSE', 0.001)
+        self.patch(Path, 'read_bytes', side_effect=[PermissionError(errno.EACCES, SECRET), b'{"baud": 9600}'])
+        self.assertEqual(Store(self.folder).load(), {'baud': 9600})
+
+    def test_cannot_read(self):
+        """読めないだけのファイルを，壊れたものとして移さない．"""
+        self.write(b'{"baud": 9600}')
+        self.patch(store, 'PAUSE', 0.001)
+        for error in (PermissionError(errno.EACCES, SECRET), OSError(errno.EIO, SECRET)):
+            with mock.patch.object(Path, 'read_bytes', side_effect=error):
+                self.assertEqual(Store(self.folder).load(), {})
+        self.assertEqual(self.names(), ['settings.json'])
+
+    def test_cannot_set_aside(self):
+        self.write(b'{')
+        self.patch(store, 'PAUSE', 0.001)
+        self.patch(os, 'replace', side_effect=PermissionError(errno.EACCES, SECRET))
+        self.assertEqual(Store(self.folder).load(), {})
+
+
+class SaveTest(StoreCase):
+    def refused(self, result, word):
+        self.assertIs(result['ok'], False)
+        self.assertRegex(result['error'], JAPANESE)
+        self.assertIn(word, result['error'])
+        self.assertNotIn(SECRET, result['error'])
+
+    def test_text(self):
+        self.assertEqual(Store(self.folder).save({'port': {'device': 'COM3'}, 'name': '方位\ud800'}), OK)
+        self.assertEqual(Store(self.folder).load(), {'port': {'device': 'COM3'}, 'name': '方位\ud800'})
+
+    def test_bad_values(self):
+        loop = {}
+        loop['a'] = loop
+        for bad in ({'a': SECRET.encode()}, {'a': float('nan')}, loop, [1], None, SECRET):
+            with self.subTest(bad=str(bad)[:20]):
+                self.refused(Store(self.folder).save(bad), '値の形')
+        self.assertFalse(self.file.exists())
+
+    def test_secrets(self):
+        """パスワードの欄と，アドレスの欄に書き込まれたパスワード．"""
+        store_ = Store(self.folder)
+        for host in (f'wasa:{SECRET}@caster.example', f'http://wasa:{SECRET}@caster.example/', f'wasa:{SECRET}:caster.example', f' ntrip://:{SECRET}@x', f'wasa:{SECRET}'):
+            given = {'corr': {'host': host, 'user': 'wasa', 'PassWord': SECRET, 'x': [[{'my_pw': SECRET}]]}, 'NTRIP_PASS': {'a': SECRET}}
+            with self.subTest(host=host):
+                self.assertEqual(store_.save(given), OK)
+                for path in self.folder.iterdir():
+                    self.assertNotIn(SECRET, path.read_text(encoding='utf-8'))
+                self.assertEqual(store_.load(), {'corr': {'host': '', 'user': 'wasa', 'x': [[{}]]}})
+        for host in ('caster.example', 'http://caster.example/', '', '192.0.2.1'):
+            store_.save({'corr': {'host': host}})
+            self.assertEqual(store_.load(), {'corr': {'host': host}})
+
+    def test_refused_then_accepted(self):
+        self.patch(store, 'PAUSE', 0.001)
+        real, answers = os.replace, [PermissionError(errno.EACCES, SECRET)] * 3
+
+        def replace(*args):
+            if answers:
+                raise answers.pop()
+            real(*args)
+
+        self.patch(os, 'replace', replace)
+        self.assertEqual(Store(self.folder).save({'a': 1}), OK)
+        self.assertEqual(Store(self.folder).load(), {'a': 1})
+
+    def test_no_place(self):
+        """書けないときは，理由を返し，前のファイルと，ほかのファイルを変えない．"""
+        self.patch(store, 'PAUSE', 0.001)
+        used = PermissionError(errno.EACCES, SECRET)
+        used.winerror = 32
+        Store(self.folder).save({'a': 1})
+        for name, error, word in (
+            ('replace', PermissionError(errno.EACCES, SECRET), '権限なし'),
+            ('replace', used, 'ほかのソフトが使用中'),
+            ('fsync', OSError(errno.ENOSPC, SECRET), '空き容量なし'),
+            ('replace', OSError(errno.EIO, SECRET), 'ディスク'),
+        ):
+            with self.subTest(word=word), mock.patch.object(os, name, side_effect=error):
+                self.refused(Store(self.folder).save({'a': 2}), word)
+                self.assertEqual(self.names(), ['settings.json'])
+        self.assertEqual(Store(self.folder).load(), {'a': 1})
+
+    def test_folder_is_a_file(self):
+        self.folder.parent.mkdir()
+        self.folder.write_text('')
+        self.refused(Store(self.folder).save({'a': 1}), '保存できません')
+        self.assertEqual(Store(self.folder).load(), {})
+
+    def test_threads(self):
+        shared, results = Store(self.folder), []
+        threads = [threading.Thread(target=lambda n=n: results.extend(shared.save({'n': n}) for _ in range(20))) for n in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(results, [OK] * 160)
+        self.assertIn(shared.load()['n'], range(8))
+        self.assertEqual(self.names(), ['settings.json'])
+
+
+class TwoToolsTest(StoreCase):
+    """2つ起動したとき．"""
+
+    def writer(self, number, times):
+        env = {**os.environ, 'PYTHONPATH': str(ROOT)}
+        return subprocess.Popen([sys.executable, '-c', WRITER, self.folder, str(number), str(times)], env=env, stderr=subprocess.PIPE)
+
+    def check(self, settings):
+        self.assertEqual(settings, {'n': settings['n'], 'list': [settings['n']] * 3000})
+
+    def test_never_mixed(self):
+        """2つが同時に書き続けても，読めるのは，どちらかの1回ぶん．"""
+        writers, seen = [self.writer(n, 200) for n in (1, 2)], set()
+        while any(writer.poll() is None for writer in writers):
+            settings = Store(self.folder).load()
+            if settings:
+                self.check(settings)
+                seen.add(settings['n'])
+        for writer in writers:
+            self.assertEqual((writer.communicate()[1], writer.returncode), (b'', 0))
+        self.assertEqual(seen, {1, 2})
+        self.assertEqual(self.names(), ['settings.json'])
+
+    @unittest.skipIf(os.name == 'nt', 'SIGKILLがない')
+    def test_killed_while_writing(self):
+        """書いている最中に強制終了しても，前の設定か新しい設定が残る．"""
+        Store(self.folder).save({'n': 0, 'list': [0] * 3000})
+        for number in range(1, 6):
+            writer = self.writer(number, 1000000)
+            while Store(self.folder).load()['n'] != number:
+                time.sleep(0.005)
+            time.sleep(0.01 * number)
+            writer.send_signal(signal.SIGKILL)
+            writer.communicate()
+            self.check(json.loads(self.file.read_bytes()))
+            self.assertFalse((self.folder / 'settings.broken.json').exists())
+
+
+if __name__ == '__main__':
+    unittest.main()

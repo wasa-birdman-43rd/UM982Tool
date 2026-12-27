@@ -54,7 +54,9 @@ def summary(seconds, result):
     return (
         f'WebView2 {result["webview2"]}，{result["os"]}，Python {result["python"]}，pyserial {result["pyserial"]}，'
         f'画面 {page["screen"][0]}×{page["screen"][1]} 倍率 {page["scale"]}，'
+        f'タスクバーを除いて {"×".join(f"{v:.0f}" for v in (result["work_area"] or [])[2:]) or "不明"}，'
         f'窓の中 {page["inner"][0]}×{page["inner"][1]}，'
+        f'ドキュメント {result["documents"]}，'
         f'往復 {trip["count"]}回 中央値 {trip["median_ms"]} ms 最大 {trip["max_ms"]} ms，'
         f'起動から終了まで {seconds:.1f}秒（うち窓の処理 {result["seconds"]}秒），'
         f'UTF-8モード {result["utf8_mode"]}，展開先 {result["base_dir"]}'

@@ -1,29 +1,163 @@
-"""設定の保存と読み込み．約束は docs/CONTRACT.md の第10節．
+"""設定の保存と読み込み，保存先のフォルダ．約束は docs/CONTRACT.md の第10節．"""
 
-骨組み：形だけを返す．中身は結合の担当が作る．
-"""
-
+import ctypes
+import errno
+import json
+import os
+import re
+import sys
+import tempfile
+import threading
+import time
+import uuid
 from pathlib import Path
+
+NAME = 'UM982Tool'
+DOCUMENTS = '{FDD39AD0-238F-46AF-ADB4-6C85480369C7}'  # Windowsの「ドキュメント」の番号（FOLDERID_Documents）
+TRIES, PAUSE = 6, 0.1  # Windowsでは，もう1つのUM982Toolやウイルス対策が読んでいる間，置き換えも読み取りも断られる
+
+
+# ---- 場所 ----
+
+
+def _home():
+    try:
+        return Path.home()
+    except RuntimeError:  # 利用者のフォルダが決まらない
+        return Path(tempfile.gettempdir())
+
+
+def _known_folder(number):
+    """Windowsの決まったフォルダの，今の本当の場所．OneDriveなどへ移してあれば，移した先．"""
+    shell32, ole32 = ctypes.WinDLL('shell32'), ctypes.WinDLL('ole32')
+    find, free = shell32.SHGetKnownFolderPath, ole32.CoTaskMemFree
+    find.argtypes = [ctypes.c_char_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+    find.restype = ctypes.c_int32
+    free.argtypes, free.restype = [ctypes.c_void_p], None
+    found = ctypes.c_void_p()
+    try:
+        # 0：フォルダが実際にあるときだけ返す．外してある別のドライブなどでは失敗になる
+        if find(uuid.UUID(number).bytes_le, 0, None, ctypes.byref(found)) != 0 or not found.value:
+            raise OSError('SHGetKnownFolderPath')
+        return Path(ctypes.wstring_at(found.value))
+    finally:
+        free(found)
+
+
+def documents_folder():
+    """「ドキュメント」．"""
+    if sys.platform == 'win32':
+        try:
+            return _known_folder(DOCUMENTS)
+        except Exception:
+            pass
+    return _home() / 'Documents'
 
 
 def config_folder():
     """設定の置き場所．Windowsは %APPDATA%\\UM982Tool，ほかは ~/.config/UM982Tool"""
-    raise NotImplementedError
+    if sys.platform == 'win32':
+        roaming = os.environ.get('APPDATA')
+        return (Path(roaming) if roaming else _home() / 'AppData' / 'Roaming') / NAME
+    return _home() / '.config' / NAME
 
 
 def log_folder():
     """記録の置き場所．ドキュメント\\UM982Tool"""
-    raise NotImplementedError
+    return documents_folder() / NAME
+
+
+def file_error(error):
+    """ファイルを読み書きできない理由．例外の文は使わない．"""
+    if getattr(error, 'winerror', None) in (32, 33):
+        return 'ほかのソフトが使用中'
+    if error.errno == errno.ENOSPC:
+        return '空き容量なし'
+    if error.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
+        return '権限なし'
+    if error.errno in (errno.ENOENT, errno.ENOTDIR):
+        return 'ファイルかフォルダなし'
+    return 'ディスク，ネットワーク'
+
+
+# ---- 設定 ----
+
+
+def _clean(value):
+    """パスワードの入る欄を落とした写し．"""
+    if isinstance(value, dict):
+        return {k: _host(v) if k == 'host' else _clean(v) for k, v in value.items() if not re.search('pass|pw', str(k), re.I)}
+    if isinstance(value, (list, tuple)):
+        return [_clean(v) for v in value]
+    return value
+
+
+def _host(value):
+    """配信局のアドレス．「user:password@host」の形で書く人がいる．つながらない形なので，丸ごと残さない．"""
+    if isinstance(value, str) and re.search('[@:]', re.sub('^[a-z]+://', '', value.strip(), flags=re.I)):
+        return ''
+    return _clean(value)
+
+
+def _patient(work):
+    """断られたら，少し待ってやり直す．"""
+    for left in reversed(range(TRIES)):
+        try:
+            return work()
+        except PermissionError:
+            if not left:
+                raise
+            time.sleep(PAUSE)
 
 
 class Store:
+    """設定のファイル．どの関数も例外を出さず，別々のスレッドや，2つ起動したUM982Toolから同時に使ってよい．"""
+
     def __init__(self, folder=None):
-        self._folder = Path(folder) if folder else None
+        self._folder = Path(folder) if folder else config_folder()
+        self._file = self._folder / 'settings.json'
+        self._lock = threading.Lock()
 
     def load(self):
-        """保存した設定のdict．ないとき，壊れているときは {}．壊れたファイルは settings.broken.json に残す．"""
-        return {}
+        """保存した設定のdict．ないとき，読めないとき，壊れているときは {}．壊れたファイルは settings.broken.json に残す．"""
+        with self._lock:
+            try:
+                data = _patient(self._file.read_bytes)
+            except OSError:
+                return {}
+            try:
+                settings = json.loads(data.decode('utf-8-sig'))  # メモ帳で直すと，先頭にBOMが付くことがある
+                if isinstance(settings, dict):
+                    return settings
+            except (ValueError, RecursionError):
+                pass
+            try:
+                _patient(lambda: os.replace(self._file, self._folder / 'settings.broken.json'))
+            except OSError:
+                pass  # もう1つのUM982Toolが先に移した
+            return {}
 
     def save(self, settings):
         """設定を書く．パスワードの欄は，どの深さにあっても落とす．{ok, error}"""
-        return {'ok': False, 'error': '未実装'}
+        try:
+            if not isinstance(settings, dict):
+                raise TypeError
+            data = json.dumps(_clean(settings), indent=1, allow_nan=False).encode()
+        except (TypeError, ValueError, RecursionError):
+            return {'ok': False, 'error': '設定を保存できません．値の形が不正'}
+        part = self._folder / f'settings.{os.getpid()}.tmp'  # 2つ起動しても，同じ名前に書かない
+        with self._lock:
+            try:
+                self._folder.mkdir(parents=True, exist_ok=True)
+                with open(part, 'wb') as file:
+                    file.write(data)
+                    file.flush()
+                    os.fsync(file.fileno())  # 置き換えたあとに電源が切れても，中身が空にならないように
+                _patient(lambda: os.replace(part, self._file))
+            except OSError as error:
+                try:
+                    part.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                return {'ok': False, 'error': f'設定を保存できません．{file_error(error)}'}
+        return {'ok': True, 'error': ''}
