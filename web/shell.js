@@ -21,6 +21,7 @@
      APP.corrConfig    補正データの接続の設定（パスワードを含む．保存しない）．補正データの枠が入れる．null なら，接続は枠を出して知らせるだけ
      APP.saveFile(name, text)  APP.openFile(kind)→{ok,name,path,text}
      APP.saveCsv(種類, text)  名前に日時を付けて保存する．偽の値なら _sim も付ける
+     APP.sourceName()  今の値の出どころの名前．ポート名，ログの名前，偽データ，擬似UM982．書き出すファイルに入れる
      APP.call(名前, …引数)  Pythonの関数．例外も {ok:false,error} にする
      APP.order(題, 命令)  APP.run で送り，結果をステータスバーに出す
      APP.num(値, 小数の桁)  nullなら —
@@ -776,6 +777,12 @@ function fakeText() {
   return kind === 'serial' && sim ? '擬似UM982' : '';
 }
 let logSim = false;
+/* 今の値の出どころの名前．書き出すファイルに入れる */
+APP.sourceName = () => {
+  const { kind, name, port } = APP.link, fake = fakeText();
+  if (kind === 'log') return fake === '再生' ? name : `${name}　擬似UM982`;
+  return fake || port || '';
+};
 function judge(rx, t, link, corr) { return UM.diagnose(rx, { now: t, state: link.state, since: link.since, ended: link.ended, base: APP.base, corr: link.kind === 'serial' ? corr : null }); }
 function drawStatus() {
   const { rx, link } = APP, set = (id, s, cls = '') => { const c = cells[id]; APP.text(c, s); c.hidden = !s; if (c.className !== cls) c.className = cls; };

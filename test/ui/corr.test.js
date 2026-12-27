@@ -90,6 +90,11 @@ test('4行の表：状態，量，古さ', async () => {
   await ev(() => poll({ state: 'lost', error: 'ntrip.example.jp:2101から返事なし．ポート番号，配信局の停止' }));
   await drawn();
   A.deepEqual([(await stage('caster'))[0], await line('caster').getAttribute('class')], ['切断', 'B']);
+  A.deepEqual([await stage('um982'), await line('um982').getAttribute('class') || ''], [['—', '48210', 'B', '0.5'], '']); // 送った量は残るが，今は送っていない
+  await ev(() => poll({ state: 'open', error: '', sent: 0, sent_age: null }));
+  await drawn();
+  A.equal((await stage('um982'))[0], '—');
+  await ev(() => poll({ sent: 48210, sent_age: 9 }));
 });
 test('切断したあとも，理由は次の接続まで残る．解の古い値は残さない', async () => {
   await ev(() => poll({ state: 'closed', error: '認証の失敗．ユーザー名，パスワード' }));
@@ -97,7 +102,7 @@ test('切断したあとも，理由は次の接続まで残る．解の古い�
   await drawn();
   A.equal(await line('error').textContent(), '認証の失敗．ユーザー名，パスワード');
   A.deepEqual(await stage('fix'), ['—', '—', '機', '—']);
-  A.equal((await stage('caster'))[0], '未接続');
+  A.deepEqual([(await stage('caster'))[0], (await stage('um982'))[0]], ['未接続', '—']);
   A.equal(await line('host').locator('input').isDisabled(), false);
   await ev(() => { window.refuse = 'マウントポイントの書式が不正'; });
   await press('open');

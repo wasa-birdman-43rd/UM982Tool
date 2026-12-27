@@ -7,7 +7,7 @@ const POINT = [ // 番号，項目，単位，表示
   ['se', '東西 σ', 'm', (p) => num(p.se, 4)], ['sn', '南北 σ', 'm', (p) => num(p.sn, 4)], ['su', '高さ σ', 'm', (p) => num(p.su, 4)],
 ];
 const DIFF = [['e', '東西', 'm', 4], ['n', '南北', 'm', 4], ['u', '高さ', 'm', 4], ['h', '水平距離', 'm', 4], ['d', '距離', 'm', 4], ['az', '方位', '°', 3], ['sh', '水平 σ', 'm', 4]];
-const points = [{ pos: [], on: false, avg: null }, { pos: [], on: false, avg: null }]; // 点Aと点B
+const points = [{ pos: [], on: false, avg: null, from: '' }, { pos: [], on: false, avg: null, from: '' }]; // 点Aと点B．fromは，測ったときの受信元の名前
 const cells = {};
 let last = null, diff = null, at = -Infinity, csv;
 
@@ -17,7 +17,11 @@ function take() {
   const g = APP.rx.gga;
   if (!g || g === last) return;
   last = g;
-  if (g.q >= 1) for (const p of points) if (p.on) p.pos.push({ t: g.t, lat: g.lat, lon: g.lon, alt: g.alt, q: g.q });
+  if (g.q >= 1) for (const p of points) if (p.on) { p.pos.push({ t: g.t, lat: g.lat, lon: g.lon, alt: g.alt, q: g.q }); p.from = APP.sourceName(); }
+}
+function write() {
+  const [a, b] = points;
+  APP.saveCsv('twopoint_', STATS.twoPointCsv(diff, a.from === b.from ? a.from : `${a.from}，${b.from}`, { a: a.avg, b: b.avg }));
 }
 /* 計算は毎秒1回まで．押したときはすぐ */
 function show(now = false) {
@@ -46,7 +50,7 @@ APP.pane({
       p.state = el('em');
       return [el('span', null, name), p.start, p.stop, p.state];
     });
-    csv = el('button', { class: 'btn', 'data-help': 'twopoint.csv', onclick: () => APP.saveCsv('twopoint_', STATS.twoPointCsv(diff)) }, 'CSVで書き出す');
+    csv = el('button', { class: 'btn', 'data-help': 'twopoint.csv', onclick: write }, 'CSVで書き出す');
     const cell = (key) => (cells[key] = el('td', { class: 'r' }));
     body.append(el('div', { class: 'bar' }, tools, el('i'), csv), el('div', { class: 'two' },
       el('table', null, el('tr', null, el('th', { style: 'width:62px', 'data-help': 'twopoint.item' }, '項目'), el('th', { class: 'r', 'data-help': 'twopoint.a' }, '点A'), el('th', { class: 'r', 'data-help': 'twopoint.b' }, '点B'), el('th', { style: 'width:36px', 'data-help': 'twopoint.unit' }, '単位')),

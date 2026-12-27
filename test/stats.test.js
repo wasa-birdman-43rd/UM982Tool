@@ -275,6 +275,48 @@ test('静止試験：全部同じ時刻に届いたら，周期が決まらな�
   heading(s, [[1100, 10], [1200, 10], [1300, 10]]); // 間隔は 0，0，100，100，100．周期100 ms
   A.equal(item(s.result(1300), 'hdg').miss, 1 + 9); // 始めの1000 msで9回
 });
+/* 受信機の時刻つきの方位．listは [届いた時刻, 受信機の時刻ms か null] */
+const DAY = 86400e3;
+const timed = (s, list) => { for (const [t, ms] of list) s.add({ gga: null, hdg: { t, ok: true, hdg: 10, pitch: 1, len: 0.5 }, utc: () => (ms == null ? null : ((ms % DAY) + DAY) % DAY) }); };
+const missed = (list, to = list.at(-1)[0], from = list[0][0]) => { const s = new S.Static(); s.start(from); timed(s, list); return item(s.result(to), 'hdg').miss; };
+const line = (n, f) => Array.from({ length: n }, (_, i) => f(i));
+
+test('静止試験：何行かまとまって届いても，受信機の時刻が続いていれば欠落にしない', () => {
+  // 50 msごとの行が，100 msごとに2行ずつ．200回と201回のどちらでも0．届いた時刻だけで数えると，0と100になる
+  const pair = (n, skip = []) => line(n, (i) => [100 + 100 * (i >> 1), 5e6 + 50 * i]).filter((_, i) => !skip.includes(i));
+  for (const n of [200, 201]) for (const late of [0, 50, 99]) A.equal(missed(pair(n), 100 + 100 * ((n - 1) >> 1) + late, 0), 0, `${n} ${late}`);
+  A.equal(missed(pair(201, [40, 41, 42, 77])), 4); // 本当に抜けた4回は数える
+  A.equal(missed(pair(200), 10050 + 2000, 0), 40); // 最後の行（10000）のあとの2.05秒．50 msが41回ぶんで，1を引く
+  // PCが2秒止まって，40回ぶんがまとまって届いた．そのうち3回が抜けている
+  const stall = line(200, (i) => [i >= 60 && i < 100 ? 5000 : 50 * i, 5e6 + 50 * i]);
+  A.equal(missed(stall), 0);
+  A.equal(missed(stall.filter((_, i) => i < 70 || i > 72)), 3);
+});
+test('静止試験：0時をまたぐ．受信機の時刻がない回と，時刻が飛んだところは，届いた時刻で数える', () => {
+  const flow = (utc, n = 100) => line(n, (i) => [100 * i, utc(i)]);
+  A.equal(missed(flow((i) => DAY - 5000 + 100 * i)), 0);
+  A.equal(missed(flow((i) => DAY - 5000 + 100 * i).filter((_, i) => i < 48 || i > 52)), 5); // 0時をはさんで5回
+  A.equal(missed(flow((i) => (i % 7 ? 100 * i : null))), 0);
+  A.equal(missed(flow((i) => (i < 50 ? null : 100 * i)).filter((_, i) => i !== 20 && i !== 80)), 2);
+  A.equal(missed(flow((i) => 1e6 + 100 * i + (i < 50 ? 0 : 18000))), 0); // うるう秒を知って，18秒進んだ
+  A.equal(missed(flow((i) => 1e6 + 100 * i - (i < 50 ? 0 : 5000))), 0); // 5秒戻った
+  // ログの再生は，3秒を超える空白を3秒に縮める．1 Hzで，600秒の空白は届いた時刻の3秒（2回），5秒の空白は受信機の時刻（4回）
+  const log = (gap) => line(20, (i) => [1000 * i + (i < 10 ? 0 : 2000), 1e6 + 1000 * i + (i < 10 ? 0 : gap - 1000)]);
+  A.deepEqual([missed(log(600e3)), missed(log(5000))], [2, 4]);
+});
+test('静止試験：core.jsの受信機の時刻を，そのまま使える', () => {
+  const UM = require('../web/core.js'), demo = new UM.Demo({ start: Date.UTC(2026, 11, 27, 23, 59, 50) }), rx = new UM.Rx(), s = new S.Static();
+  for (const [name] of UM.OUTPUTS) demo.per[name] = 0;
+  Object.assign(demo.per, { UNIHEADINGA: 0.05, GPGGA: 0.05 });
+  s.start(0);
+  let t = 0;
+  for (let i = 0; i < 201; i++) { // 50 msごとに作り，2回ぶんを同じ時刻に渡す
+    if (i % 2 === 0) t += 100;
+    for (const text of demo.step(0.05)) if (i !== 101 && i !== 150 && rx.feed(text, t)) s.add(rx);
+  }
+  const r = s.result(t);
+  A.deepEqual(r.items.map((x) => [x.n, x.miss]), Array(6).fill([199, 2]));
+});
 test('静止試験：緯度，経度，標高，方位の0は値．解があってもピッチだけ読めない回', () => {
   const s = new S.Static();
   s.start(0);
@@ -384,6 +426,18 @@ test('静止試験のCSV', () => {
   A.equal(table(S.staticCsv(s.result(200)))[1][3], '0.0000'); // 丸めて360.0000にしない
   const empty = table(S.staticCsv(new S.Static().result(0)));
   A.deepEqual(empty[1], ['方位', '°', '0', '', '', '', '0', '0.0']);
+});
+test('CSVの受信元と，2点の値．省けば今までと同じ', () => {
+  const s = new S.Static(), r = s.result(0), p = site(35.2952, 136.2461), a = { ...p(0, 0, 100.5), n: 240, se: 0.3, sn: 0.4, su: 1.25, q: 4 }, b = { ...p(3, 4, null), n: 12, se: null, sn: 0.1, su: null, q: null }, two = S.twoPoint(a, b);
+  const plain = S.staticCsv(r), diff = S.twoPointCsv(two), rest = (text) => text.slice(1);
+  A.equal(S.staticCsv(r, '偽データ'), '\ufeff受信元,偽データ\r\n' + rest(plain));
+  A.equal(S.twoPointCsv(two, 'COM3'), '\ufeff受信元,COM3\r\n' + rest(diff));
+  A.equal(S.staticCsv(r, 'a,"b".log').split('\r\n')[0], '\ufeff受信元,"a,""b"".log"'); // ログの名前にはカンマが入ることがある
+  A.equal(S.staticCsv(r, 'a\nb').split('\r\n')[0], '\ufeff受信元,"a\nb"');
+  const points = ['', '点,点数,解（0なし 1単独 2DGNSS 4Fix 5Float）,緯度 [°],経度 [°],標高 [m],東西σ [m],南北σ [m],高さσ [m]',
+    'A,240,4,35.295200000,136.246100000,100.5000,0.3000,0.4000,1.2500', `B,12,混在,${b.lat.toFixed(9)},${b.lon.toFixed(9)},,,0.1000,`, ''].join('\r\n');
+  A.equal(S.twoPointCsv(two, '擬似UM982', { a, b }), '\ufeff受信元,擬似UM982\r\n' + rest(diff) + points);
+  A.equal(S.twoPointCsv(two, undefined, { a, b }), diff + points);
 });
 test('2点の差のCSV．値がなければ空欄', () => {
   const head = ['東西 [m]', '南北 [m]', '高さ [m]', '水平距離 [m]', '距離 [m]', '方位 [°]', '水平σ [m]'];
