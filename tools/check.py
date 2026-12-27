@@ -10,7 +10,7 @@
 1  node --test     test/ の下の *.test.js（e2e/ と host/ は除く）
 2  Pythonの試験    test/ と test/contract/ の test_*.py（unittest．1ファイルずつ別のプロセス）
 3  擬似UM982       test/host/ の *.cpp を1つずつ build/host/ にコンパイルし，test_*.cpp は実行する
-4  通し試験        test/e2e/ の *.js と *.py を名前の順に実行する（_ で始まるものと shots.js は除く）
+4  通し試験        test/e2e/ の *.js と *.py を同時に実行する（_ で始まるものと shots.js は除く）
 5  画面の撮影      tools/shots.js か test/e2e/shots.js に，置き場所 artifacts/ を渡して実行する
 
 3から5は，終了コード0で合格．標準ライブラリだけで動く．
@@ -29,7 +29,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 WINDOWS = os.name == 'nt'
-WORKERS = os.cpu_count() or 2
+WORKERS = max(2, os.cpu_count() or 2)
 
 
 # ---- 命令の実行 ----
@@ -59,7 +59,7 @@ def kill_tree(process):
 
 def run(name, command, timeout=300, path=None):
     """命令を1つ動かす．path：Pythonの部品を最初に探すフォルダ．"""
-    env = dict(os.environ, PYTHONUTF8='1', NO_COLOR='1')
+    env = dict(os.environ, PYTHONUTF8='1', NO_COLOR='1', PYTHON=sys.executable)  # PYTHONは，通し試験の _kit.js が使う
     env.pop('FORCE_COLOR', None)
     paths = [str(path or ''), str(ROOT), str(ROOT / 'test'), env.get('PYTHONPATH', '')]
     env['PYTHONPATH'] = os.pathsep.join(p for p in paths if p)
@@ -222,8 +222,11 @@ def step_e2e():
     built = together([lambda source=source: compile_host(source) for source in files('test/host', '*.cpp')])
     if not all(result.ok for result in built):
         return built
-    # 時間を計る試験があるので，同時には走らせない
-    return [run(name_of(path), ['node' if path.suffix == '.js' else sys.executable, path], timeout=600) for path in scripts]
+    # ほとんどが待つ時間なので，同時に動かす．どの試験も，自分の空きポートと一時フォルダを使う
+    def job(path):
+        return lambda: run(name_of(path), ['node', '--test-reporter=spec', path] if path.suffix == '.js' else [sys.executable, path], timeout=600)
+
+    return together([job(path) for path in scripts])
 
 
 def step_shots():

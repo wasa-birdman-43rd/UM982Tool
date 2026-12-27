@@ -90,6 +90,15 @@ class CheckTest(unittest.TestCase):
                 self.assertEqual(code, 1, out)
                 self.assertIn(f'{number} {check.STEPS[number][0]}：失敗', out)
 
+    def test_e2e_scripts_run_at_once(self):
+        wait = (
+            "const fs = require('fs'); fs.writeFileSync('ME', '');\n"
+            "const end = Date.now() + 20000; (function look() { if (fs.existsSync('YOU')) return; if (Date.now() > end) process.exit(1); setTimeout(look, 20); })();\n"
+        )
+        tree = {f'test/e2e/{me}.js': wait.replace('ME', me).replace('YOU', you) for me, you in ('ab', 'ba')}
+        code, out = self.check(tree, '--only', '4')
+        self.assertEqual(code, 0, out)
+
     def test_compile_error_fails(self):
         code, out = self.check({'test/host/server.cpp': 'int main() { return x; }\n'}, '--only', '3')
         self.assertEqual(code, 1, out)
