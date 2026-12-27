@@ -137,8 +137,9 @@ test('Tabキーは，見えている順（左の列から，上から下）に�
     A.deepEqual(got.map((x) => x[0]), [...got].sort((a, b) => a[1] - b[1] || a[2] - b[2]).map((x) => x[0]), key);
   }
   await p.setViewportSize({ width: 1440, height: 500 });
-  await sleep(150);
-  await p.evaluate(() => { document.getElementById('tree').scrollTop = 40; });
+  // 縮めた窓に枠が合って，送れるようになるまで待つ（決まった時間だけでは，PCが忙しいと足りない）
+  await p.waitForFunction(() => { const n = document.getElementById('tree'); return n.scrollHeight - n.clientHeight >= 40; });
+  A.equal(await p.evaluate(() => { const n = document.getElementById('tree'); n.scrollTop = 40; return n.scrollTop; }), 40);
   await p.fill('#cmd input', 'MO');
   await menu('diag', '衛星配置');
   A.deepEqual((await order()).map((x) => x[0]).slice(0, 2), ['message', 'sky']);
