@@ -36,6 +36,7 @@ from test.contract.test_link import GGA, HDG, Board  # noqa: E402
 from test.contract.test_link import LinkCase as Contract  # noqa: E402
 
 OK = {'ok': True, 'error': ''}
+REAL = {name: getattr(link_module, name) for name in ('RETRY', 'WAIT', 'WRITE_WAIT', 'TRY', 'ASK')}  # 縮める前の長さ
 
 
 def link_threads():
@@ -45,16 +46,15 @@ def link_threads():
 class LinkCase(Contract):
     """どの試験のあとも，スレッドが残っていないことを確かめる．"""
 
-    FAST = {'RETRY': 0.1, 'WAIT': 0.02}  # 待つ長さを縮める．Noneの試験は，本当の長さで動く
+    FAST = {'RETRY': 0.1, 'WAIT': 0.02}  # 待つ長さを縮める
 
     def setUp(self):
         self.addCleanup(lambda: self.assertEqual(link_threads(), []))
-        for name, value in (self.FAST or {}).items():
+        for name, value in self.FAST.items():
             self.set(name, value)
-        if self.FAST:  # pyserialは，ソケットを閉じるたびに0.3秒眠る
-            patch = mock.patch.object(protocol_socket, 'time', mock.Mock())
-            patch.start()
-            self.addCleanup(patch.stop)
+        patch = mock.patch.object(protocol_socket, 'time', mock.Mock())  # pyserialは，ソケットを閉じるたびに0.3秒眠る
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def set(self, name, value):
         patch = mock.patch.object(link_module, name, value)
@@ -78,6 +78,23 @@ class LinkCase(Contract):
         return result
 
 
+# ---- 約束の数 ----
+
+
+class NumbersTest(unittest.TestCase):
+    """第8節に書いてある数．ほかの試験は待つ長さを縮めるので，元の値はここで見る．"""
+
+    def test_numbers(self):
+        self.assertEqual((link_module.RETRY, Link.GGA_KEEP, Link().maxlines, MAX_LINE), (1, 10, 20000, 20000))
+        self.assertEqual(sorted(BAUDS, reverse=True), [921600, 460800, 230400, 115200, 57600, 38400, 19200, 9600])
+        one = link_module.TRY + link_module.WAIT  # 時間になる直前に始めた読み取りの分も入れる
+        self.assertLessEqual(round(one, 3), 1.2)
+        self.assertLess(one * len(BAUDS), link_module.AUTO_LIMIT)
+        self.assertLessEqual(link_module.AUTO_LIMIT + link_module.LEAVE, 12)
+        self.assertLess(link_module.WAIT + link_module.LEAVE, 1)  # 判定中のclose()
+        self.assertLess(link_module.WRITE_WAIT + link_module.WAIT, link_module.CLOSE_WAIT)
+
+
 # ---- 行に分ける ----
 
 
@@ -90,6 +107,7 @@ class SplitterTest(unittest.TestCase):
         self.assertEqual(self.split(b'$a\r\n$b\n\r\n\n$c\r\n$d'), [b'$a', b'$b', b'$c'])
         self.assertEqual(self.split(b'$a\r', b'\n$b\r', b'\n'), [b'$a', b'$b'])
         self.assertEqual(self.split(b'$a\rb\r\n'), [b'$a\rb'])  # 途中のCRは行の終わりではない
+        self.assertEqual(self.split(b'$a \t\r\n b\n'), [b'$a \t', b' b'])  # 除くのは改行だけ
 
     def test_first_line(self):
         self.assertEqual(self.split(b'half*00\r\nOK\r\n'), [b'OK'])
@@ -203,6 +221,7 @@ class SocketTest(LinkCase):
         states = [link.poll() for _ in range(3)]
         self.assertEqual([s['lines'] for s in states], [['$2b', '$2c'], ['$3a', '$3b', '$3c'], []])
         self.assertEqual([s['state'] for s in states], ['lost', 'open', 'open'])
+        self.assertEqual([s['error'] for s in states], [f'{board.url}が切れました．再接続待ち', '', ''])
         self.assertEqual([s['opens'] for s in states], [2, 3, 3])
         self.assertEqual([s['dropped'] for s in states], [4, 4, 4])  # 開き直しても0に戻らない
 
@@ -381,6 +400,7 @@ class RecordTest(LinkCase):
             board.send(data)
             sent += data
             self.until(link, lambda _, state: state['rec']['bytes'] == len(sent))
+            self.assertEqual(os.path.getsize(path), len(sent))  # もうファイルにある．急に終わっても残る
             board.close()
             _, _, state = self.state(link, 'lost')
             self.assertEqual(state['rec'], {'on': True, 'path': path, 'bytes': len(sent)})
@@ -441,15 +461,25 @@ class RecordTest(LinkCase):
         self.assertIn('空き容量', link.poll()['error'])  # 次に記録を始めるか止めるまで残る
         self.assertTrue(link.record(True, self.folder)['ok'])
         self.assertEqual(link.poll()['error'], '')
+        link.record(False)
+
+        room = [0]
+        self.record_to(link, write)
+        board.send('$3\r\n')
+        self.until(link, lambda _, state: state['error'])
+        self.assertEqual(link.record(False), {'ok': True, 'path': '', 'bytes': 0, 'error': ''})
+        self.assertEqual(link.poll()['error'], '')
 
     def test_lost_and_closed(self):
         board, link = self.connect()
         path = link.record(True, self.folder)['path']
         board.close()
         self.state(link, 'lost')
+        refused = {'ok': False, 'path': '', 'bytes': 0, 'error': f'{board.url}が切れました．再接続待ち'}
+        self.assertEqual(link.record(True, self.folder), refused)  # openでなければ，始めるのはできない
+        self.assertEqual(link.poll()['rec']['path'], path)  # 前からの記録は続いている
         self.assertEqual(link.record(False)['path'], path)  # 途切れている間も止められる
-        result = link.record(True, self.folder)  # 始めるのはできない
-        self.assertEqual((result['ok'], result['error']), (False, f'{board.url}が切れました．再接続待ち'))
+        self.assertEqual(link.record(True, self.folder), refused)
 
 
 # ---- 同時に呼ぶ ----
@@ -723,18 +753,19 @@ if os.name == 'posix':
 
         def test_unplug_and_new_number(self):
             """シリアル番号があれば，別の名前で戻っても追う．"""
-            board, plugged = self.board(230400), []
+            other, board, plugged = self.board(), self.board(230400), []
             link = self.link()
             link.ports = lambda: [{'device': b.name, 'name': '', 'id': number} for b, number in plugged]
-            plugged[:] = [(board, '10C4:EA60:AB12')]
+            plugged[:] = [(other, '10C4:EA60:XX99'), (board, '10C4:EA60:AB12')]
             self.assertTrue(link.open(board.name, 230400)['ok'])
             plugged.clear()
             state = self.pull(link, board)
             self.assertEqual((state['port'], state['error']), (board.name, f'{board.name}が切れました．再接続待ち'))
-            other, back = self.board(), self.board(230400)
+            back = self.board(230400)
             plugged[:] = [(other, '10C4:EA60:XX99'), (back, '10C4:EA60:AB12')]
             _, _, state = self.state(link, 'open')
             self.assertEqual((state['port'], state['baud'], state['opens']), (back.name, 230400, 2))
+            self.assertEqual(termios.tcgetattr(back.slave)[4], termios.B230400)
             back.send(GGA + '\r\n')
             self.assertEqual(self.until(link, lambda lines, _: lines)[0], [GGA])
             plugged.clear()  # もう一度抜くと，新しい名前で切れたと出る
@@ -796,6 +827,36 @@ if os.name == 'posix':
             shown[:] = [1]
             self.stays_lost(link)
 
+        def test_list_that_fails(self):
+            """ポートの一覧が取れない間は，同じ名前で開き直す．そのあとで名前が変わっても追う．"""
+            boards, link, shown = self.plug(['10C4:EA60:AB12'] * 2)
+            shown[:] = [0]
+            self.assertTrue(link.open(boards[0].name, 115200)['ok'])
+            shown.clear()
+            with mock.patch.object(link_module, '_read', side_effect=OSError('x')):
+                self.state(link, 'lost')
+            self.assertEqual(self.state(link, 'open')[2]['port'], boards[0].name)
+            self.pull(link, boards[0])
+            shown[:] = [1]
+            self.assertEqual(self.state(link, 'open')[2]['port'], boards[1].name)
+
+        def test_old_lines_keep_the_old_name(self):
+            """名前が変わったあとでも，前の接続の行は，前の名前と一緒に返す．"""
+            boards, link, shown = self.plug(['1A86:7523:'] * 2)
+            shown[:] = [0]
+            self.assertTrue(link.open(boards[0].name, 115200)['ok'])
+            boards[0].send(GGA + '\r\n')
+            time.sleep(0.1)
+            shown.clear()
+            boards[0].unplug()
+            time.sleep(0.05)
+            shown[:] = [1]
+            time.sleep(0.25)
+            first, second = link.poll(), link.poll()
+            old, new = boards[0].name, boards[1].name
+            self.assertEqual((first['port'], first['lines'], first['error']), (old, [GGA], f'{old}が切れました．再接続待ち'))
+            self.assertEqual((second['state'], second['port'], second['opens']), ('open', new, first['opens'] + 1))
+
         def test_other_kind_or_no_id(self):
             for ids in (['1A86:7523:', '0403:6001:'], ['', '']):
                 boards, link, shown = self.plug(ids)
@@ -823,13 +884,13 @@ if os.name == 'posix':
             self.assertTrue(second.open(board.name, 115200)['ok'])
 
         def test_no_rights(self):
-            """管理者で動く試験では，本当の権限なしを作れない．pyserialが出す形をそのまま投げる．"""
-            def refuse(path, *_):
-                raise PermissionError(errno.EACCES, 'Permission denied', path)
-
-            with mock.patch('serial.serialposix.os.open', refuse):
-                result = self.link().open('/dev/ttyUSB0', 115200)
-            self.assertEqual(result, {'ok': False, 'baud': None, 'error': '/dev/ttyUSB0を開けません．使う権限なし'})
+            """管理者で動く試験では，本当の権限なしを作れない．OSが出す形をそのまま投げる．抜けた直後の番号も同じ．"""
+            for code, error in (
+                (errno.EACCES, 'を開けません．使う権限なし'), (errno.ENODEV, 'がありません'), (errno.ENXIO, 'がありません'),
+            ):
+                with mock.patch('serial.serialposix.os.open', side_effect=OSError(code, os.strerror(code))):
+                    result = self.link().open('/dev/ttyUSB0', 115200)
+                self.assertEqual(result, {'ok': False, 'baud': None, 'error': '/dev/ttyUSB0' + error})
 
         def test_not_a_serial_port(self):
             result = self.link().open('/dev/null', 115200)
@@ -847,18 +908,27 @@ if os.name == 'posix':
                 self.assertFalse(link.open('/dev/um982-nothing', 115200)['ok'])
             self.assertEqual(len(os.listdir('/dev/fd')), before)
 
-    class RealTimeTest(PtyCase):
-        """自動判定を，本当の長さで測る．長いので，全部を同時に動かす．"""
+    class TimeTest(PtyCase):
+        """自動判定と開き直しの長さを測る．どれも3分の1に縮めて，全部を同時に動かす．"""
 
-        FAST = None
+        FAST = {name: value / 3 for name, value in REAL.items()}
 
         def test_auto(self):
+            attempts, real = [], link_module._open_port
+
+            def opening(name, baud):
+                if name.startswith('socket://'):
+                    attempts.append(time.monotonic())
+                return real(name, baud)
+
+            self.set('_open_port', opening)
+            self.connect()[0].close()  # 戻ってこない相手
             line = (GGA + '\r\n').encode()
             boards = {
                 'silent': self.board(answer=False),  # 無言
                 'noisy': self.board(answer=False, talk=AutoTest.NOISE, noise=AutoTest.NOISE),  # 化け続ける
                 'talking': self.board(460800, talk=line),
-                'slow': self.board(230400, talk=line, every=1, answer=False),  # 1秒に1回出すだけで，命令に答えない
+                'slow': self.board(230400, talk=line, every=1 / 3, answer=False),  # 1秒に1回出すだけで，命令に答えない
             }
             links = {name: self.link() for name in boards}
 
@@ -879,16 +949,19 @@ if os.name == 'posix':
                 result, seconds = results[name]
                 error = f'{boards[name].name}から応答なし．通信速度，ケーブル，電源'
                 self.assertEqual(result, {'ok': False, 'baud': None, 'error': error})
-                self.assertLess(seconds, 1.2 * len(BAUDS) + 0.5)
+                self.assertLess(seconds, 1.2 / 3 * len(BAUDS) + 0.3)
                 self.assertEqual(links[name].poll()['state'], 'closed')
             self.assertEqual(boards['silent'].heard, b'\r\nVERSIONA\r\n')  # 1つの速度に1回だけ
             self.assertEqual(results['talking'][0]['baud'], 460800)
-            self.assertLess(results['talking'][1], 1.6)
+            self.assertLess(results['talking'][1], 1.2 / 3 + 0.3)
             self.assertEqual(boards['talking'].heard, b'')  # 正しい行を出している基板には聞かない
             self.assertEqual(results['slow'][0]['baud'], 230400)
+            waits = [b - a for a, b in zip(attempts, attempts[1:])]
+            self.assertGreater(len(waits), 6)
+            self.assertTrue(all(1 / 3 <= wait < 0.6 for wait in waits), waits)  # 1秒ごとに開き直す
 
     class AutoTest(PtyCase):
-        NOISE = b'\xf8\x1e$\x80*00\r\n$G\x00GGA*00\nabc*00\r\n$no star\r\n#x*0G\r\n'  # どれも正しい形ではない
+        NOISE = b'\xf8\x1e$\x80*00\r\n$G\x00GGA*00\nabc*00\r\n$no star\r\n#x*0G\r\n$x*000\r\n#x*1234567\r\n'  # どれも正しい形ではない
 
         def test_finds_the_speed(self):
             """どの速度の基板でも，順番に試して見つける．"""
@@ -915,6 +988,25 @@ if os.name == 'posix':
             started = time.monotonic()
             self.assertEqual(self.link().open(board.name, 'auto')['baud'], 115200)
             self.assertLess(time.monotonic() - started, 1.2)
+
+        def test_line_in_pieces(self):
+            """実物のポートでは，1行が何回にも分かれて届く．"""
+            board, link = self.board(answer=False), self.link()
+            stop = threading.Event()
+
+            def talk():
+                while not stop.is_set():
+                    for start in range(0, len(GGA), 40):
+                        board.send(GGA[start : start + 40])
+                        time.sleep(0.03)
+                    board.send('\r\n')
+
+            talking = self.background(talk)
+            try:
+                self.assertEqual(link.open(board.name, 'auto')['baud'], 115200)
+            finally:
+                stop.set()
+                talking()
 
         def test_limit(self):
             """変換ICの返事が遅くても，全体の上限で打ち切る．"""
@@ -1107,7 +1199,8 @@ class Windows:
                 device.writing = True
                 with device.wake:
                     device.wake.wait_for(lambda: device.gone, limits.WriteTotalTimeoutConstant / 1000)
-                time.sleep(0.05)  # ドライバーの後始末
+                if device.gone:
+                    time.sleep(0.05)  # ドライバーの後始末
                 device.writing = False
                 # 途中で抜けたときは中止．時間切れは，短い長さで成功になる
                 return self.fail(self.ERROR_OPERATION_ABORTED) if device.gone else self.fail(121, 1)
@@ -1184,6 +1277,7 @@ class WindowsTest(LinkCase):
         self.assertEqual(self.link().open('COM3', 'auto')['baud'], 9600)
         self.assertEqual({baud for baud, _, _ in device.dcb}, set(BAUDS))
         self.assertEqual({(dtr, rts) for _, dtr, rts in device.dcb}, {(0, 0)})
+        self.assertEqual(device.limits.WriteTotalTimeoutConstant, 1000)  # 判定の間だけ短くする
         self.assertEqual(self.win.calls, ['COM3'])  # 判定の間，開くのは1回だけ
 
     def test_speed_the_chip_does_not_have(self):
@@ -1196,6 +1290,31 @@ class WindowsTest(LinkCase):
         self.assertEqual(link.open('COM3', 921600)['error'], 'COM3を開けません．この通信速度に非対応')
         self.assertEqual(link.open('COM3', 'auto')['baud'], 57600)
 
+    def test_line_from_the_speed_before(self):
+        """速度を変える間際に届いた行を，次の速度のものと間違えない．"""
+        self.set('TRY', 0.06)
+        self.set('ASK', 0.01)
+        device = self.win.plug('COM3', number='A1')
+        real = self.win.SetCommState
+
+        def late(handle, ref):
+            if device.baud == 115200 and ref._obj.BaudRate == 460800:
+                self.win.send(device, (GGA + '\r\n').encode())
+            return real(handle, ref)
+
+        self.win.SetCommState = late
+        self.assertIn('応答なし', self.link().open('COM3', 'auto')['error'])
+
+    def test_stuck_while_judging(self):
+        """送れないポート（相手のない仮想ポートなど）でも，1つの速度に1.2秒より長くかけない．3分の1の長さで測る．"""
+        for name in ('WAIT', 'WRITE_WAIT', 'TRY', 'ASK'):
+            self.set(name, REAL[name] / 3)
+        self.set('BAUDS', BAUDS[:2])
+        self.win.plug('COM3', number='A1').stuck = True
+        started = time.monotonic()
+        self.assertEqual(self.link().open('COM3', 'auto')['error'], 'COM3から応答なし．通信速度，ケーブル，電源')
+        self.assertLess(time.monotonic() - started, 1.2 / 3 * 2 + 0.1)
+
     def test_reasons(self):
         """31番もPythonではPermissionErrorになる．使用中とは言わない．"""
         device = self.win.plug('COM3', number='A1')
@@ -1203,6 +1322,9 @@ class WindowsTest(LinkCase):
             (5, 'COM3を開けません．ほかのソフトが使用中'),
             (32, 'COM3を開けません．ほかのソフトが使用中'),
             (2, 'COM3がありません'),
+            (3, 'COM3がありません'),
+            (433, 'COM3がありません'),  # ERROR_NO_SUCH_DEVICE
+            (1167, 'COM3がありません'),  # ERROR_DEVICE_NOT_CONNECTED
             (31, 'COM3を開けません．ケーブル，ドライバー'),
             (121, 'COM3を開けません．ケーブル，ドライバー'),
         ):
@@ -1253,7 +1375,6 @@ class WindowsTest(LinkCase):
         self.assertTrue(device.ended)
         self.assertFalse(device.torn)  # 書いている途中のポートを閉じていない
 
-
     def test_long_write_at_a_slow_speed(self):
         """送り終わるのに時間切れの長さより長くかかっても，進んでいる間は送り続ける．閉じるときは待たない．"""
         self.set('WRITE_WAIT', 0.3)
@@ -1286,15 +1407,38 @@ class OtherFailureTest(LinkCase):
             self.state(link, 'open')
             link.close()
 
+    def test_read_that_never_returns(self):
+        """抜けた変換ICのドライバーが読み取りを返さなくても，close()は戻り，閉じられなかったと知らせる．"""
+        self.set('CLOSE_WAIT', 0.2)
+        board, link = self.connect()
+        gate, inside = threading.Event(), threading.Event()
+
+        def stuck(port):
+            inside.set()
+            gate.wait(10)
+            return b''
+
+        with mock.patch.object(link_module, '_read', stuck):
+            self.assertTrue(inside.wait(3))
+            started = time.monotonic()
+            self.assertEqual(link.close(), {'ok': False, 'error': 'ポートを閉じられません．ケーブル，ドライバー'})
+            self.assertLess(time.monotonic() - started, 0.5)
+            self.assertEqual(link.poll()['state'], 'closed')
+            gate.set()
+            for thread in link_threads():
+                thread.join(2)
+        self.assertEqual(board.line.recv(1), b'')  # 戻りしだい，自分で閉じる
+
     def test_quick_empty_reads_do_not_spin(self):
         """Windowsの変換ICには，抜けたあと，空のまますぐ戻り続けるものがあるかもしれない．"""
         self.set('WAIT', 0.1)
         port = mock.Mock(timeout=0.1, in_waiting=0)
         port.read.return_value = b''
-        end = time.monotonic() + 0.5
+        end = time.monotonic() + 0.3
         while time.monotonic() < end:
             self.assertEqual(link_module._read(port), b'')
-        self.assertLess(port.read.call_count, 15)
+        self.assertLess(port.read.call_count, 10)
+
 
 if __name__ == '__main__':
     unittest.main()

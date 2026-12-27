@@ -27,7 +27,7 @@ WRITE_WAIT = 1.0  # 1かたまりの送信．相手や変換ICが詰まっても
 RETRY = 1.0  # 開き直す間隔
 ASK = 0.5  # 自動判定で，正しい行がこれだけ来なければ，こちらから聞く
 TRY = 1.1  # 自動判定で，1つの速度にかける長さ．最後の読み取りの分を足して1.2秒まで
-AUTO_LIMIT = 12  # 自動判定の全体
+AUTO_LIMIT = 11  # 自動判定の全体．やめるときのLEAVEを足して12秒まで
 LEAVE = 0.8  # 開く途中でやめるとき，OSから戻るのを待つ長さ
 CLOSE_WAIT = 3  # 閉じるとき
 
@@ -280,6 +280,7 @@ class _Session:
 
     def _judge(self, port):
         """合う速度を探す．なければNone．切れたら例外が出る．"""
+        port.write_timeout = TRY - ASK  # 送れないポートでも，1つの速度にかける長さを超えない
         for baud in BAUDS:
             self._trying = baud
             if port.baudrate != baud:
@@ -300,6 +301,7 @@ class _Session:
                         pass
                 *lines, rest = (rest + _read(port)).split(b'\n')
                 if any(WHOLE.fullmatch(line.rstrip(b'\r')) for line in lines):
+                    port.write_timeout = WRITE_WAIT
                     return baud
         return None
 
@@ -438,10 +440,10 @@ class _Session:
 
     def record(self, folder):
         with self._file_lock:
+            error = self._refusal()
+            if error:
+                return {'ok': False, 'path': '', 'bytes': 0, 'error': error}
             if self._file is None:
-                error = self._refusal()
-                if error:
-                    return {'ok': False, 'path': '', 'bytes': 0, 'error': error}
                 try:
                     folder = Path(folder)
                     folder.mkdir(parents=True, exist_ok=True)
