@@ -97,7 +97,6 @@ class ShapeTest(LinkCase):
 
 
 class ReceiveTest(LinkCase):
-    @unittest.expectedFailure
     def test_lines_and_times(self):
         board, link = self.connect()
         before = link.poll()['now']
@@ -112,14 +111,12 @@ class ReceiveTest(LinkCase):
         self.assertEqual(more, ['$\xff\x80x'])  # 1文字＝1バイト
         self.assertGreaterEqual(later[0] - times[1], 250)
 
-    @unittest.expectedFailure
     def test_first_line_is_kept_when_whole(self):
         board, link = self.connect()
         board.send('$command,MODE,response: OK*5D\r\n')
         lines, _, _ = self.until(link, lambda lines, _: lines)
         self.assertEqual(lines, ['$command,MODE,response: OK*5D'])
 
-    @unittest.expectedFailure
     def test_overflow_drops_the_oldest(self):
         board, link = self.connect(maxlines=100)
         board.send(''.join(f'${i}\r\n' for i in range(250)))
@@ -134,14 +131,12 @@ class ReceiveTest(LinkCase):
         self.assertEqual(state['dropped'], sent - 100)
         self.assertEqual(link.poll()['dropped'], sent - 100)  # 累計
 
-    @unittest.expectedFailure
     def test_endless_line_is_cut(self):
         board, link = self.connect()
         board.send('$' + 'x' * 30000)
         lines, _, _ = self.until(link, lambda lines, _: lines)
         self.assertEqual(len(lines[0]), 20000)
 
-    @unittest.expectedFailure
     def test_write(self):
         board, link = self.connect()
         data = bytes(range(256))
@@ -151,7 +146,6 @@ class ReceiveTest(LinkCase):
             got += board.line.recv(1024)
         self.assertEqual(got, data)
 
-    @unittest.expectedFailure
     def test_writes_do_not_mix(self):
         board, link = self.connect()
         parts = [bytes([65 + i]) * 20000 for i in range(4)]
@@ -165,7 +159,6 @@ class ReceiveTest(LinkCase):
             thread.join()
         self.assertEqual({got[i : i + 20000] for i in range(0, 400000, 20000)}, set(parts))
 
-    @unittest.expectedFailure
     def test_last_gga(self):
         board, link = self.connect()
         self.assertIsNone(link.last_gga)
@@ -180,7 +173,6 @@ class ReceiveTest(LinkCase):
         link.close()
         self.assertIsNone(link.last_gga)
 
-    @unittest.expectedFailure
     def test_socket_has_no_speed(self):
         board = Board()
         self.addCleanup(board.close)
@@ -190,7 +182,6 @@ class ReceiveTest(LinkCase):
 
 
 class ReconnectTest(LinkCase):
-    @unittest.expectedFailure
     def test_lost_then_open(self):
         board, link = self.connect()
         board.send(GGA + '\r\n$GNG')
@@ -210,7 +201,6 @@ class ReconnectTest(LinkCase):
         self.assertEqual(lines, [HDG])  # 切れる前の断片も，つないだ直後の断片も混ざらない
         self.assertEqual((state['state'], state['error'], state['opens']), ('open', '', opens + 1))
 
-    @unittest.expectedFailure
     def test_lines_of_two_connections_are_not_mixed(self):
         board, link = self.connect()
         opens = link.poll()['opens']
@@ -226,7 +216,6 @@ class ReconnectTest(LinkCase):
         self.assertEqual((first['lines'], first['state'], first['opens']), ([GGA], 'lost', opens))
         self.assertEqual((second['lines'], second['state'], second['opens']), ([HDG], 'open', opens + 1))
 
-    @unittest.expectedFailure
     def test_close_stops_reconnecting(self):
         board, link = self.connect()
         board.close()
@@ -234,7 +223,6 @@ class ReconnectTest(LinkCase):
         self.assertEqual(link.close(), {'ok': True, 'error': ''})
         self.assertEqual(link.poll()['state'], 'closed')
 
-    @unittest.expectedFailure
     def test_missing_port(self):
         link = self.link()
         result = link.open('/dev/um982-nothing', 115200)
@@ -244,7 +232,6 @@ class ReconnectTest(LinkCase):
 
 
 class RecordTest(LinkCase):
-    @unittest.expectedFailure
     def test_raw_bytes(self):
         with tempfile.TemporaryDirectory() as folder:
             board, link = self.connect()
@@ -319,15 +306,12 @@ if os.name == 'posix':
             self.assertEqual(result, {'ok': True, 'baud': baud, 'error': ''})
             self.assertEqual((link.poll()['state'], link.poll()['baud']), ('open', baud))
 
-        @unittest.expectedFailure
         def test_auto_with_output(self):
             self.check(230400, True)
 
-        @unittest.expectedFailure
         def test_auto_silent_board(self):
             self.check(460800, False)
 
-        @unittest.expectedFailure
         def test_auto_can_be_stopped(self):
             master, slave = os.openpty()  # 何も答えない相手
             self.addCleanup(os.close, master)
@@ -344,7 +328,6 @@ if os.name == 'posix':
             self.assertEqual(results, [{'ok': False, 'baud': None, 'error': ''}])
             self.assertEqual(link.poll()['state'], 'closed')
 
-        @unittest.expectedFailure
         def test_moves_only_to_a_port_that_came_later(self):
             """シリアル番号のない変換ICは，同じ部品なら全部同じidになる．"""
             same = '1A86:7523:'
