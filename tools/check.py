@@ -122,14 +122,24 @@ def left_text(left):
     return '，'.join(f'{name} {number}' for name, number in left.items())
 
 
-def digest(out, limit=3500):
-    """失敗の要点．失敗した試験の名前らしい行と，出力の終わりの部分．"""
+def digest(out, limit=3800):
+    """失敗の要点．limitはUTF-8のバイト数（GitHubは，注釈の文を約4 KBで切る）．
+
+    失敗した試験の名前らしい行，失敗の中身（node --test と unittest が終わりにまとめて出すところ），なければ出力の終わり．
+    """
     out = out.strip()
-    if len(out) <= limit:
+    if len(out.encode()) <= limit:
         return out
     head = [line.strip()[:200] for line in out.splitlines() if re.match(r'\s*✖ |(FAIL|ERROR): |.*\berror:', line)]
-    tail = out[-limit:]
-    return '\n'.join(list(dict.fromkeys(head))[:15] + ['…', tail[tail.find('\n') + 1 :]])
+    head = '\n'.join(dict.fromkeys(head)).encode()[: limit // 3].decode(errors='ignore') + '\n…\n'
+    room = limit - len(head.encode())
+    detail = max(out.rfind('✖ failing tests:'), out.find('=' * 70 + '\n'))
+    if detail >= 0:
+        body = out[detail:].encode()[:room].decode(errors='ignore')
+    else:
+        body = out.encode()[-room:].decode(errors='ignore')
+        body = body[body.find('\n') + 1 :]
+    return head + body
 
 
 def annotate(kind, title, text):

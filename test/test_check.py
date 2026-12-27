@@ -243,9 +243,24 @@ class DigestTest(unittest.TestCase):
     def test_long_output_keeps_failed_names_and_tail(self):
         out = '✖ 最初の失敗\n' + 'x' * 60 + '\n' * 2 + ('途中\n' * 4000) + '最後の行'
         text = check.digest(out)
-        self.assertLess(len(text), 7000)
+        self.assertLess(len(text.encode()), 4096)
         self.assertTrue(text.startswith('✖ 最初の失敗'))
         self.assertTrue(text.endswith('最後の行'))
+
+    def test_reason_survives_the_cut(self):
+        """失敗の中身が，途中の合格の行に押し出されない．形は，node --test（spec）と unittest の実際の出力"""
+        passed = ''.join(f'✔ 通った試験その{i} (1.2ms)\n' for i in range(400))
+        node = f'✖ 落ちた試験 (3.4ms)\n{passed}ℹ fail 1\n\n✖ failing tests:\n\ntest at test/a.test.js:3:1\n✖ 落ちた試験 (3.4ms)\n  AssertionError: 0 !== 40\n' + '      at 場所\n' * 400
+        line, thin = '=' * 70, '-' * 70
+        unit = ''.join(f'test_{i} (test_a.A) ... ok\n' for i in range(400)) + f'\n{line}\nFAIL: test_x (test_a.A)\n{thin}\nAssertionError: 0 != 40\n\n{thin}\nRan 401 tests in 1s\n\nFAILED (failures=1)\n' + '後片づけ\n' * 400
+        for out, name, reason in ((node, '✖ 落ちた試験', '0 !== 40'), (unit, 'FAIL: test_x', '0 != 40')):
+            text = check.digest(out)
+            self.assertLess(len(text.encode()), 4096)
+            self.assertTrue(text.startswith(name), text[:80])
+            self.assertIn(reason, text)
+        many = check.digest('\n'.join(f'✖ とても長い名前の試験{"あ" * 100}{i}' for i in range(300)) + '\n✖ failing tests:\n理由')
+        self.assertLess(len(many.encode()), 4096)
+        self.assertIn('理由', many)
 
     def test_timeout_is_a_failure(self):
         result = check.run('長い命令', [sys.executable, '-c', 'import time; print("a", flush=True); time.sleep(60)'], timeout=1)
