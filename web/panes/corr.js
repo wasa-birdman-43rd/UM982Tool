@@ -159,7 +159,7 @@ APP.pane({
     stage('fix', g ? UM.QUAL[g.q] || '—' : '—', g && g.n, g && g.age);
     const far = g ? RTCM.distance(mon.station, g.lat, g.lon) : null;
     text(stages.far, num(far == null ? null : far / 1000, 2));
-    text(error, corr.error);
+    text(error, stuck && corr.error === '未接続' ? '基板：未接続' : corr.error); // 送り先の返事．そのままでは，配信局のことと紛れる
     error.hidden = !corr.error;
     update();
   },

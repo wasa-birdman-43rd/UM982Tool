@@ -271,6 +271,24 @@ test('送っている途中で切ったら，残りは別の基板へ送らな�
   A.deepEqual(await ev(() => out.map((r) => r.ok)), [false, false, false]);
   A.ok(!(await ev(() => last().sent)).some((c) => /^[ABC]$/.test(c)));
 });
+test('続けて送った命令は，前の送信が終わってから渡す．切ったら，待っていた分は送らない', async () => { // pywebviewは呼び出しごとにスレッドを作るので，同時に渡すと順が入れ替わる
+  await ev(() => { window.board = null; window.out = null; window.late = []; const s = last(); s.sent.length = 0; s.send = (t) => { s.sent.push(t); return new Promise((r) => late.push(() => r({ ok: true, error: '' }))); }; Promise.all(['A', 'B', 'C'].map((c) => APP.send(c))).then((r) => { out = r.map((x) => [x.ok, x.error]); }); });
+  await settle();
+  A.deepEqual(await ev(() => last().sent), ['A']);
+  await ev(() => late.shift()());
+  await settle();
+  A.deepEqual(await ev(() => last().sent), ['A', 'B']);
+  await cut();
+  await connect();
+  A.equal((await ev(() => late.length)), 1);
+  await ev(() => { APP.send('D'); }); // 前の基板への送信が終わらなくても，次の基板へは送れる
+  await settle();
+  A.equal(await ev(() => last().sent.at(-1)), 'D');
+  await ev(() => late.shift()());
+  await settle();
+  A.deepEqual(await ev(() => out), [[true, ''], [true, ''], [false, '切断']]);
+  A.deepEqual(await ev(() => [links.at(-2).sent, last().sent.includes('C'), APP.rx.raw.some((r) => r.kind === 'er')]), [['A', 'B'], false, false]);
+});
 test('切ってすぐつなぐ：前の停止が終わってから開く', async () => {
   await ev(() => { window.slow = 300; calls.length = 0; window.auto = true; });
   await p.keyboard.press('F2');

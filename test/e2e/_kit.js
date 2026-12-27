@@ -19,11 +19,13 @@
      ident は 'VID:PID:シリアル番号'．省くと，TCPは ''，pty は1つずつ違うもの．listed が偽なら一覧に出さない
      b.device()    ポートの名前．pty は，抜き差しで必ず変わる
      b.commands()  PCから届いた命令の行の配列．補正データが混ざるときは b.heard()（届いたバイト列．1文字＝1バイト）．pty では使えない
-     b.said()      基板が出した文字列の，終わりの約200 kB
+     b.said()      基板が出した文字列の，終わりの約2 MB
      b.drop(秒)    抜いて，その秒数のあと挿す
      ui.BASIC      「基本の出力」と同じ命令．first に渡すと，つないだときには，もう出力が流れている
-   配信局  ui.caster({ mode, version, user, password, period })  意味は test/caster.py
-     c.port  c.host  c.stop()  c.start()（同じ番号で待ち直す）  c.requests()  c.sent()（送ったバイト数）
+   配信局  ui.caster({ mode, version, user, password, period, gga })  意味は test/caster.py
+     c.port  c.host  c.stop()  c.start()（同じ番号で待ち直す）  c.requests()  c.sent()（送ったバイト数）  c.data()（送ったバイト列．1文字＝1バイト）
+   2台目のシリアル  ui.feeder({ baud:115200, period:1 })  RTCMを流す擬似端末．相手がbaudで開いている間だけ流す
+     f.device  f.data()  f.unplug()  f.plug()（同じ名前で挿し直す）
    操作
      ui.connect(board)       一覧から選び，接続を押し，つながるまで待つ
      ui.choose(名前)         ポートの一覧から選ぶだけ．基板か，一覧に出る文字の一部
@@ -46,6 +48,7 @@
      ui.folder      一時フォルダ．ui.logs は記録の置き場所，ui.settings() は保存された設定（なければ null）
      ui.file(名前, 中身) → 場所    ui.pick(場所)  次から「開く」で選ぶファイル．'' ならやめる    ui.saved() 「保存」で選んだ場所の一覧
    ui.restart()     画面を閉じて，起動し直す．設定，基板，配信局は残る
+   ui.stdout  ui.stderr   台が出した文字の全部
    ui.rig(名前, …)  _bridge.py の Rig の関数を直接呼ぶ */
 'use strict';
 const { describe, it, after } = require('node:test');
@@ -97,7 +100,7 @@ class Ui {
   static async open({ size = [1440, 860], settings } = {}) {
     const ui = new Ui();
     for (const name of ['states', 'values', 'advice', 'status', 'asking', 'heading', 'settings', 'saved']) ui[name] = ui[name].bind(ui); // until に，そのまま渡せるように
-    Object.assign(ui, { size, errors: [], stderr: '', boards: [], folder: fs.mkdtempSync(path.join(os.tmpdir(), 'um982-e2e-')) });
+    Object.assign(ui, { size, errors: [], stdout: '', stderr: '', boards: [], folder: fs.mkdtempSync(path.join(os.tmpdir(), 'um982-e2e-')) });
     ui.logs = path.join(ui.folder, 'Documents/UM982Tool');
     if (settings) {
       fs.mkdirSync(path.dirname(ui.settingsFile), { recursive: true });
@@ -106,6 +109,7 @@ class Ui {
     try {
       ui.process = spawn(python(), [path.join(__dirname, '_bridge.py'), ui.folder], { env: { ...process.env, HOME: ui.folder, PYTHONUTF8: '1' } });
       ui.process.stderr.on('data', (data) => { ui.stderr += data; });
+      ui.process.stdout.on('data', (data) => { ui.stdout += data; });
       ui.gone = new Promise((done) => { ui.process.on('close', done); ui.process.on('error', (e) => { ui.stderr += e; done(); }); });
       const lines = readline.createInterface({ input: ui.process.stdout }), first = await Promise.race([new Promise((done) => lines.once('line', done)), ui.gone]);
       if (typeof first !== 'string') throw new Error(`台が起動しない\n${ui.stderr}`);
@@ -156,7 +160,11 @@ class Ui {
   }
   async caster(options = {}) {
     const { number, port } = await this.rig('caster', options), ask = (name) => () => this.rig(name, number);
-    return { host: '127.0.0.1', port, stop: ask('caster_stop'), start: ask('caster_start'), requests: ask('requests'), sent: ask('caster_sent') };
+    return { host: '127.0.0.1', port, stop: ask('caster_stop'), start: ask('caster_start'), requests: ask('requests'), sent: ask('caster_sent'), data: ask('caster_data') };
+  }
+  async feeder(options = {}) {
+    const { number, device } = await this.rig('feeder', options);
+    return { device, data: () => this.rig('feeder_data', number), unplug: () => this.rig('feeder_plug', number, false), plug: () => this.rig('feeder_plug', number, true) };
   }
 
   /* ---- 操作 ---- */
