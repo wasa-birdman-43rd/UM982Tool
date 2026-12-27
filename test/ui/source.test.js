@@ -368,6 +368,20 @@ test('切ってすぐつなぐ：前の停止が終わってから開く', async
   A.equal((await link()).state, 'open');
   await ev(() => { window.slow = 0; });
 });
+test('接続をやめたあとに「始まった」という返事が届いても，つながったことにしない．命令も送らない', async () => {
+  await cut();
+  const now = () => ev(() => [APP.link.state, APP.link.error, APP.link.opens, APP.src]), opens = (await now())[2];
+  await ev(() => { window.demo = SRC.demo; window.told = []; SRC.demo = () => ({ kind: 'demo', name: 'デモ', sim: true, onLines() {}, start: () => new Promise((r) => { window.begun = r; }), async stop() {}, async send(t) { told.push(t); return { ok: true, error: '' }; } }); APP.act('port', { demo: true }); });
+  await p.keyboard.press('F2');
+  await p.waitForFunction(() => APP.link.state === 'opening' && window.begun);
+  await p.keyboard.press('F2');
+  await ev(() => begun({ ok: true, error: '' }));
+  await settle();
+  A.deepEqual(await now(), ['closed', '', opens, null]);
+  A.deepEqual(await ev(() => told), []);
+  await ev(() => { SRC.demo = demo; APP.act('port', { device: 'COM3', name: 'USB-SERIAL CH340 (COM3)', id: 'A' }); });
+  await pass(150);
+});
 test('やめた接続の返事が遅れて届いても，その理由を出さない．次の接続は，返事を待ってから開く', async () => {
   await cut();
   await ev(() => { window.auto = false; calls.length = 0; });

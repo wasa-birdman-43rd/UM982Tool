@@ -19,7 +19,7 @@ APP.pane({
   id: 'diag', title: '診断',
   mount(body) {
     fix = el('div', { id: 'fix', 'data-help': 'diag.advice' });
-    const table = el('table', { id: 'diag' }, el('tr', null, el('th', { 'data-help': 'diag.item', style: 'width:89px' }, '項目'), el('th', { 'data-help': 'diag.state', style: 'width:44px' }, '状態'), el('th', { 'data-help': 'diag.value' }, '値')));
+    const table = el('table', { id: 'diag' }, el('tr', null, el('th', { 'data-help': 'diag.item', style: 'width:89px' }, '項目'), el('th', { 'data-help': 'diag.state', style: 'width:45px' }, '状態'), el('th', { 'data-help': 'diag.value' }, '値')));
     for (const [key, title] of KEYS) {
       const st = el('td'), value = el('td'), tr = el('tr', { tabindex: 0, 'data-help': `diag.${key}`, onclick: () => choose(key), onkeydown: (e) => { if (e.key === 'Enter') choose(key); } }, el('td', null, title), st, value);
       rows[key] = { tr, st, value };

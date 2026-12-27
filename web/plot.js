@@ -1,13 +1,13 @@
 /* canvasに描く部品．枠だけが使う．
 
-   PLOT.fit(canvas)                     大きさと表示倍率を合わせて消す．{g,w,h} を返す．見えていなければ null
+   PLOT.fit(canvas)                     大きさと表示倍率を合わせて消す．{g,w,h} を返す．見えていなければ null．g.dpr は表示倍率，g.px は一番細い線の太さ
    PLOT.text(g, s, x, y, {align,color,size})
    PLOT.rule(g, x1, y1, x2, y2, color)  にじまない縦横の線
    PLOT.ticks(lo, hi, {least,most,wrap,digits})  目盛り．{lo,hi,step,list:[[値,文字],…]}
    PLOT.window(points, from, to)        [[t,値],…] のうち，その間のもの（線がつながるように，前の1点を含む）
    PLOT.trace(g, points, X, Y, {width,jump,steps})  線．nullで切る．jumpを超える段差もつながない
    PLOT.near(points, t, within)         tに一番近い点の値．離れていれば null
-   PLOT.AXIS                            時系列の時間軸の高さ
+   PLOT.AXIS，PLOT.LEFT                 時系列の時間軸の高さと，縦の目盛りの数字の幅
    PLOT.bands(canvas, bands, {t,span,right})  段に分けた時系列．位置の計算に使う {x0,x1,top,height,at(x)} を返す */
 (function (root) {
 'use strict';
@@ -16,14 +16,18 @@ const COLOR = { main: '#0050b4', sub: '#d04000', grid: '#d9d9d9', line: '#a8a8a8
 const FONT = '"Yu Gothic UI","Meiryo UI","Noto Sans CJK JP",sans-serif';
 
 function fit(canvas) {
-  const w = canvas.clientWidth, h = canvas.clientHeight, dpr = root.devicePixelRatio || 1;
-  if (!w || !h) return null;
-  const W = Math.round(w * dpr), H = Math.round(h * dpr);
+  const box = canvas.parentElement.getBoundingClientRect(), d = root.devicePixelRatio || 1, at = (v) => Math.floor(v * d + 0.05); // 0.05は計算の端数
+  // 図の端を画面の画素に合わせる．125%や150%で端が半端になると，ブラウザが引き伸ばして，線と字がにじむ
+  const left = at(box.left), top = at(box.top), W = at(box.right) - left, H = at(box.bottom) - top;
+  if (W <= 0 || H <= 0) return null;
+  const w = W / d, h = H / d, css = [left / d - box.left, top / d - box.top, w, h].map((v, i) => `${['left', 'top', 'width', 'height'][i]}:${v + 0.008 / d}px`).join(';'); // 0.008は，ブラウザが1/64画素で切り捨てるぶん
+  if (canvas.place !== css) canvas.style.cssText = canvas.place = css;
   if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
   const g = canvas.getContext('2d');
-  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.setTransform(d, 0, 0, d, 0, 0);
   g.clearRect(0, 0, w, h);
-  g.dpr = dpr;
+  g.dpr = d;
+  g.px = Math.max(1, Math.floor(d)) / d; // 枠線（CSSの1 px）と同じ太さ
   return { g, w, h };
 }
 function text(g, s, x, y, { align = 'left', color = COLOR.ink, size = 12 } = {}) {
@@ -33,7 +37,7 @@ function text(g, s, x, y, { align = 'left', color = COLOR.ink, size = 12 } = {})
   g.fillText(s, x, y);
 }
 function rule(g, x1, y1, x2, y2, color = COLOR.grid) {
-  const d = g.dpr || 1, w = Math.max(1, Math.round(d)) / d, at = (v) => Math.round(v * d) / d;
+  const d = g.dpr, w = g.px, at = (v) => Math.round(v * d) / d;
   g.fillStyle = color;
   if (x1 === x2) g.fillRect(at(x1), Math.min(y1, y2), w, Math.abs(y2 - y1));
   else g.fillRect(Math.min(x1, x2), at(y1), Math.abs(x2 - x1), w);
@@ -99,12 +103,12 @@ function trace(g, points, X, Y, { jump = Infinity, steps = false } = {}) {
   return n;
 }
 
-const AXIS = 18; // 時間軸の高さ
+const AXIS = 18, LEFT = 52; // 時間軸の高さと，縦の目盛りの数字の幅
 /* bands：[{lines:[{points,color}], digits, least, wrap, names}]．namesがあれば，値を名前の並びとして段にする（解の種類） */
 function bands(canvas, list, { t, span, right = 92 }) {
   const area = fit(canvas);
   if (!area) return null;
-  const { g, w, h } = area, x0 = 52, x1 = Math.max(x0 + 40, w - right), bottom = h - AXIS;
+  const { g, w, h } = area, x0 = LEFT, x1 = Math.max(x0 + 40, w - right), bottom = h - AXIS;
   const X = (at) => x1 - ((t - at) / span) * (x1 - x0), height = bottom / list.length, top = [];
   const unit = span > 120e3 ? 60e3 : 1e3, every = x1 - x0 < 240 ? (x1 - x0 < 130 ? 3 : 2) : 1; // 狭いときは，数字が重ならないように間引く
   for (let i = 0; i <= 6; i += every) {
@@ -148,6 +152,6 @@ function bands(canvas, list, { t, span, right = 92 }) {
   return { x0, x1, top, height, bottom, at: (x) => t - ((x1 - x) / (x1 - x0)) * span };
 }
 
-const api = { COLOR, AXIS, fit, text, rule, ticks, window: windowed, near, trace, bands };
+const api = { COLOR, AXIS, LEFT, fit, text, rule, ticks, window: windowed, near, trace, bands };
 if (typeof module !== 'undefined') module.exports = api; else root.PLOT = api;
 })(this);

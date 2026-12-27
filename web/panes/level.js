@@ -29,7 +29,7 @@ APP.pane({
     if (!area) return;
     const { g, w, h } = area, x0 = 30, base = h - 34, y = (v) => base - (Math.min(v, MAX) / MAX) * (base - 20);
     for (let v = 0; v <= 50; v += h > 120 ? 10 : 25) {
-      PLOT.rule(g, x0, y(v), w - 6, y(v));
+      PLOT.rule(g, x0, y(v) - 0.5, w - 6, y(v) - 0.5); // 線の太さの真ん中を，値の高さに合わせる
       PLOT.text(g, String(v), x0 - 4, y(v) + 4, { align: 'right', color: gray, size: 11 });
     }
     // 並びは主に合わせ，副だけが見ている衛星も落とさない
