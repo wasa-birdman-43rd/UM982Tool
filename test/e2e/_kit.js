@@ -300,4 +300,4 @@ function suite(work, atOnce = 3) {
   });
 }
 
-module.exports = { suite, scene, sleep, UM, ROOT };
+module.exports = { suite, scene, sleep, UM, ROOT, Ui };
