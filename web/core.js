@@ -600,7 +600,7 @@ function baseDiff(h, base) {
   return { diff, over: Math.abs(diff) > TH.len };
 }
 
-function diagnose(rx, { now, state, since = null, base = null, corr = null }) {
+function diagnose(rx, { now, state, since = null, base = null, corr = null, ended = false }) {
   const out = [];
   const add = (key, st, text = '', fix = null, note = null) =>
     out.push({ key, title: TITLES[key], st, text, fix, note: note && `${TITLES[key]}：${note}` });
@@ -608,7 +608,10 @@ function diagnose(rx, { now, state, since = null, base = null, corr = null }) {
 
   if (state === 'lost') { add('link', 'bad', '切断', 'ケーブル，電源', '切断'); return rest(); }
   if (state === 'opening') { add('link', 'off', '接続中'); return rest(); }
-  if (state !== 'open') { add('link', 'off', '未接続', 'ポートと通信速度，接続'); return rest(); }
+  if (state !== 'open') {
+    if (ended) add('link', 'off', '再生終了'); else add('link', 'off', '未接続', 'ポートと通信速度，接続');
+    return rest();
+  }
   const from = rx.last ?? since;
   if (from === null || now - from >= STALE) {
     add('link', 'bad', '受信なし', '出力の設定，通信速度，ケーブル，電源', '受信なし');

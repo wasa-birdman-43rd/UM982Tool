@@ -433,6 +433,15 @@ test('衛星だけが届き続けても，古いCSVの行を書き替えない',
   A.equal(r.rows[0].cm,30);
 });
 
+test('診断：終わったログは「再生終了」．異常にせず，残っている値も今の値として出さない',()=>{
+  const{r,t}=run('ok');
+  for(const now of [t,t+60000]){
+    const d=U.diagnose(r,{now,state:'closed',ended:true,base:.5});
+    A.deepEqual(d.map((x)=>[x.st,x.text,x.fix,x.note]),[['off','再生終了',null,null],...Array(5).fill(['off','',null,null])]);
+  }
+  A.equal(U.diagnose(r,{now:t,state:'closed',ended:false})[0].text,'未接続');
+});
+
 /* ======== 角度と位置 ======== */
 test('方位の0°と360°：0以上360未満にそろえる',()=>{
   const h=(v)=>feed(heading(18000,{hdg:v})).hdg;

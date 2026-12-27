@@ -177,6 +177,35 @@ test('ログの操作：一時停止，1行送り，倍率，位置．命令と�
   await pass(150);
   A.equal(await text('fake'), '再生　擬似UM982'); // 残っている値は，まだ偽
 });
+test('ログが終わったら，診断は「再生終了」で，赤くしない．値は3秒で消え，はじめから再生すれば戻る', async () => {
+  await ev(() => { window.logIsSim = false; APP.act('logOpen'); });
+  await p.waitForFunction(() => APP.src && APP.src.kind === 'log' && APP.link.state === 'open');
+  const lat = p.locator('#p-nav [data-help="nav.lat"] td').first(), rows = () => p.locator('#diag tr').evaluateAll((a) => a.slice(1).map((r) => [...r.children].slice(1).map((c) => c.textContent)));
+  await ev(() => logs.at(-1).onLines([gga()], 5000));
+  await pass(150);
+  A.equal(await lat.textContent(), '35.29519280');
+  await ev(() => { const s = logs.at(-1); s.state.ended = true; s.state.playing = false; s.onLines([], 5050); });
+  await pass(250);
+  A.deepEqual(await ev(() => [APP.link.state, APP.link.ended, APP.t]), ['closed', true, 5050]); // 時計を進めるのは受信元だけ
+  A.deepEqual(await rows(), [['—', '再生終了'], ...Array(5).fill(['—', ''])]);
+  A.deepEqual([await p.locator('#s-diag').isVisible(), await text('port'), await text('paused'), await text('fake')], [false, 'um982_x.log', '再生終了', '再生']);
+  A.equal(await lat.textContent(), '35.29519280');
+  await ev(() => logs.at(-1).onLines([], 8000));
+  await pass(150);
+  A.equal(await lat.textContent(), '—');
+  A.equal(await ev(() => APP.can('csv')), true);
+  await ev(() => { logs.at(-1).did.length = 0; });
+  await p.keyboard.press('Space');
+  A.deepEqual(await ev(() => [logs.at(-1).did, APP.link.state, APP.link.ended]), [['seek 0 0', 'resume'], 'open', false]);
+  await pass(150);
+  A.equal((await rows())[0][1], '受信待ち');
+  await ev(() => { logs.at(-1).state.ended = true; });
+  await pass(150);
+  await p.keyboard.press('F2'); // 終わったログを閉じる
+  await p.waitForFunction(() => !APP.src);
+  await pass(150);
+  A.deepEqual([await ev(() => [APP.link.state, APP.link.ended]), (await rows())[0][1], await text('port')], [['closed', false], '未接続', '未接続']);
+});
 test('記録：つないでいるときだけ．始めたら版を聞く', async () => {
   await connect();
   A.equal(await p.locator('[data-help="tool.record"]').isDisabled(), true); // まだ描き直していない

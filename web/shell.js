@@ -64,7 +64,7 @@ const GAP = 4, PAD = 4, HARD = 44;
 const events = {}, panes = new Map(), settings = { version: 1, port: null, baud: 'auto', base: null, hints: true, layout: 'std', layouts: {}, corr: {} };
 const APP = {
   rx: null, t: 0, mon: null, tc: 0, src: null, api: null, poller: null,
-  link: { kind: null, name: '', state: 'closed', opens: 0, port: null, baud: null, since: null, error: '', dropped: 0 },
+  link: { kind: null, name: '', state: 'closed', opens: 0, port: null, baud: null, since: null, error: '', dropped: 0, ended: false },
   rec: NOREC, corr: CLOSED, sim: false, base: null, set: settings, frozen: false,
   view: null, diag: [], pick: 'UNIHEADINGA', manualAt: '', corrConfig: null,
 };
@@ -200,7 +200,7 @@ async function begin(src, state = 'opening') {
   APP.src = src;
   first = src.kind !== 'serial';
   comeFrom(src.kind, src.kind === 'log' ? src.name : '', src.kind === 'serial' ? null : src.sim);
-  setLink({ kind: src.kind, name: src.name, state, since: APP.t, error: '', dropped: 0, port: src.kind === 'serial' ? src.name : null, baud: null });
+  setLink({ kind: src.kind, name: src.name, state, since: APP.t, error: '', dropped: 0, ended: false, port: src.kind === 'serial' ? src.name : null, baud: null });
   src.onLines = (lines, t) => { if (APP.src === src) receive(lines, t); };
   let r;
   starting = (async () => { try { r = await src.start(); } catch (e) { console.error(e); r = { ok: false, error: '開始に失敗' }; } })();
@@ -221,7 +221,7 @@ function halt() {
 async function connect(make) {
   const my = ++session;
   APP.sim = false;
-  setLink({ state: 'closed' });
+  setLink({ state: 'closed', ended: false });
   await halt();
   if (my !== session) return;
   APP.frozen = false;
@@ -238,8 +238,14 @@ async function connect(make) {
 async function disconnect() {
   ++session;
   APP.sim = false;
-  setLink({ state: 'closed', error: '' });
+  setLink({ state: 'closed', error: '', ended: false });
   await halt();
+}
+/* 終わったログは，故障と紛れないように，つないでいないのと同じに扱う．位置を戻せば，また open */
+function settle() {
+  if (!isLog() || APP.link.state === 'opening') return;
+  const ended = !!APP.src.state.ended;
+  setLink({ ended, state: ended ? 'closed' : 'open' });
 }
 function toggleLink() {
   if (APP.src || APP.link.state === 'opening') return disconnect();
@@ -429,7 +435,7 @@ APP.can = (name, ...args) => { const a = ACTS[name]; return !!a && (!a.can || !!
 APP.act = (name, ...args) => (APP.can(name, ...args) ? ACTS[name].run(...args) : undefined);
 function resume() { if (APP.src.state.ended) rewind(0); APP.src.resume(); }
 /* ログの位置を移す．移した先の最初の行を待つ間は，つないだ直後と同じ扱い */
-function rewind(at) { wipe(); first = true; APP.link.since = APP.t; APP.src.seek(at); }
+function rewind(at) { wipe(); first = true; APP.link.since = APP.t; APP.src.seek(at); settle(); }
 
 /* 表示の一時停止．止めた時点の写しを持ち，枠の大きさを変えたときは写しから描き直す */
 let frozenAt = null;
@@ -770,18 +776,18 @@ function fakeText() {
   return kind === 'serial' && sim ? '擬似UM982' : '';
 }
 let logSim = false;
-function judge(rx, t, link, corr) { return UM.diagnose(rx, { now: t, state: link.state, since: link.since, base: APP.base, corr: link.kind === 'serial' ? corr : null }); }
+function judge(rx, t, link, corr) { return UM.diagnose(rx, { now: t, state: link.state, since: link.since, ended: link.ended, base: APP.base, corr: link.kind === 'serial' ? corr : null }); }
 function drawStatus() {
   const { rx, link } = APP, set = (id, s, cls = '') => { const c = cells[id]; APP.text(c, s); c.hidden = !s; if (c.className !== cls) c.className = cls; };
   const place = link.kind === 'demo' ? 'デモ' : link.kind === 'log' ? link.name : [link.port, link.baud].filter(Boolean).join(' ');
-  const state = { closed: '未接続', opening: `${place}　接続中`, open: place, lost: `${place}　切断` }[link.state];
+  const state = { closed: link.ended ? place : '未接続', opening: `${place}　接続中`, open: place, lost: `${place}　切断` }[link.state];
   set('port', link.error || state, link.error || link.state === 'lost' ? 'bad' : '');
   set('model', rx.ver ? `${rx.ver.model} ${rx.ver.fw}` : '—');
   set('lines', `${rx.lines} 行　エラー ${rx.bad}${link.dropped ? `　取りこぼし ${link.dropped}` : ''}`);
   set('last', `最終受信 ${rx.last == null ? '—' : `${Math.max(0, (APP.t - rx.last) / 1000).toFixed(1)} s`}`);
   const rows = judge(rx, APP.t, link, APP.corr), hit = rows.find((r) => r.st === 'bad') || rows.find((r) => r.st === 'warn');
   set('diag', hit ? hit.note : '', hit ? (hit.st === 'bad' ? 'bad' : 'x') : '');
-  set('paused', isLog() ? (APP.src.state.ended ? '再生終了' : playing() ? '' : '一時停止') : APP.frozen ? '一時停止' : '');
+  set('paused', isLog() ? (link.ended ? '再生終了' : playing() ? '' : '一時停止') : APP.frozen ? '一時停止' : '');
   set('rec', APP.rec.on ? `記録 ${size(APP.rec.bytes)}` : '');
   if (said && performance.now() - saidAt > 6000) said = '';
   set('say', said);
@@ -930,8 +936,9 @@ let dirty = false;
 function frame() {
   const now = performance.now(), passed = now - lastPerf;
   lastPerf = now;
-  // 受信元の時計が来ない間は，自分で進める．値を古くするため
-  if (!APP.src || APP.link.state === 'closed' || APP.link.state === 'opening') APP.t += passed;
+  settle();
+  // 受信元の時計が来ない間は，自分で進める．値を古くするため．終わったログの時計は，受信元が進め続ける
+  if (!APP.src || APP.link.state === 'opening') APP.t += passed;
   if (!APP.poller) APP.tc = APP.t;
   if (canSend() && !APP.rx.ver && APP.rx.last !== null && APP.t - APP.rx.last < UM.STALE && asked < 10 && now - askedAt >= 3000) { asked++; hello(); }
   if (document.hidden) return;
