@@ -1,10 +1,12 @@
 """tools/check.py の試験．小さな作り物のリポジトリを作り，合格と失敗を見分けるかを確かめる．"""
 
 import os
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -23,7 +25,34 @@ PY_LEFT = PY + (
 )
 CPP_OK = 'int main() { return 0; }\n'
 CPP_BAD = 'int main() { return 3; }\n'
-SHOT = "require('fs').writeFileSync(process.argv[2] + '/a.png', 'x');\n"
+
+
+def png(rows, kind=2):
+    """rowsは，行ごとの (フィルタの種類，画素の列)．画素はRGB（kind=6ならRGBA）のbytes．"""
+
+    def part(name, data):
+        return struct.pack('>I', len(data)) + name + data + struct.pack('>I', zlib.crc32(name + data))
+
+    head = struct.pack('>IIBBBBB', len(rows[0][1]), len(rows), 8, kind, 0, 0, 0)
+    pixels = zlib.compress(b''.join(bytes([filter]) + b''.join(row) for filter, row in rows))
+    return b'\x89PNG\r\n\x1a\n' + part(b'IHDR', head) + part(b'IDAT', pixels) + part(b'IEND', b'')
+
+
+RED, WHITE, ZERO = b'\xc0\x10\x20', b'\xff\xff\xff', bytes(3)
+PICTURE = png([(0, [RED, WHITE, WHITE, RED])] * 4)
+BLANK = png([(0, [WHITE] * 4)] * 4)
+
+
+def shots(images, listed=None, code=0):
+    """tools/shots.py の代わり．imagesを撮ったことにする．listedは表（省くとimagesの名前）"""
+    return (
+        'import sys, pathlib\n'
+        f"if '--list' in sys.argv: print({chr(10).join(images if listed is None else listed)!r}); sys.exit()\n"
+        "folder = pathlib.Path(sys.argv[sys.argv.index('--out') + 1]); folder.mkdir(parents=True)\n"
+        f"for name, data in {images!r}.items(): (folder / f'{{name}}.png').write_bytes(data)\n"
+        f'sys.exit({code})\n'
+    )
+
 
 EVERYTHING = {
     'test/a.test.js': NODE_OK,
@@ -33,7 +62,7 @@ EVERYTHING = {
     'test/host/server.cpp': CPP_OK,
     'test/e2e/a.js': "process.exit(require('fs').existsSync('build/host/server') ? 0 : 1);\n",
     'test/e2e/b.py': 'pass\n',
-    'tools/shots.js': SHOT,
+    'tools/shots.py': shots({'a': PICTURE, 'b': PICTURE}),
 }
 
 
@@ -82,13 +111,34 @@ class CheckTest(unittest.TestCase):
             2: {'test/contract/test_b.py': PY_BAD},
             3: {'test/host/test_a.cpp': CPP_BAD},
             4: {'test/e2e/b.py': 'raise SystemExit(1)\n'},
-            5: {'tools/shots.js': '// 何も撮らない\n'},
+            5: {'tools/shots.py': shots({'a': PICTURE}, code=1)},
         }
         for number, tree in broken.items():
             with self.subTest(step=number):
                 code, out = self.check(tree, '--only', str(number))
                 self.assertEqual(code, 1, out)
                 self.assertIn(f'{number} {check.STEPS[number][0]}：失敗', out)
+
+    def test_shots_must_all_be_there_and_not_blank(self):
+        cases = (
+            ('b：画像がない', shots({'a': PICTURE}, ['a', 'b'])),
+            ('b：ほとんど1色', shots({'a': PICTURE, 'b': BLANK})),
+            ('b：PNGとして読めない', shots({'a': PICTURE, 'b': b''})),
+            ('撮るものの表がない', shots({'a': PICTURE}, [])),
+        )
+        for reason, script in cases:
+            with self.subTest(reason=reason):
+                code, out = self.check({'tools/shots.py': script}, '--only', '5')
+                self.assertEqual(code, 1, out)
+                self.assertIn(reason, out)
+
+    def test_old_shots_do_not_count(self):
+        old = self.root / 'artifacts/shots/a.png'
+        old.parent.mkdir(parents=True)
+        old.write_bytes(PICTURE)
+        code, out = self.check({'tools/shots.py': shots({}, ['a'])}, '--only', '5')
+        self.assertEqual(code, 1, out)
+        self.assertIn('a：画像がない', out)
 
     def test_e2e_scripts_run_at_once(self):
         wait = (
@@ -157,6 +207,36 @@ class CheckTest(unittest.TestCase):
         for only in ('6', 'x'):
             code, _ = self.check({}, '--only', only)
             self.assertEqual(code, 2)
+
+
+class ImageTest(unittest.TestCase):
+    def fault(self, data, size=None):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'a.png'
+            path.write_bytes(data)
+            return check.image_fault(path, size)
+
+    def test_one_color_in_every_filter(self):
+        # 差の取り方は5通り（PNGの規格の第9節）．どれで書いた1色も見つける．2行目からの差は，0なし，1左，2上，3平均，4 Paeth
+        first = (0, [WHITE] * 4)
+        half = bytes([255 - 255 // 2]) * 3
+        others = ([WHITE] * 4, [WHITE] + [ZERO] * 3, [ZERO] * 4, [half] + [ZERO] * 3, [ZERO] * 4)
+        for filter, row in enumerate(others):
+            with self.subTest(filter=filter):
+                self.assertIn('ほとんど1色', self.fault(png([first] + [(filter, row)] * 5)))
+        self.assertIn('ほとんど1色', self.fault(png([(1, [b'\xf0\xf0\xf0\xff'] + [bytes(4)] * 3)] * 4, kind=6)))
+
+    def test_picture_and_size(self):
+        self.assertEqual(self.fault(PICTURE), '')
+        self.assertEqual(self.fault(PICTURE, (4, 4)), '')
+        self.assertIn('4×4', self.fault(PICTURE, (4, 5)))
+        top = png([(0, [RED, WHITE, WHITE, RED])] + [(0, [WHITE] * 4)] * 19)  # 20行のうち，上の1行だけに絵がある
+        self.assertIn('ほとんど1色', self.fault(top))
+
+    def test_broken_file(self):
+        for data in (b'', b'x' * 100, PICTURE[:50]):
+            self.assertEqual(self.fault(data), 'PNGとして読めない')
+        self.assertEqual(check.image_fault(Path('/nowhere/a.png')), '画像がない')
 
 
 class DigestTest(unittest.TestCase):

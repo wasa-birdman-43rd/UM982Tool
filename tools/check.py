@@ -10,8 +10,8 @@
 1  node --test     test/ の下の *.test.js（e2e/ と host/ は除く）
 2  Pythonの試験    test/ と test/contract/ の test_*.py（unittest．1ファイルずつ別のプロセス）
 3  擬似UM982       test/host/ の *.cpp を1つずつ build/host/ にコンパイルし，test_*.cpp は実行する
-4  通し試験        test/e2e/ の *.js と *.py を同時に実行する（_ で始まるものと shots.js は除く）
-5  画面の撮影      tools/shots.js か test/e2e/shots.js に，置き場所 artifacts/ を渡して実行する
+4  通し試験        test/e2e/ の *.js と *.py を同時に実行する（_ で始まるものは除く）
+5  画面の撮影      tools/shots.py で artifacts/shots/ に撮る．表（--list）にある画像が全部あり，どれも1色でないことも確かめる
 
 3から5は，終了コード0で合格．標準ライブラリだけで動く．
 """
@@ -19,11 +19,14 @@
 import argparse
 import os
 import re
+import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
 import time
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -213,9 +216,7 @@ def step_host():
 
 
 def step_e2e():
-    scripts = [
-        path for path in files('test/e2e', '*.js', '*.py') if not path.name.startswith('_') and path.name != 'shots.js'
-    ]
+    scripts = [path for path in files('test/e2e', '*.js', '*.py') if not path.name.startswith('_')]
     if not scripts:
         return []
     # 通し試験は build/host/ の擬似UM982を使う．--only 4 でも古いものを使わない
@@ -229,19 +230,49 @@ def step_e2e():
     return together([job(path) for path in scripts])
 
 
+def image_fault(path, size=None):
+    """撮った画像（PNG）の不備．なければ ''．sizeは，あるはずの (幅，高さ)．"""
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return '画像がない'
+    try:
+        at, pixels = 8, b''
+        width, height, depth, kind = struct.unpack('>IIBB', data[16:26])
+        while data[:8] == b'\x89PNG\r\n\x1a\n' and at < len(data):
+            length, name = struct.unpack('>I4s', data[at : at + 8])
+            pixels += data[at + 8 : at + 8 + length] if name == b'IDAT' else b''
+            at += length + 12
+        rows, step = zlib.decompress(pixels), {(8, 2): 3, (8, 6): 4}[depth, kind]
+    except (struct.error, zlib.error, KeyError):
+        return 'PNGとして読めない'
+    if size and size != (width, height):
+        return f'大きさが {width}×{height}．期待は {size[0]}×{size[1]}'
+    # 行は，先頭の1バイトのあとに，隣や上の画素との差が並ぶ．1色の行や，すぐ上と同じ行なら，2つ目からの画素の差は全部同じ．
+    # そうでない行が1割もなければ，何も描かれていないとみなす（文字が1行だけの860行の画面で2%，一番すいている「使い方」で28%）
+    line = 1 + width * step
+    rests = [rows[i + 1 + step : i + line] for i in range(0, height * line, line)]
+    varied = sum(rest != rest[:step] * (width - 1) for rest in rests)
+    return '' if varied > height / 10 else f'ほとんど1色（{height}行のうち，絵があるのは{varied}行）'
+
+
 def step_shots():
-    script = next((path for path in (ROOT / 'tools/shots.js', ROOT / 'test/e2e/shots.js') if path.is_file()), None)
-    if script is None:
+    script = ROOT / 'tools' / 'shots.py'
+    if not script.is_file():
         return []
-    folder = ROOT / 'artifacts'
-    folder.mkdir(exist_ok=True)
-    started = time.time()
-    result = run(name_of(script), ['node', script, folder], timeout=600)
-    images = [path for path in folder.rglob('*.png') if path.stat().st_mtime >= started - 2]
-    result.out += f'\n画像 {len(images)}枚'
-    if result.ok and not images:
+    folder = ROOT / 'artifacts' / 'shots'
+    shutil.rmtree(folder, ignore_errors=True)  # 前に撮ったものを数えないように
+    listed = run(name_of(script), [sys.executable, script, '--list'])
+    names = listed.out.split()
+    if not listed.ok or not names:
+        listed.ok = False
+        listed.out += '\n撮るものの表がない'
+        return [listed]
+    result = run(name_of(script), [sys.executable, script, '--out', folder], timeout=600)
+    faults = [f'{name}：{fault}' for name in names if (fault := image_fault(folder / f'{name}.png'))]
+    if faults:
         result.ok = False
-        result.out += '．1枚も撮れていない'
+        result.out += '\n' + '\n'.join([f'{len(names)}枚のうち{len(faults)}枚に不備', *faults])
     return [result]
 
 
