@@ -22,6 +22,7 @@ import re
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -56,10 +57,11 @@ def kill_tree(process):
             pass
 
 
-def run(name, command, timeout=300):
+def run(name, command, timeout=300, path=None):
+    """命令を1つ動かす．path：Pythonの部品を最初に探すフォルダ．"""
     env = dict(os.environ, PYTHONUTF8='1', NO_COLOR='1')
     env.pop('FORCE_COLOR', None)
-    paths = [str(ROOT), str(ROOT / 'test'), env.get('PYTHONPATH', '')]
+    paths = [str(path or ''), str(ROOT), str(ROOT / 'test'), env.get('PYTHONPATH', '')]
     env['PYTHONPATH'] = os.pathsep.join(p for p in paths if p)
     # 注釈を出すのは，この道具だけにする
     env.pop('GITHUB_ACTIONS', None)
@@ -161,9 +163,9 @@ def step_node():
 
 
 def step_python():
+    # discover は下のフォルダの同じ名前も動かすので，部品の名前で1ファイルだけを読む
     def job(path):
-        command = [sys.executable, '-m', 'unittest', 'discover', '-v', '-s', path.parent, '-p', path.name]
-        return lambda: run(name_of(path), command)
+        return lambda: run(name_of(path), [sys.executable, '-m', 'unittest', '-v', path.stem], path=path.parent)
 
     return together([job(path) for path in files('test', 'test_*.py', 'contract/test_*.py')])
 
@@ -173,7 +175,10 @@ def host_program(source):
 
 
 def compile_host(source):
-    """擬似UM982をPC用にコンパイルする．前に作ったものが新しければ，そのまま使う．"""
+    """擬似UM982をPC用にコンパイルする．前に作ったものが新しければ，そのまま使う．
+
+    別の場所に作ってから置き換える．同時に動くほかの試験が，書きかけのものを起動しないように．
+    """
     program = host_program(source)
     inputs = [Path(__file__), *(ROOT / 'firmware').rglob('*'), *(ROOT / 'test' / 'host').rglob('*')]
     newest = max(path.stat().st_mtime for path in inputs if path.is_file())
@@ -184,8 +189,12 @@ def compile_host(source):
     flags = ['-std=c++17', '-O1', '-g', '-Wall', '-Wextra', '-pthread']
     if sys.platform == 'linux':
         flags += ['-fsanitize=address,undefined', '-fno-sanitize-recover=undefined']
-    command = [os.environ.get('CXX', 'g++'), *flags, *[f'-I{f}' for f in folders if f.is_dir()], source, '-o', program]
-    return run(name_of(source), command)
+    with tempfile.TemporaryDirectory(dir=program.parent.parent, prefix='host-') as folder:
+        made = Path(folder) / program.name
+        built = run(name_of(source), [os.environ.get('CXX', 'g++'), *flags, *[f'-I{f}' for f in folders if f.is_dir()], source, '-o', made])
+        if built.ok:
+            os.replace(made, program)
+    return built
 
 
 def step_host():

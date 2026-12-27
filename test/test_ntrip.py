@@ -225,6 +225,12 @@ class Reply(Case):
             (b'SOURCETABLE 200 OK\r\nContent-Type: text/plain\r\n\r\n' + rows, 'マウントポイントTESTがありません'),
             (b'HTTP/1.1 200 OK\r\nContent-Type: gnss/sourcetable\r\n\r\n' + rows, 'マウントポイントTESTがありません'),
             (b'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n' + rows, 'マウントポイントTESTがありません'),
+            # 種類を書かずに返す一覧
+            (b'HTTP/1.1 200 OK\r\n\r\n' + rows, 'マウントポイントTESTがありません'),
+            (b'HTTP/1.1 200 OK\r\n\r\nSOURCETABLE 200 OK\r\nServer: x\r\n\r\n' + rows, 'マウントポイントTESTがありません'),
+            (b'HTTP/1.1 200 OK\r\nContent-Type: gnss/data\r\n\r\nCAS;h;2101;x;y;0;JPN;35;136\r\n' + rows, 'マウントポイントTESTがありません'),
+            (b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n' + chunk(rows[:2]) + chunk(rows[2:]) + b'0\r\n\r\n', 'マウントポイントTESTがありません'),
+            (b'ICY 200 OK\r\n\r\n' + rows, 'マウントポイントTESTがありません'),
         ):
             with self.subTest(reply):
                 script = self.script(reply)
@@ -233,6 +239,55 @@ class Reply(Case):
                 self.assertIn(word, state['error'])
                 time.sleep(0.12)
                 self.assertEqual((len(script.requests), copy, self.written), (1, b'', b''))
+
+    def test_refused_after_the_stream(self):
+        """一度流れたあとは，基準局の側が一時的に落ちたとみて，つなぎ直しを続ける．"""
+        rows = b'STR;A;b;RTCM 3;;2;GPS;N;JPN;35;136;0;0;x;none;N;N;1;\r\nENDSOURCETABLE\r\n'
+        for refusal, word in (
+            (b'HTTP/1.1 404 Not Found\r\n\r\n', 'マウントポイントTESTがありません'),
+            (b'SOURCETABLE 200 OK\r\n\r\n' + rows, 'マウントポイントTESTがありません'),
+            (b'HTTP/1.1 200 OK\r\n\r\n' + rows, 'マウントポイントTESTがありません'),
+            (b'HTTP/1.1 401 Unauthorized\r\n\r\n', '認証の失敗'),
+        ):
+
+            def reply(line, _, count, refusal=refusal):
+                line.sendall(b'ICY 200 OK\r\n\r\n' + REF if count in (1, 5) else refusal)
+                if count == 5:
+                    stay(line)
+
+            with self.subTest(refusal):
+                self.written = b''
+                script = self.script(reply)
+                self.start(self.config(script.port))
+                seen = []
+                self.until(lambda s: seen.append((s['state'], s['error'])) or word in s['error'])
+                state, _ = self.until(lambda s: seen.append((s['state'], s['error'])) or s['sent'] == 2 * len(REF))
+                self.assertEqual((state['state'], state['error'], len(script.requests), self.written), ('open', '', 5, REF * 2))
+                self.assertEqual({s for s, error in seen if word in error}, {'lost'})
+                self.assertNotIn('closed', {s for s, _ in seen})
+
+    def test_refused_before_the_first_byte(self):
+        """つながっても1バイトも流れていなければ，はじめての接続と同じく止める．"""
+        script = self.script(lambda line, _, count: line.sendall(b'ICY 200 OK\r\n\r\n' if count == 1 else b'HTTP/1.1 404 x\r\n\r\n'))
+        self.start(self.config(script.port))
+        state, _ = self.until(lambda s: s['state'] == 'closed')
+        self.assertIn('マウントポイント', state['error'])
+        self.assertEqual(len(script.requests), 2)
+
+    def test_untyped_table_in_pieces(self):
+        """種類のない一覧が少しずつ届いても，1バイトも流さない．似た文字で始まる，一覧でない本体は流す．"""
+        head = b'HTTP/1.1 200 OK\r\n\r\n'
+        for parts in ((head, b'S', b'TR', b';A;b\r\n'), (head + b'SOURCE', b'TABLE 200 OK\r\n')):
+            script = self.script(say(*parts, gap=0.1))
+            self.start(self.config(script.port))
+            state, copy = self.until(lambda s: s['state'] == 'closed')
+            self.assertIn('マウントポイント', state['error'])
+            self.assertEqual((copy, self.written, state['bytes']), (b'', b'', 0))
+        for body in (b'STRANGE' + REF, b'SOURCETABL' + REF, b'S' + REF):
+            for size in (1, 5, len(body)):
+                answer = ntrip._Answer()
+                got = answer.feed(head) + b''.join(answer.feed(body[i : i + size]) for i in range(0, len(body), size))
+                self.assertEqual((answer.verdict, got), ('data', body))
 
     def test_refused_for_now(self):
         """つなぎ直せば変わるかもしれないもの．本体を基板へ流さない．"""
@@ -365,12 +420,34 @@ class Trouble(Case):
         self.until(lambda s: s['state'] == 'open' and s['error'] == '' and s['age'] < 0.1)
         self.assertTrue(caster.sent.startswith(self.written))
 
-    def test_silence_without_position(self):
+    def test_waiting_for_the_position_is_not_silence(self):
+        """位置を送るまで流さない配信局．測位するまで切らずに待ち，無音は送ったときから数える．"""
+        got = []
+
+        def reply(line, *_):
+            line.sendall(b'ICY 200 OK\r\n\r\n')
+            line.settimeout(10)
+            while line.recv(4096):
+                got.append(time.monotonic())
+
         self.corr.SILENCE, self.gga = 0.2, None
-        script = self.script(say(b'ICY 200 OK\r\n\r\n'))
+        script = self.script(reply)
         self.start(self.config(script.port, gga=5))
+        self.until(lambda s: s['state'] == 'open')
+        time.sleep(0.5)
+        state, _ = self.corr.poll()
+        self.assertEqual((state['state'], state['error'], len(script.requests)), ('open', '', 1))
+        self.gga = GGA
         state, _ = self.until(lambda s: s['state'] == 'lost')
-        self.assertEqual(state['error'], 'TESTから0.2秒データなし．位置（GGA）の取得待ち')
+        self.assertEqual(state['error'], 'TESTから0.2秒データなし．再接続待ち')
+        self.assertGreater(time.monotonic() - got[0], 0.15)
+
+    def test_silence_after_data_without_position(self):
+        """位置がなくても流れた配信局が黙ったら，切れたとみる．"""
+        self.corr.SILENCE, self.gga = 0.2, None
+        self.start(self.config(self.script(say(b'ICY 200 OK\r\n\r\n' + REF)).port, gga=5))
+        state, _ = self.until(lambda s: s['state'] == 'lost')
+        self.assertEqual(state['error'], 'TESTから0.2秒データなし．再接続待ち')
 
     def test_silence_counts_from_the_last_byte(self):
         self.corr.SILENCE = 0.4
@@ -616,6 +693,7 @@ class Secret(Case):
         for over in (
             {'host': f'{self.USER}:{self.PASSWORD}@127.0.0.1'},
             {'host': f'http://{self.USER}:{self.PASSWORD}@127.0.0.1:2101/TEST'},
+            {'host': f'{self.USER}:{self.PASSWORD}:127.0.0.1'},
             {'port': self.PASSWORD},
             {'gga': self.PASSWORD},
             {'mount': f'TEST {self.PASSWORD}'},
@@ -643,7 +721,7 @@ class Settings(Case):
         good, serial_, file_ = self.config(2101), {'kind': 'serial', 'device': 'COM9', 'baud': 9600}, {'kind': 'file', 'path': 'x', 'rate': 1}
         for config in (
             None, 'x', {}, {'kind': 'x'},
-            {**good, 'host': ''}, {**good, 'host': None}, {**good, 'host': 'a b'}, {**good, 'host': 'rtk.example:2101'},
+            {**good, 'host': ''}, {**good, 'host': None}, {**good, 'host': 'a b'}, {**good, 'host': 'rtk.example:2101'}, {**good, 'host': '::1'},
             {**good, 'port': 0}, {**good, 'port': 65536}, {**good, 'port': None}, {**good, 'port': float('nan')},
             {**good, 'mount': ''}, {**good, 'mount': 'あ'}, {**good, 'mount': 'A\r\nX: y'}, {**good, 'gga': -1}, {**good, 'gga': float('inf')},
             {**serial_, 'device': ''}, {**serial_, 'baud': 0}, {**serial_, 'baud': None}, {**serial_, 'baud': 'auto'},
@@ -853,6 +931,8 @@ class Table(Case):
             (head + end, 0),
             (head + few + rows[6][:8], 6),  # 終わりの行がないまま，7行目の途中で閉じた
             (b'HTTP/1.1 200 OK\r\nContent-Type: gnss/sourcetable\r\nTransfer-Encoding: chunked\r\n\r\n' + chunks, 6),
+            (b'HTTP/1.1 200 OK\r\n\r\n' + few + end, 6),  # 種類なし
+            (b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n' + chunk(few[:2]) + chunk(few[2:]) + b'0\r\n\r\n', 6),
         ):
             result = self.rows(reply)
             self.assertEqual((result['ok'], result['error'], len(result['list'])), (True, '', count), reply[:60])

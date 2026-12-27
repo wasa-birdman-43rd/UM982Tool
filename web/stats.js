@@ -109,13 +109,25 @@ function twoPoint(a, b) {
 /* ---- 静止試験 ---- */
 const ITEMS = [['hdg', '方位', '°'], ['pitch', 'ピッチ', '°'], ['len', '基線長', 'm'], ['e', '東西', 'm'], ['n', '南北', 'm'], ['u', '高さ', 'm']];
 
-/* 無音で抜けた回数．timesは届いた時刻で，始めと終わりの無音も同じ式で数える */
-function gaps(times, from, to) {
-  const n = times.length, ms = new Float64Array(Math.max(0, n - 1));
-  for (let i = 1; i < n; i++) ms[i - 1] = times[i] - times[i - 1];
-  const period = percentile(ms, 50), lost = (x) => (x > 1.5 * period ? Math.round(x / period) - 1 : 0);
+const DAY = 86400e3;
+/* 前の回からの間隔．何行かまとまって届いても数え違えないように，受信機の時刻で測る．
+   受信機の時刻がない回，時刻が戻った回，届くまでより3秒を超えて進んだ回（時刻の飛び，ログの縮めた空白）は，届いた時刻で測る */
+function step(t0, u0, t, u) {
+  const came = t - t0, by = (((u - u0) % DAY) + DAY) % DAY;
+  return u0 !== null && u !== null && by <= came + 3000 ? by : came;
+}
+/* 抜けた回数．timesは届いた時刻，clocksは受信機の時刻 */
+function gaps(times, clocks, from, to) {
+  const n = times.length, ms = new Float64Array(Math.max(0, n - 1)), came = [];
+  for (let i = 1; i < n; i++) {
+    ms[i - 1] = step(times[i - 1], clocks[i - 1], times[i], clocks[i]);
+    if (times[i] !== times[i - 1]) came.push(times[i] - times[i - 1]);
+  }
+  const period = percentile(ms, 50), lost = (x, usual = period) => (x > 1.5 * usual ? Math.round(x / period) - 1 : 0);
   if (!period) return 0;
-  let s = lost(times[0] - from) + lost(to - times[n - 1]);
+  // 始めと終わりの無音は，届いた時刻で測る．まとまって届く間隔までは，抜けたとみない
+  const pause = Math.max(period, percentile(came, 50) || 0);
+  let s = lost(times[0] - from, pause) + lost(to - times[n - 1], pause);
   for (const x of ms) s += lost(x);
   return s;
 }
@@ -131,17 +143,19 @@ function spread(v, circle) {
 }
 class Static {
   constructor() { this._clear(null); }
-  /* 値は項目ごとの数の列でためる（1時間20 Hzで約5 MB） */
+  /* 値は項目ごとの数の列でためる（1時間20 Hzで約6 MB） */
   _clear(t) {
-    Object.assign(this, { on: false, _from: t, _to: t, _gga: null, _hdg: null, _tg: [], _th: [], _v: { hdg: [], pitch: [], len: [], lat: [], lon: [], alt: [] } });
+    Object.assign(this, { on: false, _from: t, _to: t, _gga: null, _hdg: null, _tg: [], _ug: [], _th: [], _uh: [], _v: { hdg: [], pitch: [], len: [], lat: [], lon: [], alt: [] } });
   }
   start(t) { this._clear(t); this.on = true; }
   stop(t) { if (this.on) { this.on = false; this._to = t; } }
-  add({ gga, hdg }) {
+  /* 行が届くたびに呼ぶ．届いた直後の rx.utc(t) は，その行に書かれた受信機の時刻になる */
+  add(rx) {
     if (!this.on) return;
-    const v = this._v;
+    const v = this._v, { gga, hdg } = rx, clock = (t) => (rx.utc ? rx.utc(t) : null);
     if (gga && gga !== this._gga && gga.t >= this._from) {
       this._tg.push(gga.t);
+      this._ug.push(clock(gga.t));
       if (gga.lat != null && gga.lon != null) {
         v.lat.push(gga.lat);
         v.lon.push(gga.lon);
@@ -150,6 +164,7 @@ class Static {
     }
     if (hdg && hdg !== this._hdg && hdg.t >= this._from) {
       this._th.push(hdg.t);
+      this._uh.push(clock(hdg.t));
       if (hdg.ok) for (const key of ['hdg', 'pitch', 'len']) if (hdg[key] != null) v[key].push(hdg[key]);
     }
     this._gga = gga;
@@ -158,7 +173,7 @@ class Static {
   result(t) {
     const to = this.on ? t : this._to, { hdg, pitch, len, lat, lon, alt } = this._v, a = around(lat, lon);
     const v = { hdg, pitch, len, e: a ? a.e : [], n: a ? a.n : [], u: alt };
-    const lost = [this._th, this._tg].map((times) => times.length + gaps(times, this._from, to)); // 届くはずだった回数
+    const lost = [[this._th, this._uh], [this._tg, this._ug]].map(([times, clocks]) => times.length + gaps(times, clocks, this._from, to)); // 届くはずだった回数
     const items = ITEMS.map(([key, label, unit], i) => {
       const s = spread(v[key], key === 'hdg'), n = v[key].length;
       return { key, label, unit, n, ...s, mean: key === 'e' || key === 'n' ? null : s.mean, miss: lost[i < 3 ? 0 : 1] - n };
@@ -170,17 +185,24 @@ class Static {
 /* ---- CSV ---- */
 const fix = (v, digits) => (v == null ? '' : v.toFixed(digits));
 const turn = (v) => v && wrap(Math.round(v * 1e4) / 1e4); // 359.99996°を360.0000と書かない
-/* 先頭のBOMは，Excelで日本語が化けないようにするため．欄にカンマと改行は入らない */
+/* 先頭のBOMは，Excelで日本語が化けないようにするため．カンマや引用符が入りうるのは，受信元の名前（ログの名前）だけ */
 const csv = (rows) => '\ufeff' + rows.map((r) => r.join(',') + '\r\n').join('');
+const from = (source) => (source ? [['受信元', /[",\r\n]/.test(source) ? `"${source.replace(/"/g, '""')}"` : source]] : []);
 /* 項目ごとに1行．緯度と経度は平均位置 */
-function staticCsv(r) {
+function staticCsv(r, source) {
   const row = (label, unit, x, digits) => [label, unit, x.n, fix(x.mean, digits), fix(x.sd, digits), fix(x.max, digits), fix(x.miss, 0), fix(r.dur, 1)];
   const { n } = r.items.find((x) => x.key === 'e');
-  return csv([['項目', '単位', '点数', '平均', 'σ', '最大の偏り', '欠落 [回]', '経過時間 [s]'],
+  return csv([...from(source), ['項目', '単位', '点数', '平均', 'σ', '最大の偏り', '欠落 [回]', '経過時間 [s]'],
     ...r.items.map((x) => row(x.label, x.unit, x.key === 'hdg' ? { ...x, mean: turn(x.mean) } : x, 4)), row('緯度', '°', { n, mean: r.lat }, 9), row('経度', '°', { n, mean: r.lon }, 9)]);
 }
 const TWO = [['e', '東西 [m]'], ['n', '南北 [m]'], ['u', '高さ [m]'], ['h', '水平距離 [m]'], ['d', '距離 [m]'], ['az', '方位 [°]'], ['sh', '水平σ [m]']];
-const twoPointCsv = (r) => csv([TWO.map(([, label]) => label), TWO.map(([key]) => fix(key === 'az' ? turn(r[key]) : r[key], 4))]);
+const POINT = ['点', '点数', '解（0なし 1単独 2DGNSS 4Fix 5Float）', '緯度 [°]', '経度 [°]', '標高 [m]', '東西σ [m]', '南北σ [m]', '高さσ [m]'];
+/* pointsは，2点の平均位置 {a, b} */
+function twoPointCsv(r, source, points) {
+  const row = (name, p) => [name, p.n, p.q ?? '混在', fix(p.lat, 9), fix(p.lon, 9), fix(p.alt, 4), fix(p.se, 4), fix(p.sn, 4), fix(p.su, 4)];
+  return csv([...from(source), TWO.map(([, label]) => label), TWO.map(([key]) => fix(key === 'az' ? turn(r[key]) : r[key], 4)),
+    ...(points ? [[], POINT, row('A', points.a), row('B', points.b)] : [])]);
+}
 
 const api = { mean, sd, circMean, circSd, unwrap, diffDeg, percentile, enu, scatter, avgPos, twoPoint, Static, staticCsv, twoPointCsv };
 if (typeof module !== 'undefined') module.exports = api; else root.STATS = api;

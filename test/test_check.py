@@ -43,12 +43,12 @@ class CheckTest(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
 
-    def check(self, tree, *options, actions=False):
+    def check(self, tree, *options, actions=False, **more):
         for name, text in tree.items():
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding='utf-8')
-        env = dict(os.environ, PYTHONUTF8='1')
+        env = dict(os.environ, PYTHONUTF8='1', **more)
         env.pop('GITHUB_ACTIONS', None)
         if actions:
             env['GITHUB_ACTIONS'] = 'true'
@@ -94,6 +94,32 @@ class CheckTest(unittest.TestCase):
         code, out = self.check({'test/host/server.cpp': 'int main() { return x; }\n'}, '--only', '3')
         self.assertEqual(code, 1, out)
         self.assertIn('error:', out)
+
+    @unittest.skipIf(os.name == 'nt', '偽のコンパイラはシェルの台本')
+    def test_compile_does_not_touch_the_old_program(self):
+        """作っている途中のものが，動かしているほかの試験から見えると，「Text file busy」で落ちる．"""
+        fake = self.root / 'fake'  # 最後の引数に書いてから，前に作ったものの中身を seen に写すコンパイラ
+        fake.write_text('#!/bin/sh\nfor out; do :; done\necho new > "$out"\ncat build/host/server > seen\nexit $FAIL\n', encoding='utf-8')
+        fake.chmod(0o755)
+        program = self.root / 'build/host/server'
+        program.parent.mkdir(parents=True)
+        for fail, left in (('1', 'old\n'), ('0', 'new\n')):
+            program.write_text('old\n')
+            os.utime(program, (0, 0))
+            code, out = self.check({'test/host/server.cpp': CPP_OK}, '--only', '3', CXX=str(fake), FAIL=fail)
+            self.assertEqual(code, int(fail), out)
+            self.assertEqual(((self.root / 'seen').read_text(), program.read_text()), ('old\n', left))
+            self.assertEqual([path.name for path in program.parent.iterdir()], ['server'])
+
+    def test_same_name_in_two_folders_runs_once_each(self):
+        tree = {'test/__init__.py': '', 'test/contract/__init__.py': '', 'test/test_a.py': PY_OK, 'test/contract/test_a.py': PY_OK}
+        code, out = self.check(tree, '--only', '2')
+        self.assertEqual(code, 0, out)
+        self.assertIn('（2本，試験 2件，', out)
+        code, out = self.check({'test/contract/test_a.py': PY_BAD}, '--only', '2')  # どちらも，自分のファイルを読む
+        self.assertEqual(code, 1, out)
+        self.assertIn('---- test/contract/test_a.py', out)
+        self.assertNotIn('---- test/test_a.py', out)
 
     def test_empty_python_test_fails(self):
         code, out = self.check({'test/test_a.py': '# 試験が1つもない\n'}, '--only', '2')

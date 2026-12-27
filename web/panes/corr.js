@@ -155,7 +155,7 @@ APP.pane({
     stage('caster', STATE[corr.state] || '—', corr.state === 'closed' ? null : num(corr.rate, 0), corr.age, corr.state === 'lost' ? 'B' : '');
     stage('pc', nothing ? '—' : mon.bad ? `CRCエラー ${mon.bad}` : '正常', nothing ? null : mon.frames, mon.last == null ? null : (tc - mon.last) / 1000, mon.bad ? 'W' : '');
     const stuck = !!corr.error && corr.state === 'open';
-    stage('um982', stuck ? '送れない' : corr.sent ? '送信中' : '—', corr.sent || null, corr.sent_age, stuck ? 'B' : '');
+    stage('um982', stuck ? '送れない' : corr.state === 'open' && corr.sent ? '送信中' : '—', corr.sent || null, corr.sent_age, stuck ? 'B' : '');
     stage('fix', g ? UM.QUAL[g.q] || '—' : '—', g && g.n, g && g.age);
     const far = g ? RTCM.distance(mon.station, g.lat, g.lon) : null;
     text(stages.far, num(far == null ? null : far / 1000, 2));

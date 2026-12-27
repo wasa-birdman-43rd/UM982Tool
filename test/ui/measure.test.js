@@ -9,11 +9,12 @@ window.calls = [];
 const ITEMS = [['hdg', '方位', '°', 144.25, 0.2134, 0.61], ['pitch', 'ピッチ', '°', -0.0001, 0.4, 1.2], ['len', '基線長', 'm', 0.50012, 0.00118, 0.0036], ['e', '東西', 'm', null, 0.31, 0.9], ['n', '南北', 'm', null, 0.42, 1.1], ['u', '高さ', 'm', 86.4321, 0.8, 2.5]];
 STATS.Static = class { constructor() { this.n = 0; } start(t) { this.on = true; this.n = 0; this.from = t; calls.push(['start', t]); } stop(t) { this.on = false; this.to = t; calls.push(['stop', t]); } add(rx) { this.n++; this.rx = rx; }
   result(t) { calls.push(['result', t]); const to = this.on ? t : this.to; return { on: this.on, dur: (to - this.from) / 1000, lat: 35.29519651, lon: 136.2461007, items: ITEMS.map(([key, label, unit, mean, sd, max]) => ({ key, label, unit, n: this.n, mean, sd, max, miss: 2 })) }; } };
-STATS.staticCsv = (r) => '\\ufeff静止' + r.dur;
+window.args = []; // CSVに渡したもの
+STATS.staticCsv = (r, ...more) => { args.push(more); return '\\ufeff静止' + r.dur; };
 window.given = []; // avgPos に渡した点
 STATS.avgPos = (pos) => { given.push(pos.map((p) => ({ ...p }))); const m = (k) => pos.reduce((s, p) => s + p[k], 0) / pos.length; return pos.length ? { lat: m('lat'), lon: m('lon'), alt: m('alt'), n: pos.length, se: 0.01, sn: 0.02, su: 0.03, q: pos.every((p) => p.q === pos[0].q) ? pos[0].q : null } : null; };
 STATS.twoPoint = (a, b) => (a && b ? { e: 1.5, n: -2, u: b.alt - a.alt, h: 2.5, d: 2.6926, az: 143.1301, sh: 0.0316 } : null);
-STATS.twoPointCsv = (r) => '\\ufeff差' + r.h;
+STATS.twoPointCsv = (r, ...more) => { args.push(more); return '\\ufeff差' + r.h; };
 window.spreads = 0;
 STATS.scatter = (pos) => { spreads++; return pos.length ? { n: pos.length, lat: pos[0].lat, lon: pos[0].lon, alt: pos[0].alt, pts: pos.map((p, i) => ({ t: p.t, q: p.q, e: i, n: 0, u: 0 })), r50: 0.385, r95: 1.258 } : null; };
 window.gga = (min, alt, q = 1) => UM.nmea('GNGGA,030001.00,35' + min + ',N,13614.76596200,E,' + q + ',27,0.6,' + alt + ',M,37.1,M,,');
@@ -62,6 +63,7 @@ test('静止試験：メニューから出し，開始から停止までを表�
   const [name, text] = await ev(() => saved.pop());
   A.match(name, /^um982_static_\d{8}_\d{6}_sim\.csv$/); // 偽の値は，名前でも分かる
   A.equal(text, '\ufeff静止61');
+  A.deepEqual(await ev(() => args.pop()), ['偽データ']);
 });
 test('静止試験：枠を閉じていても続く', async () => {
   await press('static.start');
@@ -101,6 +103,8 @@ test('2点の差：押してから届いた，測位できた点だけを渡す'
   const [name, text] = await ev(() => saved.pop());
   A.match(name, /^um982_twopoint_\d{8}_\d{6}_sim\.csv$/);
   A.equal(text, '\ufeff差2.5');
+  const [from, { a, b }] = await ev(() => args.pop());
+  A.deepEqual([from, a.n, a.alt, a.q, b.n, b.alt, b.q], ['偽データ', 2, 87.5, 1, 2, 90.5, null]);
 });
 test('ログの位置を移しても，測り終えた点は残る．別の受信元の値とは混ぜない', async () => {
   await menu(0, 'ログを開く');

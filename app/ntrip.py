@@ -39,7 +39,7 @@ class _Lost(Exception):
 
 
 class _Final(Exception):
-    """繰り返しても変わらない失敗．"""
+    """繰り返しても変わらない失敗．NTRIPで一度でも流れたあとは，_Lostと同じに扱う（_work）．"""
 
 
 # ---- 枠の切れ目 ----
@@ -208,8 +208,8 @@ class _Source:
             self.host = _text(config.get('host')).removeprefix('http://').removeprefix('ntrip://').rstrip('/')
             if not self.host:
                 raise _Final('配信局のアドレスが空')
-            # 文に出す前に書式を見る（user:pass@ などを写さない）．コロンが1つなら，ポート番号まで書いている
-            if not re.fullmatch(r'[\w.:-]+', self.host) or self.host.count(':') == 1:
+            # 入力した文字は写さない．「名前:パスワード:アドレス」と書く人がいる．IPv6の番号も，ここで断る
+            if not re.fullmatch(r'[\w.-]+', self.host):
                 raise _Final('配信局のアドレスの書式が不正')
             self.port = _number(config.get('port'), 1, 65535, '配信局のポート番号が不正．1〜65535')
             self.mount = _text(config.get('mount')).lstrip('/')
@@ -219,7 +219,7 @@ class _Source:
                 raise _Final('マウントポイントの書式が不正')
             self.gga = 0 if table else _number(config.get('gga') or 0, 0, 86400, '位置の送信間隔が不正', float)
             self.name = self.mount
-            self.place = f'[{self.host}]:{self.port}' if ':' in self.host else f'{self.host}:{self.port}'
+            self.place = f'{self.host}:{self.port}'
             user, password = (str(config.get(key) or '') for key in ('user', 'password'))
             token = base64.b64encode(f'{user}:{password}'.encode('utf-8', 'replace')).decode()
             self._auth = f'Authorization: Basic {token}\r\n' if user or password else ''
@@ -264,6 +264,8 @@ def _number(value, low, high, error, kind=int):
 
 # ---- 配信局の返事 ----
 
+LISTS = (b'SOURCETABLE', b'STR;', b'CAS;', b'NET;')  # 一覧の本体の始まり．RTCMは 0xD3 で始まる
+
 
 class _Answer:
     """配信局の返事を読み，本体だけを取り出す．どこで切れて届いてもよい．
@@ -281,6 +283,7 @@ class _Answer:
         self._chunked = False
         self._left = 0
         self._head_size = 0
+        self._top = b''  # 本体の頭．一覧かどうか分かったら None
         self._step = self._first
 
     def feed(self, data):
@@ -289,7 +292,20 @@ class _Answer:
         body = []
         while self._step(body):
             pass
-        return b''.join(body)
+        return self._look(b''.join(body))
+
+    def _look(self, body):
+        """種類を書かずに一覧を返す配信局がある．本体の頭で見分け，分かるまでは渡さない．"""
+        if self.verdict != 'data' or self._top is None:
+            return body
+        body = self._top + body
+        if body.startswith(LISTS):
+            self.verdict = 'table'
+        elif any(name.startswith(body) for name in LISTS):
+            self._top = body
+            return b''
+        self._top = None
+        return body
 
     def finish(self):
         """相手が閉じた．「ERROR - Bad Password」を改行なしで送って閉じる配信局がある．"""
@@ -402,6 +418,10 @@ class _Answer:
     def _drop(self, _):
         self._rest = b''
         return False
+
+
+def _missing(source):
+    return _Final(f'マウントポイント{source.mount}がありません．配信局の一覧')
 
 
 def _connect(source, seconds):
@@ -608,12 +628,13 @@ class Corr:
                 run.refused = ''
                 run.become('closed')
                 return
-            except _Final as error:
-                run.become('closed', str(error))
-                run.flush()
-                run.finish()
-                return
-            except _Lost as error:
+            except (_Lost, _Final) as error:
+                # 一度流れたあとの404や認証の失敗は，基準局の側が一時的に落ちたとみて，つなぎ直しを続ける
+                if isinstance(error, _Final) and not (source.kind == 'ntrip' and run.bytes):
+                    run.become('closed', str(error))
+                    run.flush()
+                    run.finish()
+                    return
                 run.become('lost', str(error))
             except Exception as error:  # 例外の文には何が入るか分からないので，種類だけ
                 run.become('lost', f'補正データの受信の内部エラー．{type(error).__name__}')
@@ -635,7 +656,7 @@ class Corr:
             if run.stop.is_set():
                 return
             if answer.verdict != 'data':
-                raise _Final(f'マウントポイント{source.mount}がありません．配信局の一覧')
+                raise _missing(source)
             run.become('open')
             self._stream(run, source, line, answer, body)
         finally:
@@ -643,31 +664,33 @@ class Corr:
 
     def _stream(self, run, source, line, answer, body):
         heard = time.monotonic()
-        send_at, positioned = heard, False
+        send_at, waiting = heard, bool(source.gga)  # waiting：位置を送るまで流さない配信局かもしれない
         while not run.stop.is_set():
             if body:
                 run.feed(body)
-                body = b''
+                body, waiting = b'', False
             if answer.ended:
                 raise _Lost(f'{source.name}が切れました．再接続待ち')
             now = time.monotonic()
             if source.gga and now >= send_at:
                 position = self._position()
                 send_at = now + (source.gga if position else 1)
-                positioned = positioned or bool(position)
                 if position and not _send(line, position + b'\r\n'):
                     raise _Lost(f'{source.name}が切れました．再接続待ち')
+                if position and waiting:  # 無音は，位置を送ったときから数える
+                    heard, waiting = now, False
             data = _receive(line)
             if data:
                 heard = time.monotonic()
                 body = answer.feed(data)
+                if answer.verdict != 'data':
+                    raise _missing(source)
             elif data is not None:
                 raise _Lost(f'{source.name}が切れました．再接続待ち')
             else:  # 何も届いていないときだけ見る．こちらが遅れて，続きがもう来ているのに枠を切らないため
                 run.flush(HOLD)
-                if time.monotonic() - heard >= self.SILENCE:
-                    why = '位置（GGA）の取得待ち' if source.gga and not positioned else '再接続待ち'
-                    raise _Lost(f'{source.name}から{self.SILENCE:g}秒データなし．{why}')
+                if not waiting and time.monotonic() - heard >= self.SILENCE:
+                    raise _Lost(f'{source.name}から{self.SILENCE:g}秒データなし．再接続待ち')
 
     def _position(self):
         """配信局へ送るGGA．測位していない行（位置が空，種類が0）は，まだないものとして扱う．"""

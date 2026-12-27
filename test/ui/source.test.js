@@ -177,6 +177,35 @@ test('ログの操作：一時停止，1行送り，倍率，位置．命令と�
   await pass(150);
   A.equal(await text('fake'), '再生　擬似UM982'); // 残っている値は，まだ偽
 });
+test('ログが終わったら，診断は「再生終了」で，赤くしない．値は3秒で消え，はじめから再生すれば戻る', async () => {
+  await ev(() => { window.logIsSim = false; APP.act('logOpen'); });
+  await p.waitForFunction(() => APP.src && APP.src.kind === 'log' && APP.link.state === 'open');
+  const lat = p.locator('#p-nav [data-help="nav.lat"] td').first(), rows = () => p.locator('#diag tr').evaluateAll((a) => a.slice(1).map((r) => [...r.children].slice(1).map((c) => c.textContent)));
+  await ev(() => logs.at(-1).onLines([gga()], 5000));
+  await pass(150);
+  A.equal(await lat.textContent(), '35.29519280');
+  await ev(() => { const s = logs.at(-1); s.state.ended = true; s.state.playing = false; s.onLines([], 5050); });
+  await pass(250);
+  A.deepEqual(await ev(() => [APP.link.state, APP.link.ended, APP.t]), ['closed', true, 5050]); // 時計を進めるのは受信元だけ
+  A.deepEqual(await rows(), [['—', '再生終了'], ...Array(5).fill(['—', ''])]);
+  A.deepEqual([await p.locator('#s-diag').isVisible(), await text('port'), await text('paused'), await text('fake')], [false, 'um982_x.log', '再生終了', '再生']);
+  A.equal(await lat.textContent(), '35.29519280');
+  await ev(() => logs.at(-1).onLines([], 8000));
+  await pass(150);
+  A.equal(await lat.textContent(), '—');
+  A.equal(await ev(() => APP.can('csv')), true);
+  await ev(() => { logs.at(-1).did.length = 0; });
+  await p.keyboard.press('Space');
+  A.deepEqual(await ev(() => [logs.at(-1).did, APP.link.state, APP.link.ended]), [['seek 0 0', 'resume'], 'open', false]);
+  await pass(150);
+  A.equal((await rows())[0][1], '受信待ち');
+  await ev(() => { logs.at(-1).state.ended = true; });
+  await pass(150);
+  await p.keyboard.press('F2'); // 終わったログを閉じる
+  await p.waitForFunction(() => !APP.src);
+  await pass(150);
+  A.deepEqual([await ev(() => [APP.link.state, APP.link.ended]), (await rows())[0][1], await text('port')], [['closed', false], '未接続', '未接続']);
+});
 test('記録：つないでいるときだけ．始めたら版を聞く', async () => {
   await connect();
   A.equal(await p.locator('[data-help="tool.record"]').isDisabled(), true); // まだ描き直していない
@@ -263,6 +292,46 @@ test('取りこぼしは，0より大きいときだけ出す．長い理由が�
   const b = await p.locator('#fake').boundingBox();
   A.ok(b.x + b.width <= 1366 && b.width > 60, JSON.stringify(b));
   await ev(() => { link.dropped = 0; link.error = ''; poll(); });
+});
+test('静止試験と2点の差のCSVに，測ったときの受信元の名前が入る．切ったあとに書き出しても変わらない', async () => {
+  const press = (id) => p.click(`[data-help="${id}"]`), head = () => ev(() => saved.split('\r\n')[0].slice(1));
+  const show = (id) => ev((x) => { if (!document.querySelector('#p-' + x)?.offsetWidth) APP.act('pane', x); }, id);
+  const feed = (n) => ev((k) => { for (let i = 0; i < k; i++) poll([gga()], 100); }, n);
+  const write = async (id) => { await ev(() => { window.saved = null; }); await press(id); await p.waitForFunction(() => window.saved); return head(); };
+  await cut();
+  await show('static');
+  await connect();
+  await ev(() => poll([ver('R4.10Build11833')]));
+  await press('static.start');
+  await feed(5);
+  await press('static.stop');
+  A.equal(await write('static.csv'), '受信元,COM3');
+  await cut();
+  A.equal(await write('static.csv'), '受信元,COM3');
+  await show('twopoint');
+  await connect();
+  for (const k of 'AB') { await press(`twopoint.start${k}`); await feed(3); await press(`twopoint.stop${k}`); }
+  A.equal(await write('twopoint.csv'), '受信元,COM3');
+  A.match(await ev(() => saved.split('\r\n').slice(-3).join()), /^A,3,1,35\.295192800,136\.246099367,86\.9300,0\.0000,0\.0000,0\.0000,B,3,1,/);
+  // 点Bだけ，抜き差しで名前の変わった同じ基板で測り直す
+  await ev(() => { link.port = 'COM9'; link.opens++; poll(); });
+  await press('twopoint.startB'); await feed(2); await press('twopoint.stopB');
+  A.equal(await write('twopoint.csv'), '受信元,COM3，COM9');
+  await cut();
+  await connect();
+  await ev(() => poll([ver('SIM1.0')]));
+  await press('static.start'); await feed(3); await press('static.stop');
+  A.equal(await write('static.csv'), '受信元,擬似UM982');
+  await cut();
+  for (const [sim, want] of [[false, '受信元,um982_x.log'], [true, '受信元,um982_x.log　擬似UM982']]) {
+    await ev((v) => { window.logIsSim = v; APP.act('logOpen'); }, sim);
+    await p.waitForFunction(() => APP.src && APP.src.kind === 'log' && APP.link.state === 'open');
+    await press('static.start');
+    await ev(() => { logs.at(-1).onLines([gga()], 6e6); logs.at(-1).onLines([gga()], 6e6 + 1000); });
+    await press('static.stop');
+    A.equal(await write('static.csv'), want);
+    await cut();
+  }
 });
 test('終了：保存してから閉じる．画面の中の例外がない', async () => {
   await p.locator('#menu span').first().click();
