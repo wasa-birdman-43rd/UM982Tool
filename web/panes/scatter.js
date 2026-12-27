@@ -1,14 +1,15 @@
-/* 位置の散らばり：平均位置を中心にした同心円．解の種類で点の形を変える */
+/* 位置の散らばり：平均位置を中心にした同心円．解の種類で点の形を変える．
+   目盛りの数字は円の上に書かない（点が隠れて，数字も読めなくなる）．円の間隔と，一番外の円の半径を，図の上の隅に出す */
 (function () {
 'use strict';
 const { el, text, num } = APP, { main: M, gray, ink } = PLOT.COLOR;
-/* 解の種類ごとの点の形．並びは凡例の順 */
+/* 解の種類ごとの点の形．並びは凡例の順．四角は，縁がにじまないように画素に合わせる */
 const SHAPES = [
-  [4, 'Fix', (g, x, y) => g.fillRect(x - 2, y - 2, 4, 4)],
+  [4, 'Fix', (g, x, y) => g.fillRect(Math.round(x) - 2, Math.round(y) - 2, 4, 4)],
   [5, 'Float', (g, x, y) => { g.beginPath(); g.moveTo(x, y - 3.5); g.lineTo(x + 3.5, y + 2.5); g.lineTo(x - 3.5, y + 2.5); g.closePath(); g.stroke(); }],
   [2, 'DGNSS', (g, x, y) => { g.beginPath(); g.moveTo(x - 3, y); g.lineTo(x + 3, y); g.moveTo(x, y - 3); g.lineTo(x, y + 3); g.stroke(); }],
   [1, '単独', (g, x, y) => { g.beginPath(); g.moveTo(x - 2.5, y - 2.5); g.lineTo(x + 2.5, y + 2.5); g.moveTo(x + 2.5, y - 2.5); g.lineTo(x - 2.5, y + 2.5); g.stroke(); }],
-  [null, 'ほか', (g, x, y) => g.strokeRect(x - 2, y - 2, 4, 4)],
+  [null, 'ほか', (g, x, y) => g.strokeRect(Math.round(x) - 2.5, Math.round(y) - 2.5, 5, 5)],
 ];
 const shape = (q) => SHAPES.find(([k]) => k === q) || SHAPES[SHAPES.length - 1];
 const ROWS = [['r50', '50%', 'm', 3], ['r95', '95%', 'm', 3], ['count', '点数', '', 0], ['lat', '平均緯度', '°', 8], ['lon', '平均経度', '°', 8], ['alt', '平均標高', 'm', 2]];
@@ -25,14 +26,14 @@ function far(pts) { let m = 0; for (const p of pts) m = Math.max(m, Math.hypot(p
 function plot() {
   const area = PLOT.fit(canvas);
   if (!area) return;
-  const { g, w, h } = area, R = Math.max(20, Math.min(w, h) / 2 - 16), cx = Math.round(w / 2), cy = Math.round(h / 2);
+  const { g, w, h } = area, R = Math.max(20, Math.min(w / 2 - 20, h / 2 - 16)), cx = Math.round(w / 2), cy = Math.round(h / 2);
   const { step, n, digits } = rings(now ? far(now.pts) : 1), k = R / (n * step);
   g.lineWidth = 1;
   g.strokeStyle = '#bbb';
   for (let i = 1; i <= n; i++) { g.beginPath(); g.arc(cx, cy, i * step * k, 0, 7); g.stroke(); }
   PLOT.rule(g, cx - R, cy, cx + R, cy, '#ccc');
   PLOT.rule(g, cx, cy - R, cx, cy + R, '#ccc');
-  for (const [s, a, b] of [['N', 0, -1], ['E', 1, 0], ['S', 0, 1], ['W', -1, 0]]) PLOT.text(g, s, cx + a * (R + 8), cy + b * (R + 8) + 4, { align: 'center', color: gray, size: 11 });
+  for (const [s, a, b] of [['N', 0, -1], ['E', 1, 0], ['S', 0, 1], ['W', -1, 0]]) PLOT.text(g, s, cx + a * (R + 9), cy + b * (R + 8) + 4, { align: 'center', color: gray, size: 11 });
   marks = [];
   if (now) {
     g.fillStyle = g.strokeStyle = M;
@@ -41,13 +42,12 @@ function plot() {
     for (const [r, dash] of [[now.r50, []], [now.r95, [4, 3]]]) if (r) { g.setLineDash(dash); g.beginPath(); g.arc(cx, cy, r * k, 0, 7); g.stroke(); }
     g.setLineDash([]);
   }
-  // 目盛りの数字は，点に隠れないように最後に書く
-  for (let i = 1; i <= n; i++) {
-    const s = (i * step).toFixed(digits) + (i === n ? ' m' : ''), y = cy - i * step * k + 11;
-    g.fillStyle = 'rgb(255,255,255)';
-    g.font = '10px sans-serif';
-    g.fillRect(cx + 2, y - 9, g.measureText(s).width + 3, 11);
-    PLOT.text(g, s, cx + 3, y, { color: '#666', size: 10 });
+  if (now) {
+    const [most, gap] = [n * step, step].map((v) => `${v.toFixed(digits)} m`), look = { color: gray, size: 11 }, wide = (t) => g.measureText(t).width + 4;
+    PLOT.text(g, most, w - 6, 14, { ...look, align: 'right' });
+    PLOT.text(g, '外側の円', w - 6 - wide(most), 14, { ...look, align: 'right' });
+    PLOT.text(g, '円の間隔', 6, 14, look);
+    PLOT.text(g, gap, 6 + wide('円の間隔'), 14, look);
   }
   let y = h - 8;
   const used = now ? SHAPES.filter((s) => now.pts.some((p) => shape(p.q) === s)) : [];
@@ -75,7 +75,7 @@ APP.pane({
     if (drawn === `${size} ${turn}`) return;
     drawn = `${size} ${turn}`;
     plot();
-    for (const [id, , , d] of ROWS) text(cells[id], id === 'count' ? String(now ? now.n : 0) : num(now && now[id], d));
+    for (const [id, , , d] of ROWS) text(cells[id], id === 'count' ? String(now ? now.n : 0) : num(now && (now.n > 1 || !/^r/.test(id)) ? now[id] : null, d));
   },
 });
 })();

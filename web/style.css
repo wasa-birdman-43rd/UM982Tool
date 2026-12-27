@@ -197,20 +197,32 @@ td.in>div{display:flex}
 .pane-corr>*{flex:none}
 .pane-corr>.roll{flex:1 0 96px}
 .pane-corr>table{min-width:290px}
+#stages{border-top:1px solid var(--line)}
+.pane-corr .roll table{min-width:560px}
+.pane-corr .roll td:first-child{white-space:normal;overflow-wrap:anywhere;line-height:16px}
 /* 表が枠より広いときは，枠の中を横に送る */
 #static,#static+table{min-width:360px}
 #config,#cmds{min-width:374px}
-#config .now{width:136px}
-#config .new,#cmds .new{width:148px}
+/* 値の列は，一番長い「基準局（60秒の平均）」が入る幅．返事の列の左の線は，今の値と新しい値の間の線にそろえる */
+#config .now{width:133px}
+#config .new{width:145px}
+#cmds .new{width:180px}
 #rtcm{min-width:440px}
 #fields{min-width:290px}
 #fields th:nth-child(1){width:44px}#fields th:nth-child(2){width:160px}#fields th:nth-child(3){width:240px}
+#fields td:nth-child(3){white-space:normal;overflow-wrap:anywhere}
 .pane-config,.pane-fields{container-type:inline-size}
-@container (max-width:470px){
+@container (max-width:482px){
   #config .now{width:110px}
-  #config .new,#cmds .new{width:128px}
+  #config .new{width:128px}
+  #cmds .new{width:163px}
   #config td .mono{display:none}
-  #fields th:nth-child(1){width:36px}#fields th:nth-child(2){width:120px}#fields th:nth-child(3){width:100px}
+  #fields th:nth-child(1){width:36px}#fields th:nth-child(2){width:120px}#fields th:nth-child(3){width:112px}
+}
+@container (max-width:300px){
+  #fields{min-width:224px}
+  #fields td,#fields th{padding:1px 3px}
+  #fields th:nth-child(1){width:30px}#fields th:nth-child(2){width:62px}#fields th:nth-child(3){width:104px}
 }
 .g td{background:#f6f6f6;color:var(--sub)}
 #config td .mono{color:var(--sub);margin-left:8px}
@@ -218,6 +230,8 @@ td.in>div{display:flex}
 #cmds td{white-space:normal;overflow-wrap:anywhere}
 #spread{flex:1 0 118px;min-width:206px;position:relative}
 #spread+table{border-top:1px solid var(--grid);flex:none}
+/* 初めの高さ（220 px）に，表の最後の行まで入れる */
+.pane-twopoint .bar{min-height:26px}
 .two{display:flex;flex-wrap:wrap;align-items:flex-start}
 .two table{flex:3 1 340px;border-right:1px solid var(--line)}
 .two table+table{flex:2 1 230px;border-right:0}

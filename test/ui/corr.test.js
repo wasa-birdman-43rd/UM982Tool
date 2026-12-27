@@ -93,11 +93,41 @@ test('4行の表：状態，量，古さ', async () => {
   await ev(() => poll({ state: 'lost', error: 'ntrip.example.jp:2101から返事なし．ポート番号，配信局の停止' }));
   await drawn();
   A.deepEqual([(await stage('caster'))[0], await line('caster').getAttribute('class')], ['切断', 'B']);
-  A.deepEqual([await stage('um982'), await line('um982').getAttribute('class') || ''], [['—', '48210', 'B', '0.5'], '']); // 送った量は残るが，今は送っていない
+  A.deepEqual([await stage('um982'), await line('um982').getAttribute('class')], [['—', '48210', 'B', '0.5'], 'O']); // 送った量は残るが，今は送っていないので灰色
   await ev(() => poll({ state: 'open', error: '', sent: 0, sent_age: null }));
   await drawn();
   A.equal((await stage('um982'))[0], '—');
   await ev(() => poll({ sent: 48210, sent_age: 9 }));
+});
+test('4行の表：どこで止まっているか．データが来ていないうちは「受信中」と書かない', async () => {
+  const rows = async () => { await drawn(); return Promise.all(['caster', 'pc', 'um982', 'fix'].map(async (id) => [(await stage(id))[0], await line(id).getAttribute('class') || ''])); };
+  const clean = () => { Object.assign(APP.mon, { bytes: 0, frames: 0, bad: 0, last: null }); }, kept = await ev(() => ({ ...APP.mon, gga: APP.corrConfig.gga })), mon = (v) => ev((v) => Object.assign(APP.mon, v), v);
+  const idle = { state: 'open', rate: 0, bytes: 0, age: null, sent: 0, sent_age: null, error: '' };
+  A.equal(kept.gga, 10);
+  await ev(clean);
+  await ev((c) => { poll(c); src.feed('ok', 1); }, idle);
+  A.deepEqual(await rows(), [['受信待ち', ''], ['—', 'O'], ['—', 'O'], ['単独測位', '']]); // 位置は送れている
+  await ev(() => src.feed('noant', 1));
+  A.deepEqual(await rows(), [['位置待ち', ''], ['—', 'O'], ['—', 'O'], ['測位なし', '']]); // 送る位置がまだない
+  await ev(() => { poll(); src.lines([], 3000); });
+  A.deepEqual(await rows(), [['位置待ち', ''], ['—', 'O'], ['—', 'O'], ['—', 'O']]); // 基板が黙っても同じ
+  // 枠の最大（6＋1023バイト）を超えて届いても，1つも読めない：通信速度の間違い，RTCMではない形式
+  await ev(() => poll({ rate: 600, bytes: 1029, age: 0.1, sent: 1029, sent_age: 0.1 }));
+  await mon({ bytes: 1029 });
+  A.deepEqual((await rows())[1], ['—', '']);
+  await mon({ bytes: 1030 });
+  A.deepEqual((await rows()).slice(0, 3), [['受信中', ''], ['RTCMなし', 'W'], ['送信中', '']]);
+  // 流れていたものが，つながったまま止まる
+  await mon({ bytes: 9000, frames: 30, last: 9e5 - 6000 });
+  await ev(() => poll({ rate: 0, bytes: 9000, age: 6 }));
+  A.deepEqual((await rows()).slice(0, 3), [['受信待ち', ''], ['正常', 'O'], ['送信中', 'O']]);
+  A.deepEqual(await stage('caster'), ['受信待ち', '0', 'B/s', '6.0']);
+  await ev(() => poll({ state: 'closed' }));
+  await ev(clean);
+  A.deepEqual((await rows()).slice(0, 3), [['未接続', 'O'], ['—', 'O'], ['—', 'O']]);
+  const { gga, ...back } = kept;
+  await mon(back);
+  await ev(() => { poll({ state: 'open', rate: 612.4, bytes: 48300, age: 0.42, sent: 48210, sent_age: 9 }); src.feed('rtk', 2); });
 });
 test('切断したあとも，理由は次の接続まで残る．解の古い値は残さない', async () => {
   await ev(() => poll({ state: 'closed', error: '認証の失敗．ユーザー名，パスワード' }));
@@ -141,6 +171,21 @@ test('配信局の一覧：近い順．選ぶとマウントポイントに入�
   A.equal(await line('table').textContent(), '配信局の一覧　ntrip.example.jp　0 件　ntrip.example.jp:2101から応答なし．アドレス，ポート番号，ネットワーク');
   A.equal(await rows().then((r) => r.length), 0);
 });
+test('配信局の一覧：長い名前があっても，ほかの列が押し出されない．長いマウントポイントは折り返して全部見える', async () => {
+  await ev(() => { window.noList = ''; const list = api.corr_list; api.corr_list = async (c) => { const r = await list(c); r.list.push({ mount: 'VERY-LONG-MOUNTPOINT-NAME-RTCM33-MSM7-0001', name: '長い名前'.repeat(30), format: 'RTCM 3.3', nav: 'GPS+GLO+GAL+BDS+QZS', lat: null, lon: null }); api.corr_list = list; return r; }; });
+  await press('list');
+  await drawn();
+  const got = await p.locator('.pane-corr .roll').evaluate((n) => { const r = n.getBoundingClientRect(), of = (c) => c.getBoundingClientRect(), long = [...n.querySelectorAll('tbody tr')].at(-1).cells[0]; return { shown: [...n.querySelectorAll('th')].filter((c) => of(c).right <= r.left + n.clientWidth).map((c) => c.textContent), cut: long.scrollWidth > long.clientWidth || long.scrollHeight > long.clientHeight + 1, text: long.textContent, rows: n.querySelectorAll('tbody tr').length }; });
+  A.deepEqual(got, { shown: ['マウントポイント', '距離 [km]', '形式'], cut: false, text: 'VERY-LONG-MOUNTPOINT-NAME-RTCM33-MSM7-0001', rows: 4 });
+});
+test('接続の設定：実際の長さの配信局の名前が，切れずに入る', async () => {
+  for (const [id, v] of [['host', 'ntrip.example-network.co.jp'], ['mount', 'RTCM33-MSM7-TOKYO-01']]) {
+    const input = line(id).locator('input'), old = await input.inputValue();
+    await input.fill(v);
+    A.ok(await input.evaluate((n) => n.scrollWidth <= n.clientWidth), id);
+    await input.fill(old);
+  }
+});
 test('2台目のシリアルとファイル：渡す設定', async () => {
   const opened = async () => { await calls(); await press('open'); await drawn(); return (await calls()).filter((c) => c[0] === 'open'); };
   await pick('kind', '2台目のシリアル');
@@ -163,6 +208,10 @@ test('2台目のシリアルとファイル：渡す設定', async () => {
   await pick('kind', 'ファイル');
   await press('browse');
   A.equal(await line('path').locator('input').first().inputValue(), 'C:/log/base.rtcm3');
+  // 長い場所は，終わりのファイル名が見える
+  await ev(() => { document.querySelector('#p-corr [data-help="corr.path"] input').value = 'C:/Users/wasa/Documents/UM982Tool/2026/base.rtcm3'; });
+  await drawn();
+  A.ok(await line('path').locator('input').first().evaluate((n) => n.scrollWidth > n.clientWidth && n.scrollLeft >= n.scrollWidth - n.clientWidth - 1));
   await line('rate').locator('input').fill('0');
   A.equal(await line('rate').locator('input').getAttribute('class'), 'r bad');
   await drawn();
@@ -191,6 +240,11 @@ test('RTCM：番号，内容，周期，PCの時計での時刻，CRCエラー�
   A.ok(Math.abs(((at % 86400e3) - ms[0]) - 4000) < 1000, `${rows[0][3]}`); // UTC．届いたのは4秒前
   A.ok(Math.abs(ms[0] - ms[1] - 4000) <= 200, `${rows.map((r) => r[3])}`);
   A.match(await p.locator('#p-rtcm h2').textContent(), /132 枠612 B\/sCRCエラー 2$/);
+  // 止まったものは灰色．1回だけ届いた番号（10〜30秒おきのもの）は，30秒までは止まったとみなさない
+  const gray = async (r) => { await ev((r) => { APP.mon.rows = [{ num: 1005, title: '基準局の座標', n: 1, bad: 0, period: null, rate: 0, last: 9e5 - 4000, ...r }]; }, r); await drawn(); return p.locator('#rtcm tr').nth(1).evaluate((n) => [n.className, n.cells[2].textContent]); };
+  const before = await ev(() => APP.mon.rows);
+  A.deepEqual([await gray({}), await gray({ last: 9e5 - 29900 }), await gray({ last: 9e5 - 30000 }), await gray({ n: 5, period: 1 }), await gray({ n: 5, period: 10, rate: 0.1 })], [['', '—'], ['', '—'], ['O', '—'], ['O', '—'], ['', '10.0']]);
+  await ev((rows) => { APP.mon.rows = rows; }, before);
   // メッセージの木で選ぶと，中身の枠に基準局の座標が出る
   await ev(() => { APP.act('layout', 'conf'); });
   await p.click('#tree [data-help="message.rtcm"]');

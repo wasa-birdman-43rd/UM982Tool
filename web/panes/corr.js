@@ -16,7 +16,8 @@ const FIELDS = [
 const START = { kind: 'ntrip', host: '', port: 2101, mount: '', user: '', gga: 0, device: '', baud: 115200, path: '', rate: 500, loop: false };
 const STATE = { closed: '未接続', connecting: '接続中', open: '受信中', lost: '切断' };
 const STAGES = [['caster', '配信局', 'B/s'], ['pc', 'PC', '枠'], ['um982', 'UM982', 'B'], ['fix', '解', '機']];
-const LIST = [['mount', 'マウントポイント', '', 100], ['dist', '距離 [km]', 'r', 62], ['format', '形式', '', 76], ['nav', '衛星系', '', 76], ['name', '名前', '', null]];
+const LIST = [['mount', 'マウントポイント', '', 112], ['dist', '距離 [km]', 'r', 68], ['format', '形式', '', 76], ['nav', '衛星系', '', 150], ['name', '名前', '', null]];
+const WHOLE = 1029; // バイト．RTCMの枠の最大．これを超えて届いても枠が1つも読めなければ，RTCMではない
 const set = { ...START }, inputs = {}, lines = {}, stages = {};
 let body, table, error, away, caption, roll, box, open, listing, password = '', found = null, fetching = false, picked = [];
 
@@ -99,6 +100,13 @@ function drawList() {
 }
 
 /* ---- 表示 ---- */
+/* 配信局の行の状態．つながっていても，データが来ていなければ「受信中」とは書かない（直近5秒の速さが0．ntrip.py の rate）．
+   基準点を作る配信局は，位置を1つ受け取るまで流さない．送る設定なのに，まだ測位していないあいだは「位置待ち」 */
+function source(g) {
+  const { corr } = APP;
+  if (corr.state !== 'open' || corr.rate) return STATE[corr.state] || '—';
+  return set.kind === 'ntrip' && set.gga && !corr.bytes && !(g && g.q) ? '位置待ち' : '受信待ち';
+}
 function update() {
   const on = APP.corr.state !== 'closed';
   for (const [id, , , kind, type] of FIELDS) {
@@ -106,8 +114,10 @@ function update() {
     if (inputs[id].disabled !== on) inputs[id].disabled = on; // つないでいる間は変えられない
     if (Array.isArray(type)) text(inputs[id], face(id, type));
   }
-  caption.hidden = roll.hidden = set.kind !== 'ntrip';
+  caption.hidden = set.kind !== 'ntrip';
+  roll.hidden = caption.hidden || !picked.length;
   text(inputs.device, set.device || '—');
+  if (set.kind === 'file') inputs.path.scrollLeft = 1e4; // 長い場所は，終わりのファイル名を見せる
   text(open, on ? '切断' : '接続');
   for (const [b, off] of [[open, !APP.can('corr')], [listing, !APP.api || fetching || (on && set.kind !== 'ntrip')], [away, !APP.api || on]]) if (b.disabled !== off) b.disabled = off;
   for (const p of picked) p.tr.classList.toggle('sel', p.mount === set.mount);
@@ -126,12 +136,12 @@ APP.pane({
     open = el('button', { class: 'btn', 'data-help': 'corr.open', onclick: () => APP.act('corr') }, '接続');
     listing = el('button', { class: 'btn', 'data-help': 'corr.list', onclick: fetchList }, '配信局の一覧');
     away = el('button', { class: 'btn in', 'data-help': 'corr.browse', onclick: browse }, '参照');
-    const form = el('table', { class: 'fix' }, FIELDS.map((f) => {
+    const form = el('table', { class: 'fix' }, el('colgroup', null, [158, null, 36].map((w) => el('col', { style: w ? `width:${w}px` : null }))), FIELDS.map((f) => {
       const [id, title, unit, , type] = f;
       inputs[id] = field(f);
-      return (lines[id] = el('tr', { 'data-help': `corr.${id}` }, el('th', { style: 'width:158px' }, title), el('td', { class: 'in' }, type === 'path' ? el('div', null, inputs[id], away) : inputs[id]), el('td', { style: 'width:36px' }, unit)));
+      return (lines[id] = el('tr', { 'data-help': `corr.${id}` }, el('th', null, title), el('td', { class: 'in', colspan: unit ? null : 2 }, type === 'path' ? el('div', null, inputs[id], away) : inputs[id]), unit && el('td', null, unit)));
     }));
-    table = el('table', { id: 'stages', class: 'fix' }, el('tr', null, [['stage', '経路', '', 64], ['state', '状態', '', null], ['amount', '量', 'r', 64], ['unit', '単位', '', 36], ['age', '古さ [s]', 'r', 56]].map(([id, title, cls, w]) => el('th', { class: cls || null, style: w ? `width:${w}px` : null, 'data-help': `corr.${id}` }, title))));
+    table = el('table', { id: 'stages', class: 'fix' }, el('tr', null, [['stage', '経路', '', 52], ['state', '状態', '', null], ['amount', '量', 'r', 60], ['unit', '単位', '', 36], ['age', '古さ [s]', 'r', 56]].map(([id, title, cls, w]) => el('th', { class: cls || null, style: w ? `width:${w}px` : null, 'data-help': `corr.${id}` }, title))));
     for (const [id, title, unit] of STAGES) {
       const cells = [el('td'), el('td', { class: 'r' }), el('td', { class: 'r' })], tr = el('tr', { 'data-help': `corr.${id}` }, el('td', null, title), cells[0], cells[1], el('td', null, unit), cells[2]);
       stages[id] = [tr, ...cells];
@@ -144,19 +154,20 @@ APP.pane({
     caption = el('div', { class: 'note', 'data-help': 'corr.table' });
     box = el('tbody');
     body.append(el('div', { class: 'bar' }, open, listing), form, table, error, caption,
-      roll = el('div', { class: 'roll' }, el('table', { class: 'list' }, el('thead', null, el('tr', null, LIST.map(([id, title, cls, w]) => el('th', { class: cls || null, style: w ? `width:${w}px` : null, 'data-help': `corr.list${id[0].toUpperCase()}${id.slice(1)}` }, title)))), box)));
+      roll = el('div', { class: 'roll' }, el('table', { class: 'list fix' }, el('thead', null, el('tr', null, LIST.map(([id, title, cls, w]) => el('th', { class: cls || null, style: w ? `width:${w}px` : null, 'data-help': `corr.list${id[0].toUpperCase()}${id.slice(1)}` }, title)))), box)));
     restore();
     drawList();
     APP.on('load', restore);
     APP.on('corr', (what) => { if (what === 'setup') focus('kind'); else if (what === 'lack') missing(); else if (what === 'list') fetchList(); else update(); });
   },
   draw(rx, t) {
-    const { corr, mon, tc } = APP, g = rx.fresh(rx.gga, t), nothing = !mon.frames && !mon.bad;
-    stage('caster', STATE[corr.state] || '—', corr.state === 'closed' ? null : num(corr.rate, 0), corr.age, corr.state === 'lost' ? 'B' : '');
-    stage('pc', nothing ? '—' : mon.bad ? `CRCエラー ${mon.bad}` : '正常', nothing ? null : mon.frames, mon.last == null ? null : (tc - mon.last) / 1000, mon.bad ? 'W' : '');
+    const { corr, mon, tc } = APP, g = rx.fresh(rx.gga, t), nothing = !mon.frames && !mon.bad, rest = corr.state === 'open' && corr.rate ? '' : 'O'; // 今は流れていないところは灰色
+    stage('caster', source(g), corr.state === 'closed' ? null : num(corr.rate, 0), corr.age, corr.state === 'lost' ? 'B' : corr.state === 'closed' ? 'O' : '');
+    const other = nothing && !rest && mon.bytes > WHOLE; // 通信速度の間違い，RTCMではない形式
+    stage('pc', other ? 'RTCMなし' : nothing ? '—' : mon.bad ? `CRCエラー ${mon.bad}` : '正常', nothing ? null : mon.frames, mon.last == null ? null : (tc - mon.last) / 1000, other || mon.bad ? 'W' : rest);
     const stuck = !!corr.error && corr.state === 'open';
-    stage('um982', stuck ? '送れない' : corr.state === 'open' && corr.sent ? '送信中' : '—', corr.sent || null, corr.sent_age, stuck ? 'B' : '');
-    stage('fix', g ? UM.QUAL[g.q] || '—' : '—', g && g.n, g && g.age);
+    stage('um982', stuck ? '送れない' : corr.state === 'open' && corr.sent ? '送信中' : '—', corr.sent || null, corr.sent_age, stuck ? 'B' : rest);
+    stage('fix', g ? UM.QUAL[g.q] || '—' : '—', g && g.n, g && g.age, g ? '' : 'O');
     const far = g ? RTCM.distance(mon.station, g.lat, g.lon) : null;
     text(stages.far, num(far == null ? null : far / 1000, 2));
     text(error, stuck && corr.error === '未接続' ? '基板：未接続' : corr.error); // 送り先の返事．そのままでは，配信局のことと紛れる
