@@ -1,4 +1,4 @@
-// rtcm.js の試験．期待する座標と距離は pyproj 3.7（EPSG:4978→4979，WGS84の測地線），枠の中身は pyrtcm 1.2.4 で別に求めた
+// rtcm.js の試験．期待する座標と距離は pyproj 3.8.0（EPSG:4978→4979，WGS84の測地線），枠の中身は pyrtcm 1.2.4 で別に求めた
 const { test } = require('node:test');
 const A = require('node:assert/strict');
 const R = require('../web/rtcm.js');
