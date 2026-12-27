@@ -6,6 +6,7 @@
 import socket
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -143,8 +144,11 @@ class CorrTest(CorrCase):
         for options in ({'mode': 'mute'}, {'period': 60}):  # 返事がない．つながったまま流れない
             with self.subTest(options):
                 caster = self.caster(**options)
+                looked, answer = threading.Event(), caster._answer
+                caster._answer = lambda line, looked=looked, answer=answer: looked.wait(5) and answer(line)  # 見る前につながらないように
                 self.start(self.config(caster))
                 self.assertEqual(self.corr.poll()[0]['state'], 'connecting')
+                looked.set()
                 seen = []
                 state, _ = self.until(lambda s: seen.append(s['state']) or s['state'] == 'lost', 3)
                 self.assertRegex(state['error'], r'[ぁ-んァ-ン一-龥]')
@@ -157,7 +161,7 @@ class CorrTest(CorrCase):
         self.sink_error = '接続していません'
         caster = self.caster()
         self.start(self.config(caster))
-        state, _ = self.until(lambda s: s['bytes'] > 500)
+        state, _ = self.until(lambda s: s['bytes'] > 500 and s['error'])  # 書くのは別のスレッドなので，受け取ったあとになる
         self.assertEqual((state['state'], state['sent'], state['sent_age'], state['error']), ('open', 0, None, '接続していません'))
         self.sink_error = ''
         state, _ = self.until(lambda s: s['sent'] > 0)
