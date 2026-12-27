@@ -351,6 +351,18 @@ test('静止試験と2点の差のCSVに，測ったときの受信元の名前�
     await cut();
   }
 });
+test('静止試験：つないだ直後に始めても，前の受信元の時計で測らない．最初の行から測る', async () => {
+  await ev(() => { if (!document.querySelector('#p-static')?.offsetWidth) APP.act('pane', 'static'); });
+  for (const jump of [36e5, -36e5]) { // 受信元ごとに時計が違う．進んでいる方へも，戻る方へも替わる
+    await cut();
+    await connect();
+    await p.click('[data-help="static.start"]');
+    await ev((ms) => { link.now += ms; poll([gga()], 0); }, jump);
+    await ev(() => { for (let i = 0; i < 4; i++) poll([gga()], 100); });
+    await p.click('[data-help="static.stop"]');
+    A.deepEqual(await ev(() => [document.querySelector('[data-help="static.dur"] b').textContent, ...[5, 6].map((k) => document.querySelector('#static [data-help="static.u"]').cells[k].textContent)]), ['0:00:00', '5', '0'], String(jump));
+  }
+});
 test('終了：保存してから閉じる．画面の中の例外がない', async () => {
   await p.locator('#menu span').first().click();
   await p.click('.pop >> text=終了');

@@ -43,7 +43,10 @@ const metres = (v) => { const lat = mean(v.map((p) => p.lat)), lon = mean(v.map(
 const drift = (span) => ({ mean: Math.sqrt(2 * TAU / span), sd: Math.sqrt(TAU / span) });
 
 /* ---- 画面 ---- */
-const press = (ui, id) => ui.page.evaluate((id) => { document.querySelector(`[data-help="${id}"]`).click(); return APP.rx.utc(APP.t) / 1000; }, id); // 押したときの受信機の時刻[秒]
+async function press(ui, id) { // 押せるまで待って押す．戻り値は，押したときの受信機の時刻[秒]
+  await ui.until(`${id}が押せる`, () => ui.page.locator(`[data-help="${id}"]`).isEnabled(), true);
+  return ui.page.evaluate((id) => { document.querySelector(`[data-help="${id}"]`).click(); return APP.rx.utc(APP.t) / 1000; }, id);
+}
 const utc = (ui) => () => ui.page.evaluate(() => APP.rx.utc(APP.t) / 1000);
 const two = async (ui) => ui.page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#p-twopoint .two tr[data-help]')].map((r) => [r.dataset.help.split('.')[1], [...r.cells].slice(1, -1).map((c) => c.textContent)])));
 async function csv(ui, id) {

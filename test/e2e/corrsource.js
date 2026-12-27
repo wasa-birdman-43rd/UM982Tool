@@ -69,15 +69,17 @@ suite(() => {
     A.deepEqual(part(await board.heard(), await f.data()).commands, ['VERSIONA']);
   });
 
-  for (const version of [1, 2]) scene(`NTRIP ${version}：流しながら命令を送っても，どちらも壊れない`, async (ui) => {
+  // 遅い速度では，1つの枠を96バイトずつに分けて送る．その間に命令が割り込まないこと
+  for (const [version, baud] of [[1, '自動'], [2, '9600']]) scene(`NTRIP ${version}，速度 ${baud}：流しながら命令を送っても，どちらも壊れない`, async (ui) => {
     const board = await ui.board({ first: ui.BASIC }), c = await ui.caster({ version, period: 0.04 }), { page } = ui; // 毎秒約15 kB．ふつうの約25倍
+    await ui.baud(baud);
     await ui.connect(board);
     await fill(ui, to(c));
     await line(ui, 'open').click();
     await ui.until('流れ始め', flow(ui), [...FLOWING, '単独測位']);
-    const many = (n) => page.evaluate(async (n) => { // 返事を待たずに，続けて送る
+    const many = (n) => page.evaluate(async (n) => { // 返事を待たずに，5行ずつ続けて送る
       const all = [];
-      for (let i = 0; i < n; i++) { all.push(APP.send(`CONFIG HEADING LENGTH ${50 + i} 2`)); await new Promise((done) => setTimeout(done, 20)); }
+      for (let i = 0; i < n; i++) { all.push(APP.send(`CONFIG HEADING LENGTH ${50 + i} 2`)); if (i % 5 === 4) await new Promise((done) => setTimeout(done, 100)); }
       return Promise.all(all).then((r) => r.filter((x) => !x.ok).length);
     }, n);
     const mark = await page.evaluate(() => APP.rx.replies.length);
