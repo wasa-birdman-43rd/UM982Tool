@@ -88,6 +88,7 @@ test('unwrap：何周もする列，頭のnull，元の列を変えない', () =
   A.deepEqual(S.unwrap(v), [null, 270, 360, 450, 540, 630, 720, null, 810]);
   A.deepEqual(S.unwrap([10, 280, 190, 100, 10]), [10, -80, -170, -260, -350]);
   A.deepEqual([S.unwrap([]), S.unwrap([350])], [[], [350]]);
+  A.deepEqual(S.unwrap([350, null, 10, null, 340]), [350, null, 370, null, 340]); // nullの前後で0°をまたぐ
 });
 
 /* ---- 位置 ---- */
@@ -158,6 +159,7 @@ test('scatter：1点，全部同じ，値のない点，標高のない点', () 
   A.deepEqual([same.n, same.r50, same.r95, same.alt], [3, 0, 0, 100]);
   const r = S.scatter([at(1, 0, 90), { t: 0, lat: null, lon: null, alt: null, q: 0 }, at(-1, 0, null), at(0, 0, 110)]);
   A.deepEqual([r.n, r.alt, r.pts.map((x) => x.u)], [3, 100, [-10, null, 10]]);
+  A.deepEqual(S.scatter([at(0, 0, 0, 1, 5), at(0, 0, 0, 5, 6), at(0, 0, 0, 4, 7)]).pts.map((x) => [x.t, x.q]), [[5, 1], [6, 5], [7, 4]]); // 点ごとの時刻と解の種類
   A.equal(S.scatter([{ t: 0, lat: null, lon: null, alt: null, q: 0 }]), null);
 });
 test('scatterとavgPos：経度180°と0°をまたぐ．南緯', () => {
@@ -264,6 +266,24 @@ test('静止試験：周期を途中で変えると，約束のとおり，全�
   A.equal(item(s.result(20000), 'hdg').miss, 50);
   heading(s, every(20200, 50000, 200)); // 200 msが200回になると，中央値は200 msで，0になる
   A.equal(item(s.result(50000), 'hdg').miss, 0);
+});
+test('静止試験：全部同じ時刻に届いたら，周期が決まらないので，無音は数えない', () => {
+  const s = new S.Static();
+  s.start(0);
+  heading(s, [[1000, 10], [1000, 11], [1000, null]]); // まとめて届いた3回．間隔は0 ms
+  A.equal(item(s.result(9000), 'hdg').miss, 1); // 解のない1回だけ．無限大にしない
+  heading(s, [[1100, 10], [1200, 10], [1300, 10]]); // 間隔は 0，0，100，100，100．周期100 ms
+  A.equal(item(s.result(1300), 'hdg').miss, 1 + 9); // 始めの1000 msで9回
+});
+test('静止試験：緯度，経度，標高，方位の0は値．解があってもピッチだけ読めない回', () => {
+  const s = new S.Static();
+  s.start(0);
+  s.add({ gga: { t: 100, lat: 0, lon: 0, alt: 0, q: 1 }, hdg: { t: 100, ok: true, hdg: 0, pitch: 0, len: 0.5 } });
+  s.add({ gga: { t: 200, lat: 0, lon: 0, alt: 3, q: 1 }, hdg: { t: 200, ok: true, hdg: 2, pitch: null, len: 0.5 } }); // ピッチは範囲外でnull
+  const r = s.result(200);
+  A.deepEqual(r.items.map((x) => [x.key, x.n, x.miss]), [['hdg', 2, 0], ['pitch', 1, 1], ['len', 2, 0], ['e', 2, 0], ['n', 2, 0], ['u', 2, 0]]);
+  A.deepEqual([r.lat, r.lon, item(r, 'u').mean, item(r, 'u').max, item(r, 'pitch').mean, item(r, 'pitch').sd, item(r, 'pitch').max], [0, 0, 1.5, 1.5, 0, null, 0]);
+  near(item(r, 'hdg').mean, 1);
 });
 test('静止試験：GGAと方位は別々に数える．標高だけない回', () => {
   const s = new S.Static(), rx = { gga: null, hdg: null };
