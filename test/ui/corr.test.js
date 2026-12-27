@@ -87,6 +87,9 @@ test('4行の表：状態，量，古さ', async () => {
   A.deepEqual([(await stage('pc'))[0], (await stage('um982'))[0]], ['CRCエラー 3', '送れない']);
   A.deepEqual([await line('pc').getAttribute('class'), await line('um982').getAttribute('class')], ['W', 'B']);
   A.equal(await line('error').textContent(), 'COM3が切れました．再接続待ち');
+  await ev(() => poll({ error: '未接続' })); // 基板につながずに，補正データだけを見ているとき
+  await drawn();
+  A.deepEqual([(await stage('caster'))[0], (await stage('um982'))[0], await line('error').textContent()], ['受信中', '送れない', '基板：未接続']); // 配信局のことと紛れない
   await ev(() => poll({ state: 'lost', error: 'ntrip.example.jp:2101から返事なし．ポート番号，配信局の停止' }));
   await drawn();
   A.deepEqual([(await stage('caster'))[0], await line('caster').getAttribute('class')], ['切断', 'B']);

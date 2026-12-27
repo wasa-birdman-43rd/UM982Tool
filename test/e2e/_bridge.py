@@ -9,6 +9,7 @@
 呼び出しごとに別のスレッドで動かす．pywebviewと同じく，続けて呼んだものが，呼んだ順に動くとは限らない．
 """
 
+import fcntl
 import json
 import os
 import random
@@ -16,8 +17,10 @@ import select
 import socket
 import subprocess
 import sys
+import termios
 import threading
 import time
+import tty
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -30,9 +33,9 @@ from app.api import Api  # noqa: E402
 from app.link import Link  # noqa: E402
 from app.ntrip import Corr  # noqa: E402
 from app.store import Store  # noqa: E402
-from test.caster import Caster  # noqa: E402
+from test.caster import Caster, epoch  # noqa: E402
 
-SAID = 200_000  # 基板が出したもののうち，残しておく量[バイト]
+SAID = 2_000_000  # 基板が出したもののうち，残しておく量[バイト]
 
 
 class Relay:
@@ -154,6 +157,52 @@ class Board:
         self._process.wait()
 
 
+class Feeder:
+    """2台目のシリアル．補正データの無線機の代わりに，擬似端末へRTCMを流す．
+
+    相手が速度baudで開くまでは流さない．擬似端末の番号は抜き差しで変わるので，名前はそれを指すリンクにして，変えない．
+    """
+
+    def __init__(self, place, baud=115200, period=1.0):
+        self.device = str(place)
+        self.sent = b''
+        self._speed, self._period = getattr(termios, f'B{baud}'), period
+        self._line, self._lock = (), threading.Lock()
+        self.plug()
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def plug(self):
+        ends = os.openpty()
+        tty.setraw(ends[1])
+        os.set_blocking(ends[0], False)
+        os.symlink(os.ttyname(ends[1]), self.device)
+        self._line = ends
+
+    def unplug(self):
+        """流した分を相手が全部読んでから抜く．sentと，届いたものを比べられるように．"""
+        os.unlink(self.device)
+        with self._lock:
+            while int.from_bytes(fcntl.ioctl(self._line[1], termios.FIONREAD, bytes(4)), sys.byteorder):
+                time.sleep(0.01)
+            for end in self._line:
+                os.close(end)
+            self._line = ()
+
+    def _run(self):
+        count, ready = 0, False
+        while True:
+            with self._lock:
+                # 開く側は，速度を決めてから，たまっていた分を捨てる．そのあとに流し始めるように，1回待つ
+                now = bool(self._line) and termios.tcgetattr(self._line[1])[4] == self._speed
+                if now and ready:
+                    data = b''.join(epoch(count))
+                    os.write(self._line[0], data)
+                    self.sent += data
+                    count += 1
+                ready = now
+            time.sleep(self._period)
+
+
 class Window:
     """窓の操作の代わり．保存先は 作業フォルダ/saved．開くファイルは，試験が先に決めておく．"""
 
@@ -184,7 +233,7 @@ class Rig:
 
     def __init__(self, folder):
         self._folder = folder
-        self._boards, self._casters, self._extra, self._dead = [], [], [], []
+        self._boards, self._casters, self._feeders, self._extra, self._dead = [], [], [], [], []
         self.quits = 0
         self.restart()
 
@@ -212,6 +261,7 @@ class Rig:
         if any(b.device is None for b in self._boards):
             # Linkは，一覧が空なら前の名前を開く．擬似端末の番号は，同時に動くほかの試験の基板のものになっていることがある
             here.append({'device': '/dev/ttyUM982OTHER', 'name': '別の機器', 'id': ''})
+        here += [{'device': f.device, 'name': '2台目', 'id': ''} for f in self._feeders if os.path.lexists(f.device)]
         return here + self._extra
 
     # ---- 基板 ----
@@ -272,6 +322,25 @@ class Rig:
 
     def caster_sent(self, number):
         return len(self._casters[number].sent)
+
+    def caster_data(self, number):
+        return self._casters[number].sent.decode('latin-1')
+
+    # ---- 補正データの，ほかの入り口 ----
+
+    def rtcm(self, count):
+        """配信局がcount回の周期で流すものと同じ形のRTCM"""
+        return b''.join(b''.join(epoch(k)) for k in range(count)).decode('latin-1')
+
+    def feeder(self, options):
+        self._feeders.append(Feeder(self._folder / f'ttySIM{len(self._feeders)}', **options))
+        return {'number': len(self._feeders) - 1, 'device': self._feeders[-1].device}
+
+    def feeder_plug(self, number, on):
+        (self._feeders[number].plug if on else self._feeders[number].unplug)()
+
+    def feeder_data(self, number):
+        return self._feeders[number].sent.decode('latin-1')
 
     # ---- 窓 ----
 

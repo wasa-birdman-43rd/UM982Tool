@@ -290,6 +290,7 @@ function onStatus(p) {
   if (again) { APP.rx.renew(); seenVer = null; link.since = p.now; asked = 0; hello(); }
 }
 
+const sending = new WeakMap(); // 受信元 → 最後の送信．pywebviewは呼び出しごとにスレッドを作るので，1つずつ渡さないと順が入れ替わる
 APP.send = async (text) => {
   if (!canSend()) {
     const error = isLog() ? '再生中は送れません' : { lost: '切断中', opening: '接続中' }[APP.link.state] || '未接続';
@@ -297,9 +298,14 @@ APP.send = async (text) => {
     return { ok: false, error };
   }
   APP.rx.note('tx', text, APP.t);
-  let r;
-  try { r = await APP.src.send(text); } catch (e) { console.error(e); r = { ok: false, error: '送信に失敗' }; }
-  if (!r.ok) { APP.rx.note('er', `${text}　${r.error}`, APP.t); APP.say(r.error); }
+  const { src } = APP, before = sending.get(src);
+  const mine = (async () => {
+    if (before) { await before; if (src !== APP.src) return { ok: false, error: '切断' }; }
+    try { return await src.send(text); } catch (e) { console.error(e); return { ok: false, error: '送信に失敗' }; }
+  })();
+  sending.set(src, mine);
+  const r = await mine;
+  if (!r.ok && src === APP.src) { APP.rx.note('er', `${text}　${r.error}`, APP.t); APP.say(r.error); } // 前の受信元のことは，次のコンソールに出さない
   return r;
 };
 async function until(get, ms) {

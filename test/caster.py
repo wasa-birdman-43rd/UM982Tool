@@ -143,18 +143,19 @@ class Caster:
     version  1 なら ICY 200 OK，2 なら HTTP/1.1 200 OK と chunked（chunkの切れ目は，枠の途中に来る）
     user     指定すると認証が要る．合わなければ 401
     period   RTCMの間隔[s]．試験では短くする
+    gga      真なら，位置（GGAの行）が1つ届くまで流さない．基準点を作る配信局のまね
 
     知らないマウントポイントには，version 1 なら一覧，2 なら 404 を返す．
     stop() のあと，もう一度 start() すると，同じ番号で待つ．
     """
 
-    def __init__(self, port=0, mode='ok', version=1, user=None, password=None, period=1.0):
+    def __init__(self, port=0, mode='ok', version=1, user=None, password=None, period=1.0, gga=False):
         if mode not in MODES:
             raise ValueError(f'modeは {MODES} のどれか')
         self.port = port
         self.requests = []  # 来た要求．{'path': '/TEST', 'headers': {小文字の名前: 値}, 'gga': [bytes]}
         self.sent = b''  # 送ったRTCM全部
-        self._mode, self._version, self._period = mode, version, period
+        self._mode, self._version, self._period, self._gga = mode, version, period, gga
         self._token = None if user is None else base64.b64encode(f'{user}:{password or ""}'.encode()).decode()
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -271,6 +272,8 @@ class Caster:
             now = time.monotonic()
             if self._mode == 'cut' and now - began >= CUT:
                 return
+            if self._gga and not request['gga']:
+                due = now + 0.05
             if now >= due:
                 data = b''.join(epoch(count, self._mode == 'broken'))
                 with self._lock:
@@ -323,6 +326,7 @@ def main():
     parser.add_argument('--user')
     parser.add_argument('--password')
     parser.add_argument('--period', type=float, default=1.0)
+    parser.add_argument('--gga', action='store_true')
     with Caster(**vars(parser.parse_args())) as caster:
         print(f'READY 127.0.0.1:{caster.port}', flush=True)
         try:
