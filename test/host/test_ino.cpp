@@ -9,8 +9,7 @@ bool boardButton = false;
 HardwareSerial Serial0;
 void wait(double ms) {
   boardTime += (uint32_t)ms;
-  Serial0.waiting -= ms * (double)Serial0.baud / 10000; // 1文字は10ビット
-  if (Serial0.waiting < 0) Serial0.waiting = 0;
+  Serial0.step(ms);
 }
 
 #include "fake_um982.ino"
@@ -93,7 +92,13 @@ int main() {
   // 速度が足りなくても，命令が効く．捨てるのは行ごとで，半分の行は出さない
   for (const char *c : {"GPGGA 0.05", "UNIHEADINGA 0.05", "GPGSV 0.05", "GPGSVH 0.05"}) ask(c);
   ask("CONFIG COM1 9600");
-  run(60000);
+  uint32_t longest = 0; // 周期の出力のために，送信バッファが空くのを待たない
+  for (const uint32_t start = boardTime; boardTime - start < 60000;) {
+    const uint32_t before = boardTime;
+    loop();
+    if (boardTime - before > longest) longest = boardTime - before;
+  }
+  CHECK(longest <= 2);
   size_t bytes = 0;
   for (const auto &x : Serial0.sent) {
     bytes += x.second.size();
@@ -101,6 +106,12 @@ int main() {
   }
   CHECK(bytes > 50000 && bytes < 65000); // 毎秒960文字まで
   take();
+  for (int i = 0; i < 10; i++) { // 途中で切れた枠のあとの命令は，200 ms待ってから受ける．そのときも返事は捨てない
+    Serial0.incoming = std::string("\xD3\0\x10", 3) + "MODE\r\n";
+    run(1000);
+    const std::string s = take();
+    CHECK(has(s, "$command,MODE,response: OK*5D\r\n") && has(s, "#MODE,"));
+  }
   const uint32_t before = boardTime;
   Serial0.incoming = "UNLOG\r\n";
   while (!has(take(), "$command,UNLOG,response: OK*01") && boardTime - before < 10000) loop();
@@ -109,6 +120,7 @@ int main() {
   take();
   run(5000);
   CHECK(Serial0.sent.empty());
+  CHECK(!Serial0.garbled); // 速度は，送り終えてから変える
 
   printf(failures ? "失敗 %d件\n" : "全部合格\n", failures);
   return failures ? 1 : 0;

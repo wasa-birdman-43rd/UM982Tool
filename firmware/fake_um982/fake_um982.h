@@ -51,6 +51,9 @@ public:
   // 今の状態の名前．上の7つのどれか
   const char *scenario() const { return scenarioName(scn_); }
 
+  // Out の中で使う．渡している行が，周期の出力か．命令への返事と起動の1行ならfalse
+  bool periodic() const { return periodic_; }
+
 private:
   // 大文字だけの名前は使わない．ESPやCのヘッダのマクロ（LINE_MAXなど）とぶつかるため
   enum Scenario { kNormal, kWeak, kNoSlave, kNoAnt, kGarbage, kCut, kMute, kScenarios };
@@ -176,7 +179,7 @@ private:
   void ok() { reply("OK"); }
   void reply(const char *text);
   void configLine(const char *item);
-  bool periodic_ = false; // 周期の出力を作っている間．GARBAGEで化けさせるのはこの間だけ
+  bool periodic_ = false; // 周期の出力を作っている間．GARBAGEで化けさせるのもこの間だけ
 
   void write(int output);
   void position(double &lat, double &lon, double &alt) const;
@@ -385,7 +388,7 @@ inline void FakeUM982::character(unsigned char c) {
 
 // ---- 命令 ----
 
-// 空白で区切り，大文字にする．WORDS_MAXより多ければ kWordsMax + 1 を返す
+// 空白で区切り，大文字にする．kWordsMaxより多ければ kWordsMax + 1 を返す
 inline size_t FakeUM982::split(char *text, char **w) {
   size_t n = 0;
   for (char *p = text; *p; p++) {

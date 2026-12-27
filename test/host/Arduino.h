@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <deque>
 #include <string>
 #include <utility>
 #include <vector>
@@ -31,28 +32,53 @@ inline void delay(uint32_t ms) { wait(ms); }
 inline void pinMode(uint8_t, uint8_t) {}
 inline int digitalRead(uint8_t) { return boardButton ? LOW : HIGH; }
 
-// 送る速さだけは，本物らしくする．バッファがいっぱいなら，write()は空くまで待つ
+// 送る側だけは，本物の作りをまねる（コア3.3.13のesp32-hal-uart.cと，ESP-IDF 5.5のuart.cを読んで書いた）．
+// 送信バッファの先に，128文字のFIFOがある．バッファは，1行ごとに28文字ぶんの見出しも使う．空きが足りなければ，write()は待つ
 struct HardwareSerial {
+  struct Line { int left, cost; };
   unsigned long baud = 0;
-  size_t room = 128;
-  double waiting = 0;                                      // まだ送っていない文字
+  int size = 0, used = 0;                                  // 送信バッファの大きさと，使っている量
+  double fifo = 0;                                         // FIFOに残っている文字数
+  std::deque<Line> queue;                                  // FIFOへ移していない行
+  bool garbled = false;                                    // 送り終える前に速度を変えた
   std::string incoming;                                    // PCから届いた文字
   std::vector<std::pair<unsigned long, std::string>> sent; // 速度と，送った文字
+  void refill() {
+    while (fifo <= 127 && !queue.empty()) {
+      Line &line = queue.front();
+      const int n = line.left < 128 - (int)fifo ? line.left : 128 - (int)fifo;
+      fifo += n;
+      if (line.left -= n) break;
+      used -= line.cost;
+      queue.pop_front();
+    }
+  }
+  void step(double ms) { // 1文字は10ビット．残りが10文字になるまで，FIFOは足されない
+    fifo -= ms * (double)baud / 10000;
+    if (fifo < 0) fifo = 0;
+    if (fifo <= 10) refill();
+  }
   size_t setRxBufferSize(size_t n) { return n; }
-  size_t setTxBufferSize(size_t n) { return room = n; }
+  size_t setTxBufferSize(size_t n) { size = (int)n; return n; }
   void begin(unsigned long speed) { baud = speed; }
-  void updateBaudRate(unsigned long speed) { baud = speed; }
-  void flush() { while (waiting > 0) wait(1); }
+  void updateBaudRate(unsigned long speed) { garbled = garbled || fifo > 0 || !queue.empty(); baud = speed; }
+  void flush() { while (fifo > 0 || !queue.empty()) wait(1); }
   int available() { return (int)incoming.size(); }
-  int availableForWrite() { return (int)(room - (size_t)waiting); }
+  int availableForWrite() { // バッファの空きが0なら，0ではなくFIFOの空きを返す
+    const int room = size - used - 28;
+    return room > 0 ? room : 128 - (int)fifo;
+  }
   size_t read(uint8_t *p, size_t n) {
     n = incoming.copy((char *)p, n);
     incoming.erase(0, n);
     return n;
   }
   size_t write(const uint8_t *p, size_t n) {
-    while (waiting + (double)n > (double)room) wait(1);
-    waiting += (double)n;
+    const Line line = {(int)n, (int)n + 28};
+    while (used + line.cost > size) wait(1);
+    used += line.cost;
+    queue.push_back(line);
+    if (fifo <= 10) refill();
     sent.emplace_back(baud, std::string((const char *)p, n));
     return n;
   }

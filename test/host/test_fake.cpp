@@ -229,10 +229,10 @@ static void testReplies() {
   EQUAL(join(r.ask("SAVECONFIG")), "$command,SAVECONFIG,response: OK*55|");
 
   // 知らない命令と，形の合わない命令．空白は，送ったまま
-  for (const char *bad : {"SIM NAI", "SIM", "SIM OK OK", "BESTNAVA 1", "GPGGA", "GPGGA 0", "GPGGA 0.049", "GPGGA 3601", "GPGGA abc", "GPGGA COM4 1", "GPGGA COM1 1 1",
+  for (const char *bad : {"SIM NAI", "SIM", "SIM OK OK", "BESTNAVA 1", "GPGGA", "GPGGA 0", "GPGGA 0.0499", "GPGGA 3600.1", "GPGGA abc", "GPGGA COM4 1", "GPGGA COM1 1 1",
                           "GLGGA 1", "MODE FAST", "MODE ROVER *", "CONFIG COM1", "CONFIG COM1 12345", "CONFIG COM1 115201", "CONFIG COM4 9600", "CONFIG COM1 115200 7 N 1",
                           "CONFIG SIGNALGROUP", "CONFIG SIGNALGROUP 3", "CONFIG SIGNALGROUP 3 x", "CONFIG HEADING", "CONFIG HEADING OFFSET 181 0", "CONFIG HEADING OFFSET 0 -91",
-                          "CONFIG HEADING LENGTH -1 2", "CONFIG HEADING LENGTH 5 2 1", "CONFIG HEADING LENGTH 99999999999999999999 1", "CONFIG X", "SAVECONFIG 1", "RESET 1",
+                          "CONFIG HEADING LENGTH -1 2", "CONFIG HEADING LENGTH 50 -1", "CONFIG HEADING LENGTH 5 2 1", "CONFIG HEADING LENGTH 99999999999999999999 1", "CONFIG X", "SAVECONFIG 1", "RESET 1",
                           "UNLOG GPGGA 1", "UNLOG COM1 GPGGA 1", "VERSIONA 1", "  two  spaces ", "a b c d e f g h i j k"}) {
     string upper = bad;
     for (char &c : upper) c = (char)toupper(c);
@@ -458,6 +458,52 @@ static void testScenarios() {
   }
 }
 
+// 組み合わせ．再起動，状態の切り替え，端の値
+static void testCombined() {
+  Rig r;
+  basic(r);
+  r.ask("SAVECONFIG");
+  r.ask("CONFIG HEADING OFFSET 180 89"); // ピッチは90°を超えない．方位は0以上360未満
+  r.run(60000);
+  bool top = false;
+  for (const string &s : only(r.take(), "UNIHEADINGA")) {
+    const double heading = atof(fields(s)[3].c_str()), pitch = atof(fields(s)[4].c_str());
+    CHECK(heading >= 0 && heading < 360 && pitch <= 90 && pitch > 80, s);
+    top = top || pitch == 90;
+  }
+  CHECK(top);
+  // 再起動の間にボタンでMUTEにすると，起動の1行も出さない．通信速度は保存したものに戻る
+  r.ask("CONFIG COM1 9600");
+  r.ask("RESET");
+  for (int i = 0; i < 6; i++) r.fake.nextScenario();
+  EQUAL(r.fake.scenario(), "MUTE");
+  r.run(10000);
+  CHECK(r.lines.empty() && r.fake.baud() == 115200, join(r.lines));
+  EQUAL(join(r.ask("SIM OK")), okay("SIM OK") + "|");
+  // 文字化けの間の再起動も，返事と起動の1行は化けない
+  r.ask("SIM GARBAGE");
+  EQUAL(join(r.ask("RESET")), okay("RESET") + "|");
+  r.run(2000);
+  EQUAL(join(r.take()), "$devicename,COM1*67|");
+  // ボタンで一回りしてCUTに戻ったら，5秒は数え直す
+  r.ask("SIM CUT");
+  r.run(4000);
+  for (int i = 0; i < 7; i++) r.fake.nextScenario();
+  r.run(4900);
+  EQUAL(r.fake.scenario(), "CUT");
+  r.run(200);
+  EQUAL(r.fake.scenario(), "OK");
+  // 1時間や1分を割り切らない周期でも抜けない
+  r.ask("UNLOG");
+  for (const uint32_t period : {70, 700, 7000, 13000}) {
+    r.ask("AGCA " + std::to_string(period / 1000.0));
+    r.run(period * 50);
+    const Lines l = r.take();
+    CHECK(l.size() == 50, std::to_string(l.size()));
+    for (size_t i = 1; i < l.size(); i++) CHECK(gpsMs(l[i]) - gpsMs(l[i - 1]) == (long)period, l[i]);
+  }
+}
+
 static void testCutMuteGarbage() {
   Rig r;
   r.ask("AGCA 0.1");
@@ -563,6 +609,50 @@ static void testCorrection() {
   }
   EQUAL(fix(r).q, "5");
   EQUAL(fix(r).station, "");
+}
+
+// 解の種類ごとに，GSTのσ（緯度，経度，高さの順）と，出てくる位置のばらつきが合うか．RMCの記号はNMEAの決まり
+static void testAccuracy() {
+  Rig r;
+  for (const char *c : {"GPGGA 1", "GPGST 1", "GPRMC 1", "FREQJAMSTATUSA 1"}) r.ask(c);
+  const auto feed = [&](int seconds) {
+    for (int t = 0; t < seconds; t++) {
+      r.bytes(STATION);
+      r.run(1000);
+    }
+  };
+  double before = 1e9; // 前の種類の，南北のσ
+  const struct { const char *q, *mode; int wait, rounds, seconds; } list[] = {{"1", "A", 0, 1, 3000}, {"5", "F", 6, 1000, 4}, {"4", "R", 11, 1, 3000}};
+  for (const auto &x : list) {
+    double sum[3] = {}, sigma[3] = {};
+    int n = 0;
+    for (int round = 0; round < x.rounds; round++) { // Floatは5秒でFixに変わるので，やり直しながら集める
+      r.run(10000); // 補正が切れて，単独測位に戻る
+      feed(x.wait);
+      r.take();
+      if (x.wait) feed(x.seconds);
+      else r.run((uint32_t)x.seconds * 1000);
+      const Lines all = r.take();
+      for (const string &s : only(all, "GGA")) {
+        const std::vector<string> f = fields(s);
+        CHECK(f[6] == x.q, s);
+        sum[0] += pow((degrees(f[2]) - 35.2952) * 110946, 2);
+        sum[1] += pow((degrees(f[4]) - 136.2461) * 90959, 2);
+        sum[2] += pow(atof(f[9].c_str()) - 86.4, 2);
+        n++;
+      }
+      for (const string &s : only(all, "GST"))
+        for (int i = 0; i < 3; i++) sigma[i] = atof(fields(s)[6 + i].c_str());
+      for (const string &s : only(all, "RMC")) CHECK(fields(s)[12] == x.mode, s);
+      for (const string &s : only(all, "FREQJAMSTATUSA")) CHECK((fields(s)[0] == "SINGLE") == (*x.q == '1'), s);
+    }
+    CHECK(n == x.rounds * x.seconds && sigma[2] > sigma[0] && sigma[2] > sigma[1] && sigma[0] < before / 2, x.q); // 高さが一番悪く，種類が進むほど良い
+    for (int i = 0; i < 3; i++) {
+      const double ratio = sqrt(sum[i] / n) / sigma[i];
+      CHECK(ratio > 0.8 && ratio < 1.2, string(x.q) + "の" + std::to_string(i) + "番目 " + std::to_string(ratio));
+    }
+    before = sigma[0];
+  }
 }
 
 // 5秒おいた2つの枠でFloatになれば，どちらも数えられたと分かる
@@ -900,7 +990,7 @@ static void testNoise() { // でたらめな入力で壊れない．同じ入力
 int main() {
   const struct { const char *name; void (*test)(); } tests[] = {
       {"検査の計算", testSums}, {"返事", testReplies}, {"行の読み方", testLineReading}, {"設定", testSettings}, {"通信速度", testBaud},
-      {"出力の形と時刻", testOutputs}, {"同じ時刻", testSameTime}, {"真値との差", testTruth}, {"状態", testScenarios}, {"無音と文字化け", testCutMuteGarbage}, {"補正", testCorrection},
+      {"出力の形と時刻", testOutputs}, {"同じ時刻", testSameTime}, {"真値との差", testTruth}, {"状態", testScenarios}, {"無音と文字化け", testCutMuteGarbage}, {"組み合わせ", testCombined}, {"補正", testCorrection}, {"解の種類と誤差", testAccuracy},
       {"RTCMの枠", testFrames}, {"出力の停止", testUnlog}, {"保存と復元", testSave}, {"20 Hzで1時間", testHour}, {"時計の一周", testClockWrap}, {"でたらめな入力", testNoise}};
   for (const auto &t : tests) {
     const int before = failures;

@@ -14,12 +14,12 @@
 static const int kButton = 0;
 static const uint32_t kBounce = 30; // ms．これより短い変化は，チャタリングとみなす
 static const size_t kRxSize = 4096;
-static const size_t kTxSize = 4096; // 1秒おきの出力は約2.2 KBがまとまって出る
+static const size_t kTxSize = 4096; // 1秒おきの出力は，約2.2 KBと，1行ごとの見出し28バイトがまとまって入る
+static const int kFifo = 128;       // UARTのFIFO．送信バッファの空きが0のとき，availableForWrite()はこちらの空きを返す
 
 static FakeUM982 fake;
 static Preferences memory; // 不揮発メモリ．SAVECONFIGの中身を，電源を切っても残す
 static uint32_t uartSpeed = 0; // 今のUARTの速度
-static bool replying = false;
 
 // CONFIG COM1 やRESETで変わった速度に合わせる．前の速度で出した行を，送り終えてから変える
 static void followBaud() {
@@ -32,7 +32,7 @@ static void followBaud() {
 static void sendLine(void *, const unsigned char *p, size_t n) {
   followBaud();
   // 速度が足りないときは，周期の出力を行ごと捨てる．待つと遅れがたまり，UNLOGも効かなくなるため
-  if (!replying && Serial0.availableForWrite() < (int)n) return;
+  if (fake.periodic() && Serial0.availableForWrite() < (int)n + kFifo) return;
   Serial0.write(p, n);
 }
 
@@ -72,9 +72,7 @@ void loop() {
   const int ready = Serial0.available();
   if (ready > 0) {
     const size_t n = Serial0.read(data, ready < (int)sizeof data ? (size_t)ready : sizeof data);
-    replying = true;
     fake.input(data, n, millis());
-    replying = false;
   }
   followBaud();
   if (pressed()) fake.nextScenario();
