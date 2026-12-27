@@ -1,8 +1,7 @@
-// stats.js の約束（docs/CONTRACT.md 第4節）．中身ができるまでは todo．作った担当Fが印を外す
+// stats.js の約束（docs/CONTRACT.md 第4節）
 const { test } = require('node:test');
 const A = require('node:assert/strict');
 const S = require('../../web/stats.js');
-const TODO = { todo: '担当F' };
 
 const near = (a, b, eps = 1e-9) => A.ok(typeof a === 'number' && Math.abs(a - b) <= eps, `${a} と ${b}`);
 /* 北緯35度，東経136度，高さ0での，1 mあたりの角度．WGS84の子午線と卯酉線の曲率半径 6356426.696，6385172.175 から */
@@ -17,13 +16,13 @@ test('形：0点のとき', () => {
   A.deepEqual(r.items.map((x) => [x.key, x.label, x.unit]), [['hdg', '方位', '°'], ['pitch', 'ピッチ', '°'], ['len', '基線長', 'm'], ['e', '東西', 'm'], ['n', '南北', 'm'], ['u', '高さ', 'm']]);
   for (const x of r.items) A.deepEqual([x.n, x.mean, x.sd, x.max, x.miss], [0, null, null, null, 0]);
 });
-test('平均とσ（n−1）．nullは除く', TODO, () => {
+test('平均とσ（n−1）．nullは除く', () => {
   near(S.mean([1, 2, 3, 4]), 2.5);
   near(S.sd([1, 2, 3, 4]), Math.sqrt(5 / 3));
   near(S.mean([1, null, 3]), 2);
   near(S.sd([1, null, 3]), Math.SQRT2);
 });
-test('角度の平均とσ：0°と360°をまたぐ', TODO, () => {
+test('角度の平均とσ：0°と360°をまたぐ', () => {
   for (const [v, m, s] of [[[350, 0, 10], 0, 10], [[359, 1], 0, Math.SQRT2], [[10, 20, 30], 20, 10], [[170, 180, 190], 180, 10], [[340, 350, 0], 350, 10]]) {
     const c = S.circMean(v);
     A.ok(c >= 0 && c < 360, String(c));
@@ -31,18 +30,18 @@ test('角度の平均とσ：0°と360°をまたぐ', TODO, () => {
     near(S.circSd(v), s, 1e-9);
   }
 });
-test('unwrapとdiffDeg', TODO, () => {
+test('unwrapとdiffDeg', () => {
   A.deepEqual(S.unwrap([350, 0, 10, null, 350, 340]), [350, 360, 370, null, 350, 340]);
   A.deepEqual(S.unwrap([10, 350, 340]), [10, -10, -20]);
   A.deepEqual([S.diffDeg(10, 350), S.diffDeg(350, 10), S.diffDeg(180, 0), S.diffDeg(0, 180), S.diffDeg(5, 5)], [20, -20, 180, 180, 0]);
 });
-test('percentile：並べた値の間は直線でつなぐ', TODO, () => {
+test('percentile：並べた値の間は直線でつなぐ', () => {
   const v = [4, 1, 3, 2];
   A.deepEqual([S.percentile(v, 0), S.percentile(v, 50), S.percentile(v, 100)], [1, 2.5, 4]);
   near(S.percentile(v, 95), 3.85);
   A.deepEqual(v, [4, 1, 3, 2]); // 元の配列を並べ替えない
 });
-test('enu：東，北，上が正．楕円体で計算する', TODO, () => {
+test('enu：東，北，上が正．楕円体で計算する', () => {
   const ref = { lat: 35, lon: 136, alt: 0 };
   const n = S.enu(ref, { lat: 35 + 1 / 60, lon: 136, alt: 0 }), e = S.enu(ref, { lat: 35, lon: 136 + 1 / 60, alt: 0 });
   near(n.n, 1849.01, 0.02);
@@ -55,7 +54,7 @@ test('enu：東，北，上が正．楕円体で計算する', TODO, () => {
   A.equal(S.enu(ref, { lat: 35, lon: 136, alt: null }).u, null);
   A.equal(S.enu({ ...ref, alt: null }, { lat: 35, lon: 136, alt: 10 }).u, null);
 });
-test('scatter：中心は平均．50%と95%は水平距離', TODO, () => {
+test('scatter：中心は平均．50%と95%は水平距離', () => {
   const r = S.scatter([at(1, 0, 101, 4, 5), at(-1, 0, 99), at(0, 1), at(0, -1)]);
   A.deepEqual(Object.keys(r).sort(), ['alt', 'lat', 'lon', 'n', 'pts', 'r50', 'r95']);
   A.equal(r.n, 4);
@@ -69,7 +68,7 @@ test('scatter：中心は平均．50%と95%は水平距離', TODO, () => {
   near(p.n, 0, 1e-4);
   near(p.u, 1, 1e-4);
 });
-test('avgPos：σは標本標準偏差[m]．解の種類が混ざればnull', TODO, () => {
+test('avgPos：σは標本標準偏差[m]．解の種類が混ざればnull', () => {
   const a = S.avgPos([at(1, 0, 101), at(-1, 0, 99), at(0, 2), at(0, -2)]);
   A.deepEqual(Object.keys(a).sort(), ['alt', 'lat', 'lon', 'n', 'q', 'se', 'sn', 'su']);
   near(a.se, Math.sqrt(2 / 3), 1e-4);
@@ -79,7 +78,7 @@ test('avgPos：σは標本標準偏差[m]．解の種類が混ざればnull', TO
   A.equal(S.avgPos([at(0, 0, 0, 4), at(0, 0, 0, 5)]).q, null);
   A.equal(S.avgPos([at(0, 0)]).se, null);
 });
-test('twoPoint：aから見たb', TODO, () => {
+test('twoPoint：aから見たb', () => {
   const p = (e, n, u, s = {}) => ({ ...at(e, n, u), n: 10, se: 0.3, sn: 0.4, su: 1, q: 4, ...s });
   const r = S.twoPoint(p(0, 0, 0), p(3, 4, 12, { se: 0, sn: 1.2 }));
   for (const [k, v] of Object.entries({ e: 3, n: 4, u: 12, h: 5, d: 13, sh: 1.3 })) near(r[k], v, 2e-4);
@@ -91,7 +90,7 @@ test('twoPoint：aから見たb', TODO, () => {
   A.deepEqual([flat.u, flat.d], [null, null]);
   near(flat.h, 5, 2e-4);
 });
-test('静止試験：またぐ方位，欠落，開始前と停止後', TODO, () => {
+test('静止試験：またぐ方位，欠落，開始前と停止後', () => {
   const s = new S.Static(), rx = { hdg: null, gga: null };
   const hdg = (t, over = {}) => { rx.hdg = { t, ok: true, hdg: (t / 100) % 2 ? 1 : 359, pitch: 2, len: 0.5, hs: 0.2, ps: 0.4, ...over }; s.add(rx); };
   const gga = (t, e) => { rx.gga = { ...at(e, 0, 100 + e), t }; s.add(rx); };
@@ -125,7 +124,7 @@ test('静止試験：またぐ方位，欠落，開始前と停止後', TODO, ()
   s.start(30000);
   A.deepEqual([s.result(31000).on, s.result(31000).dur, s.result(31000).items[0].n], [true, 1, 0]);
 });
-test('静止試験：最後まで無音，最初の無音，1回に2つ届いた行', TODO, () => {
+test('静止試験：最後まで無音，最初の無音，1回に2つ届いた行', () => {
   const s = new S.Static(), rx = { hdg: null, gga: null }, h = (t) => ({ t, ok: true, hdg: 10, pitch: 2, len: 0.5, hs: 0.2, ps: 0.4 });
   const miss = (t, key) => s.result(t).items.find((x) => x.key === key).miss;
   rx.gga = { ...at(0, 0), t: 500 };
@@ -142,7 +141,7 @@ test('静止試験：最後まで無音，最初の無音，1回に2つ届いた
   s.add(rx);
   A.deepEqual(s.result(100200).items.map((x) => x.n), [1, 1, 1, 1, 1, 1]);
 });
-test('CSV：BOM，CRLF，1行目は列名', TODO, () => {
+test('CSV：BOM，CRLF，1行目は列名', () => {
   const s = new S.Static();
   s.start(0);
   const a = { ...at(0, 0), n: 10, se: 0.3, sn: 0.4, su: 1, q: 4 };
