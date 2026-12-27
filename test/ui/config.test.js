@@ -116,6 +116,7 @@ test('設定ファイル：保存したものを開くと，新しい値に入�
   const text = fs.readFileSync(await file.path(), 'utf8'), list = text.trim().split('\r\n');
   A.ok(list.includes('CONFIG HEADING LENGTH 50 2') && list.includes('GPGGA 0.1') && list.includes('CONFIG SIGNALGROUP 4 5'), text);
   A.ok(!/SAVECONFIG|RESET/.test(text), text);
+  await until('知らせ', async () => (await said()) === '保存　um982_config.txt');
   const load = async (body) => { const [c] = await Promise.all([p.waitForEvent('filechooser'), button('open').click()]); await c.setFiles({ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from(body) }); };
   await sent();
   await load(text.replace('GPGGA 0.1', 'GPGGA 1') + 'FRESET\r\nFOO 1\r\n');
@@ -123,6 +124,26 @@ test('設定ファイル：保存したものを開くと，新しい値に入�
   A.deepEqual(await yellow(), ['config.GPGGA']); // 今と違うものだけ
   A.deepEqual(await lines(), [['GPGGA 1', ''], ['FRESET', '読まない行'], ['FOO 1', '読まない行']]);
   A.deepEqual(await sent(), []);
+  await button('undo').click();
+  A.deepEqual(await lines(), []);
+});
+test('設定ファイル：まだ読めていない項目があるまま保存したら，数を知らせる', async () => {
+  await p.locator('#cmd input').fill('GPGGA 0.2'); // コンソールから変えた項目は，読み直すまで—
+  await p.locator('#cmd input').press('Enter');
+  await until('—に戻る', async () => (await now('GPGGA')) === '—');
+  const [file] = await Promise.all([p.waitForEvent('download'), button('save').click()]), body = fs.readFileSync(await file.path(), 'utf8');
+  A.ok(!body.includes('GPGGA') && body.includes('GPRMC 1'), body);
+  await until('知らせ', async () => (await said()) === '保存　um982_config.txt　—の項目 1');
+  await button('read').click();
+  await until('読む', async () => (await now('GPGGA')) === '5');
+});
+test('設定ファイル：関係のない大きいファイルを開いても，画面が重くならない', async () => {
+  const load = async (body) => { const [c] = await Promise.all([p.waitForEvent('filechooser'), button('open').click()]); await c.setFiles({ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from(body) }); };
+  await load('GPGGA 1\r\n' + 'x'.repeat(5000) + '\r\n' + '$GNGGA,,,,,,0,,,,,,,,*78\r\n'.repeat(20000));
+  await until('読む', async () => (await said()) === '設定ファイル　1項目　読まない行 20001');
+  const got = await lines();
+  A.deepEqual([got.length, got[0], got[2], got.at(-1)], [102, ['GPGGA 1', ''], ['$GNGGA,,,,,,0,,,,,,,,*78', '読まない行'], ['ほか 19901行', '読まない行']]);
+  A.equal(got[1][0].length, 200);
   await button('undo').click();
   A.deepEqual(await lines(), []);
 });

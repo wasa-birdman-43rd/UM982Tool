@@ -4,6 +4,7 @@
 const { el, text } = APP;
 const KINDS = [['', 'すべて'], ['nmea', 'NMEA'], ['uni', 'Unicore'], ['rs', '命令と返事'], ['er', 'エラー']];
 const SHOW = 200, PAST = 100; // 流しているときに出す行数，覚えておく命令の数
+const waiting = new Set(); // 直接打って，返事を待っている命令
 let body, box, input, send, only, hold, held = false, filter = '', last = 0, past = [], at = 0, drawn = null;
 
 const nameOf = (r) => (/^[$#](\w+)/.exec(r.text) || [])[1] || '';
@@ -17,8 +18,8 @@ function match(r) {
 }
 function line(r) {
   if (r.kind === 'tx') return el('div', null, `> ${r.text}`);
-  const m = r.kind === 'er' ? null : /^[$#]\w+/.exec(r.text);
-  return el('div', { class: r.kind === 'er' ? 'er' : null }, m && el('u', null, m[0]), m ? r.text.slice(m[0].length) : r.text);
+  const m = r.kind === 'er' ? null : /^[$#]\w+/.exec(r.text), refused = r.kind === 'rs' && /^\$command,.*,response:(?!\s*OK\*)/i.test(r.text);
+  return el('div', { class: r.kind === 'er' || refused ? 'er' : null }, m && el('u', null, m[0]), m ? r.text.slice(m[0].length) : r.text);
 }
 /* 新しい行だけを足す．allなら，残っている行を全部出し直す */
 function put(rx, all) {
@@ -60,7 +61,12 @@ function submit() {
   // 直接打った命令には確認を出さない．再起動するものは，戻るのを待つ APP.run で送る
   const danger = UM.danger(s);
   if (danger && danger.restart) APP.run([s]).then(([r]) => { if (!r.ok) APP.say(`${r.cmd}　${r.text}`); });
-  else APP.send(s);
+  else { waiting.add(s.toUpperCase()); APP.send(s); }
+}
+/* 断られた返事の行は，すぐ流れて見えなくなるので，ステータスバーにも出す */
+function answer(name) {
+  const r = name === 'command' && APP.rx.replies.at(-1);
+  if (r && waiting.delete(r.cmd.trim().toUpperCase()) && !r.ok) APP.say(`${r.cmd}　${r.text}`);
 }
 function key(e) {
   if (e.isComposing) return;
@@ -84,7 +90,8 @@ APP.pane({
     input = el('input', { 'aria-label': '命令', spellcheck: 'false', autocomplete: 'off', 'data-help': 'console.input', onkeydown: key });
     send = el('button', { 'data-help': 'console.send', onclick: submit }, '送信');
     body.append(box, el('div', { id: 'cmd' }, input, send));
-    APP.on('reset', () => { drawn = null; stop(false); last = 0; box.replaceChildren(); });
+    APP.on('line', answer);
+    APP.on('reset', () => { waiting.clear(); drawn = null; stop(false); last = 0; box.replaceChildren(); });
   },
   draw(rx) {
     const h = Math.max(1, Math.floor((body.clientHeight - 27) / 15)) * 15; // 行の途中で切れない高さ

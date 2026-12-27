@@ -273,7 +273,10 @@ function receive(lines, t) {
 /* poller から毎回来る poll() の結果 */
 function onStatus(p) {
   APP.tc = p.now;
-  if (p.rec) APP.rec = p.rec;
+  if (p.rec) {
+    if (APP.rec.on && !p.rec.on && !p.error) APP.say(`保存　${APP.rec.path}`); // 切断などで終わったときも，置き場所を知らせる
+    APP.rec = p.rec;
+  }
   if (p.corr) {
     const before = APP.corr.state, kept = p.corr.state === 'closed' && !p.corr.error ? APP.corr.error : p.corr.error;
     APP.corr = { ...p.corr, error: kept || '' };
@@ -385,7 +388,11 @@ const ACTS = {
     const f = await APP.openFile('config');
     if (f.ok) { show('config'); emit('config', UM.importConfig(f.text)); }
   } },
-  configSave: { label: '設定ファイルを保存', can: () => Object.keys(APP.rx.cfg).length > 0, run: () => APP.saveFile('um982_config.txt', UM.exportConfig(UM.values(APP.rx.cfg))) },
+  configSave: { label: '設定ファイルを保存', can: () => Object.keys(APP.rx.cfg).length > 0, run: async () => {
+    const text = UM.exportConfig(UM.values(APP.rx.cfg)), r = await APP.saveFile('um982_config.txt', text);
+    const lack = UM.SETTINGS.filter((s) => s.type !== 'read').length - Object.keys(UM.importConfig(text).values).length; // 基板から読めていない項目は，ファイルに入らない
+    if (r.ok) APP.say(`保存　${r.path}${lack ? `　—の項目 ${lack}` : ''}`);
+  } },
   quit: { label: '終了', can: () => !!APP.api, run: async () => { await APP.save(); call('quit'); } },
 
   layout: { check: (id) => settings.layout === id, run: (id) => { if (LAYOUTS[id]) { settings.layout = id; useLayout(); APP.save(); } } },
@@ -641,7 +648,8 @@ function share(want, low, floor, grow, total) {
 function box(node, x, y, w, h) { Object.assign(node.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` }); }
 function place() {
   const W = $('w').clientWidth - 2 * PAD, H = $('w').clientHeight - 2 * PAD, shown = new Set(), used = new Set();
-  const put = (id, x, y, w, h) => { const p = panes.get(id); mount(p); box(p.node, x, y, w, h); shown.add(id); };
+  let old = false; // 隠れていた枠を出すか．前の値が残っているので，次の描画を待たずに描き直す
+  const put = (id, x, y, w, h) => { const p = panes.get(id); if (p.node && p.node.hidden) old = true; mount(p); box(p.node, x, y, w, h); shown.add(id); };
   const gut = (key, cls, x, y, w, h, drag) => {
     let g = guts.get(key);
     if (!g) { guts.set(key, g = el('div', { class: `gut ${cls}` })); g.addEventListener('pointerdown', (e) => startDrag(e, g)); $('w').append(g); }
@@ -678,6 +686,7 @@ function place() {
   arrange();
   emit('layout');
   dirty = true;
+  if (old) draw();
 }
 /* Tabキーが見えている順に回るように，要素の並びもそろえる．動かすと消える，送った位置とフォーカスは戻す */
 function arrange() {
