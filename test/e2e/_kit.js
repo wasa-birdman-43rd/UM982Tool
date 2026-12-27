@@ -15,8 +15,9 @@
    場面（scene）ごとに，台，一時フォルダ，画面が別になる．1ファイルの中の場面は同時に動く．suite の引数で数を絞れる．
    失敗したら，artifacts/e2e/ に画面の写し（.png）と，そのときの値（.txt）を残す．画面の中の例外と console.error も失敗にする．
 
-   基板  ui.board({ scn:'OK', speed:1, pty:false, first:[先に送る命令], name:'USB-SERIAL CH340', ident:'', listed:true })
-     b.device()    ポートの名前．pty は，抜き差しで必ず変わる（ident を付けておかないと，追いかけられない）
+   基板  ui.board({ scn:'OK', speed:1, pty:false, first:[先に送る命令], name:'USB-SERIAL CH340', ident, listed:true })
+     ident は 'VID:PID:シリアル番号'．省くと，TCPは ''，pty は1つずつ違うもの．listed が偽なら一覧に出さない
+     b.device()    ポートの名前．pty は，抜き差しで必ず変わる
      b.commands()  PCから届いた命令の行の配列．補正データが混ざるときは b.heard()（届いたバイト列．1文字＝1バイト）．pty では使えない
      b.said()      基板が出した文字列の，終わりの約200 kB
      b.drop(秒)    抜いて，その秒数のあと挿す

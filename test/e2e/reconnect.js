@@ -68,7 +68,7 @@ suite(() => {
   });
 
   scene('擬似端末：速度の自動判定と，名前の変わる抜き差し', async (ui) => {
-    const board = await ui.board({ pty: true, ident: '1A86:7523:SIM0001', first: [...ui.BASIC, 'CONFIG COM1 230400'] });
+    const board = await ui.board({ pty: true, first: [...ui.BASIC, 'CONFIG COM1 230400'] });
     A.equal(await ui.page.locator('#baud').textContent(), '自動');
     const first = await board.device();
     await ui.choose(board);
@@ -106,6 +106,9 @@ suite(() => {
     await ui.until('切断', port(ui), '未接続');
 
     await ui.choose(mute);
+    await ui.press('F2');
+    await ui.until('判定中', port(ui), `${device} 115200　接続中`);
+    await ui.press('F2'); // やめて，すぐもう一度．前の判定の終わりが，新しい判定を消さない
     await ui.press('F2');
     await ui.until('応答なし', port(ui), `${device}から応答なし．通信速度，ケーブル，電源`, 15);
     A.deepEqual(await ui.states(), ['—', ...NONE]);

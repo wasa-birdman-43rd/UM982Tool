@@ -35,30 +35,14 @@ from test.caster import Caster  # noqa: E402
 SAID = 200_000  # 基板が出したもののうち，残しておく量[バイト]
 
 
-def low_ports():
-    """OSが自動で配る範囲（32768から）の外の番号を，順不同で．
-
-    閉じている間に，同時に動くほかの試験の接続に使われると，同じ番号で開き直せないため．
-    """
-    while True:
-        yield random.randrange(20000, 32000)
-
-
-def listen(port=None):
-    for number in [port] if port else low_ports():
-        try:
-            return socket.create_server(('127.0.0.1', number))
-        except OSError:
-            if port:
-                raise
-
-
 class Relay:
     """擬似UM982の前に置く中継．PCから届いたバイト列を全部残す．抜き差しもここで起こす．"""
 
     def __init__(self, target):
         self._target = target
-        self._door = listen()
+        with socket.create_server(('127.0.0.1', 0)) as spare:
+            number = spare.getsockname()[1]
+        self._door = socket.create_server(('127.0.0.1', number))  # 0のまま開くと，待ち受けをやめたときに番号を失う
         self.port = self._door.getsockname()[1]
         self.heard, self.said = bytearray(), bytearray()
         self._cut = threading.Event()
@@ -76,11 +60,13 @@ class Relay:
     def _run(self):
         while True:
             if self._cut.is_set():
-                self._door.close()  # 待ち受けが先．逆だと，切れたのを見た相手が，閉じる前につなぎ直せる
+                # 待ち受けをやめるのが先．逆だと，切れたのを見た相手が，その前につなぎ直せる．
+                # 閉じずにやめるので，番号は押さえたまま（同時に動くほかの試験に取られない）
+                self._door.shutdown(socket.SHUT_RDWR)
                 self._leave()
                 self._cut.clear()
                 time.sleep(max(0, self._back - time.monotonic()))
-                self._door = listen(self.port)
+                self._door.listen()
             ready = select.select(self._pair or [self._door], [], [], 0.02)[0]
             try:
                 if not self._pair:
@@ -156,7 +142,9 @@ class Board:
         self._process.stdin.flush()
         while os.path.exists(old):
             time.sleep(0.002)
-        keep = os.openpty()  # 空いた番号をふさぐ．挿し直すと，いつも名前が変わるように
+        keep = []
+        while not os.path.exists(old):  # 空いた番号をふさぐ．挿し直すと，いつも名前が変わるように
+            keep += os.openpty()
         self.device = self._ready()
         for end in keep:
             os.close(end)
@@ -196,7 +184,7 @@ class Rig:
 
     def __init__(self, folder):
         self._folder = folder
-        self._boards, self._casters, self._extra = [], [], []
+        self._boards, self._casters, self._extra, self._dead = [], [], [], []
         self.quits = 0
         self.restart()
 
@@ -221,12 +209,17 @@ class Rig:
 
     def _ports(self):
         here = [{'device': b.device, 'name': b.name, 'id': b.ident} for b in self._boards if b.listed and b.device]
+        if any(b.device is None for b in self._boards):
+            # Linkは，一覧が空なら前の名前を開く．擬似端末の番号は，同時に動くほかの試験の基板のものになっていることがある
+            here.append({'device': '/dev/ttyUM982OTHER', 'name': '別の機器', 'id': ''})
         return here + self._extra
 
     # ---- 基板 ----
 
     def board(self, options):
         extra = {key: options.pop(key, value) for key, value in (('name', 'USB-SERIAL CH340'), ('ident', ''), ('listed', True))}
+        if options.get('pty') and not extra['ident']:
+            extra['ident'] = f'1A86:7523:SIM{len(self._boards):04}'
         board = Board(**options)
         vars(board).update(extra)
         self._boards.append(board)
@@ -249,19 +242,24 @@ class Rig:
         self._extra = extra
 
     def dead_port(self):
-        """誰も待っていない番号"""
-        with listen() as door:
-            return door.getsockname()[1]
+        """誰も待っていない番号．押さえておくので，ほかの試験にも使われない．"""
+        self._dead.append(socket.socket())
+        self._dead[-1].bind(('127.0.0.1', 0))
+        return self._dead[-1].getsockname()[1]
 
     # ---- 配信局 ----
 
     def caster(self, options):
-        with listen() as door:
-            port = door.getsockname()[1]
-        caster = Caster(port=port, **options)
-        caster.start()
+        # 止めている間に，ほかの接続に使われると，同じ番号で待ち直せない．OSが自動で配る範囲（32768から）の外を使う
+        while True:
+            try:
+                caster = Caster(port=random.randrange(20000, 32000), **options)
+                caster.start()
+                break
+            except OSError:
+                pass
         self._casters.append(caster)
-        return {'number': len(self._casters) - 1, 'port': port}
+        return {'number': len(self._casters) - 1, 'port': caster.port}
 
     def caster_start(self, number):
         self._casters[number].start()
