@@ -46,6 +46,13 @@ test('near：3秒以上あいたところでは，点のすぐ近くだけ値を
   A.equal(PLOT.near(q, 3500, { hole: 5000 }), 2);
 });
 
+test('near：線の始まりの前と，途切れて戻っていない線の終わりでは，点のすぐ近くだけ値を出す', () => {
+  const p = [[5000, 1], [6000, 2]];
+  A.deepEqual([4400, 4499, 4500, 5000].map((t) => PLOT.near(p, t, { now: 6500 })), [null, null, 1, 1]); // 始まりの前
+  A.deepEqual([6500, 7000, 7500].map((t) => PLOT.near(p, t, { now: 8999 })), [2, 2, 2]); // 1 Hzの値が続いている間（3秒たつまで）
+  A.deepEqual([6500, 6501, 7000, 7500].map((t) => PLOT.near(p, t, { now: 9000 })), [2, null, null, null]); // 3秒たった
+});
+
 /* 描いた命令を記録するだけの相手 */
 const pen = () => { const ops = []; return { ops, beginPath() {}, stroke() {}, moveTo: (x, y) => ops.push(['M', x, y]), lineTo: (x, y) => ops.push(['L', x, y]) }; };
 const same = (v) => v;

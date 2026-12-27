@@ -47,7 +47,10 @@ APP.pane({
         table.append(rows[i].tr);
       }
       const [name, value, unit, number = String(i + 1)] = v;
-      [number, name, value, unit].forEach((s, k) => text(rows[i].cells[k], s));
+      [number, name, value, unit].forEach((s, k) => {
+        const cell = rows[i].cells[k];
+        if (!s.includes('_')) text(cell, s); else if (cell.textContent !== s) cell.replaceChildren(...s.split(/(?<=_)/).flatMap((x) => [x, el('wbr')])); // SOL_COMPUTED は「_」のあとで折る
+      });
     });
   },
 });

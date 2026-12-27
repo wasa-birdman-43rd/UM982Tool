@@ -92,7 +92,7 @@ function reveal() { body.scrollTop = caption.offsetTop; }
 function drawList() {
   const g = APP.rx.fresh(APP.rx.gga, APP.t), rows = found ? found.rows.map((m) => ({ ...m, dist: g && m.lat != null && m.lon != null ? RTCM.distance({ lat: m.lat, lon: m.lon }, g.lat, g.lon) : null })) : [];
   rows.sort((a, b) => (a.dist ?? Infinity) - (b.dist ?? Infinity) || (a.mount < b.mount ? -1 : 1));
-  text(caption, fetching ? '配信局の一覧　取得中' : !found ? '配信局の一覧　—' : `配信局の一覧　${found.host}　${rows.length} 件${found.error ? `　${found.error}` : ''}`);
+  caption.replaceChildren(...(fetching ? ['配信局の一覧　取得中'] : !found ? ['配信局の一覧　—'] : [`配信局の一覧　${found.host}　`, el('span', null, `${rows.length} 件`), found.error ? `　${found.error}` : '']));
   caption.classList.toggle('bad', !!found && !!found.error);
   picked = rows.map((m) => {
     const tr = el('tr', { onclick: () => { if (inputs.mount.disabled) return; inputs.mount.value = m.mount; put('mount', m.mount); } }, LIST.map(([id, , cls]) => el('td', { class: cls || null }, id === 'dist' ? num(m.dist == null ? null : m.dist / 1000, 1) : APP.folds((m[id] || '—').replaceAll('+', '+|')))));

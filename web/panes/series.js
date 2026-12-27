@@ -53,7 +53,7 @@ function look(x, y) {
   if (!plot || !seen || y >= plot.bottom) return { help: 'series.pane' };
   if (x < plot.x0 || x > plot.x1) return { help: `series.${seen.bands[Math.max(0, plot.top.findLastIndex((v) => y >= v))].id}` }; // 縦の目盛りの数字のところは，その段の説明
   const at = plot.at(x), rows = [];
-  for (const { id, lines } of seen.bands) lines.forEach((l, i) => rows.push([`${BANDS[id].title}${keysOf(id)[i][2] && `　${keysOf(id)[i][2]}`}`, show(id, PLOT.near(l.raw, at, { hole: UM.STALE }))]));
+  for (const { id, lines } of seen.bands) lines.forEach((l, i) => rows.push([`${BANDS[id].title}${keysOf(id)[i][2] && `　${keysOf(id)[i][2]}`}`, show(id, PLOT.near(l.raw, at, { hole: UM.STALE, now: seen.t }))]));
   return { title: `${UM.hms(seen.rx.utc(at))}　${((at - seen.t) / 1000).toFixed(1)} s`, rows };
 }
 APP.pane({

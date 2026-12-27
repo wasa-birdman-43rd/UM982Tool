@@ -6,7 +6,8 @@
    PLOT.ticks(lo, hi, {least,most,wrap,digits,floor})  目盛り．{lo,hi,step,list:[[値,文字],…]}．floor は，それより下へは広げない値
    PLOT.window(points, from, to)        [[t,値],…] のうち，その間のもの（線がつながるように，前の1点を含む）
    PLOT.trace(g, points, X, Y, {width,jump,steps})  線．nullで切る．jumpを超える段差もつながない
-   PLOT.near(points, t, {within,hole,edge})  tに一番近い点の値．within[ms]より離れていれば null．点の間が hole[ms] 以上あいたところでは，edge[ms] より離れていれば null
+   PLOT.near(points, t, {within,hole,edge,now})  tに一番近い点の値．within[ms]より離れていれば null．
+                                        点の間が hole[ms] 以上あいたところ，最後の点から now までが hole[ms] 以上のときの線の終わり，線の始まりの前では，edge[ms] より離れていれば null
    PLOT.AXIS，PLOT.LEFT                 時系列の時間軸の高さと，縦の目盛りの数字の幅
    PLOT.bands(canvas, bands, {t,span,right})  段に分けた時系列．位置の計算に使う {x0,x1,top,height,at(x)} を返す */
 (function (root) {
@@ -72,8 +73,8 @@ function from(points, t) {
   return a;
 }
 const windowed = (points, t0, t1) => points.slice(Math.max(0, from(points, t0) - 1), from(points, t1 + 1e-6));
-function near(points, t, { within = 1500, hole = 3000, edge = 500 } = {}) {
-  const i = from(points, t), [a, b] = [points[i - 1], points[i]], reach = a && b && b[0] - a[0] >= hole ? edge : within;
+function near(points, t, { within = 1500, hole = 3000, edge = 500, now = Infinity } = {}) {
+  const i = from(points, t), [a, b] = [points[i - 1], points[i]], reach = (a ? (b ? b[0] : now) - a[0] : Infinity) >= hole ? edge : within;
   let best = null;
   for (const p of [a, b]) if (p && Math.abs(p[0] - t) <= reach && (!best || Math.abs(p[0] - t) < Math.abs(best[0] - t))) best = p;
   return best ? best[1] : null;

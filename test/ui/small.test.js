@@ -11,7 +11,9 @@ APP.boot({ source: src, api }).then(() => { src.feed('ok', 20); src.feed('weak',
 let ui, p;
 /* 補正データの行．名前と番号は RTCM 3 の一番長いもの */
 const RTCM_ROWS = `RTCM.Monitor.prototype.list = () => [[1005, '基準局の座標', 10, 0], [1077, 'GPS MSM7', 1, 0], [1230, 'GLONASSの符号と搬送波のずれ', 10, 12]].map(([num, title, period, bad]) => ({ num, title, n: 120, bad, period, rate: 1 / period, last: APP.tc - 100 }));`;
-before(async () => { ui = await open({ size: [911, 512], scale: 1.5, boot: BOOT }); p = ui.page; await p.locator('#p-nav').waitFor(); await p.evaluate(RTCM_ROWS); await sleep(300); });
+/* 画面の描画を，試験から呼べるようにする（window.frame） */
+const FRAME = () => { const real = window.setInterval; window.setInterval = (f, ms) => { if (ms === 100) window.frame = f; return real(f, ms); }; };
+before(async () => { ui = await open({ size: [911, 512], scale: 1.5, boot: BOOT, init: FRAME }); p = ui.page; await p.locator('#p-nav').waitFor(); await p.evaluate(RTCM_ROWS); await sleep(300); });
 after(() => ui.close());
 
 /* 見えている部品のうち，切れているものを集める．縦横に送れる枠の中は，送れば見えるので数えない */
@@ -74,7 +76,7 @@ test('どの配置にどの枠を足しても，横に送らずに見える', as
     A.deepEqual(bad, [], `${w}×${h}`);
   }
 });
-test('枠を足すと，足りない分だけ列が広がる．足した枠を閉じて，初期状態に戻せば，元の幅', async () => {
+test('枠を足すと，足りない分だけ列が広がる．足した枠を閉じれば，元の幅．差し替えも同じ', async () => {
   await p.setViewportSize({ width: 1440, height: 860 });
   await p.keyboard.press('Control+Digit1');
   await sleep(150);
@@ -84,8 +86,34 @@ test('枠を足すと，足りない分だけ列が広がる．足した枠を�
   await sleep(150);
   // 設定の枠に要る幅は392（枠線2，表374，縦のスクロールバー14と，端数2）．足りない128は，中央から
   A.deepEqual(await wide(), [392, 696, 336]);
-  await p.evaluate(() => { APP.act('pane', 'config'); APP.act('layoutReset'); });
+  await p.evaluate(() => APP.act('pane', 'config'));
   await sleep(150);
+  A.deepEqual(await wide(), [264, 824, 336]);
+  const swap = async (from, name) => { await p.click(`#p-${from} h2`, { button: 'right' }); await p.locator('.pop').getByText(name, { exact: true }).click(); await sleep(150); };
+  await swap('diag', '設定');
+  A.deepEqual(await wide(), [392, 696, 336]);
+  // 広げている間に，ほかの仕切り線を動かしても，元の幅は覚えている
+  const g = await p.locator('.gut.v').nth(1).boundingBox();
+  await p.mouse.move(g.x + 2, g.y + 300);
+  await p.mouse.down();
+  await p.mouse.move(g.x - 48, g.y + 300, { steps: 3 });
+  await p.mouse.up();
+  A.deepEqual(await wide(), [392, 646, 386]);
+  await swap('config', '診断');
+  A.deepEqual(await wide(), [264, 774, 386]);
+  // 利用者が狭くした列は，狭いまま．入らない枠を入れたときだけ，また広がる
+  const h = await p.locator('.gut.v').nth(0).boundingBox();
+  await p.mouse.move(h.x + 2, h.y + 300);
+  await p.mouse.down();
+  await p.mouse.move(h.x + 2 - 64, h.y + 300, { steps: 3 });
+  await p.mouse.up();
+  A.deepEqual(await wide(), [200, 838, 386]);
+  await p.keyboard.press('Control+Digit2');
+  await p.keyboard.press('Control+Digit1');
+  A.deepEqual(await wide(), [200, 838, 386]);
+  await swap('diag', '設定');
+  A.deepEqual(await wide(), [392, 646, 386]);
+  await p.evaluate(() => APP.act('layoutReset'));
   A.deepEqual(await wide(), [264, 824, 336]);
 });
 test('RTCM：狭い枠でも，5つの列が全部見える．見出しも切れない', async () => {
@@ -102,6 +130,56 @@ test('RTCM：狭い枠でも，5つの列が全部見える．見出しも切れ
     }, [l, id]);
     A.deepEqual(got, { head: ['番号', '内容', '周期 [s]', '最後に届いた時刻', 'CRCエラー [回]'], rows: [5, 5, 5], cut: [] }, l);
   }
+});
+test('RTCM：一番狭い形でも，見出しの升と，下の値の升の，左端と幅がそろう', async () => {
+  await p.setViewportSize({ width: 911, height: 512 });
+  const got = await p.evaluate(async () => {
+    APP.act('layout', 'conf');
+    APP.act('show', 'rtcm');
+    await new Promise((r) => setTimeout(r, 300));
+    const t = document.querySelector('#rtcm'), of = (r) => [...r.cells].map((c) => { const b = c.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.width)]; }), out = [t.parentElement.clientWidth, of(t.rows[0]), of(t.rows[1])];
+    APP.act('layoutReset');
+    return out;
+  });
+  A.ok(got[0] < 300, String(got[0]));
+  A.deepEqual(got[1], got[2]);
+});
+test('衛星レベル：低い枠でも，目盛りの数字が重ならない', async () => {
+  const got = await p.evaluate(async () => {
+    const real = CanvasRenderingContext2D.prototype.fillText, out = {};
+    let now = [];
+    CanvasRenderingContext2D.prototype.fillText = function (s, x, y) { if (this.canvas.closest('#p-level') && x < 30) now.push([s, y]); return real.call(this, s, x, y); };
+    for (const [l, w] of [['std', 911], ['std+static', 911], ['std+twopoint', 911]]) {
+      APP.act('layout', 'std');
+      if (l !== 'std') APP.act('show', l.slice(4));
+      frame();
+      now = [];
+      APP.act('layout', 'std');
+      frame();
+      out[l] = now.slice(now.findLastIndex(([s]) => s === '0')); // 最後の1回ぶん．0から上へ描く
+    }
+    CanvasRenderingContext2D.prototype.fillText = real;
+    APP.act('layoutReset');
+    return out;
+  });
+  for (const [l, list] of Object.entries(got)) { A.ok(list.length >= 1, l); list.slice(1).forEach(([s, y], i) => A.ok(list[i][1] - y >= 11, `${l}：${list[i][0]}と${s}が${list[i][1] - y} px`)); }
+});
+test('メッセージの中身：狭い枠では，「_」のあとで折る．語の途中で折れない', async () => {
+  await p.setViewportSize({ width: 911, height: 512 });
+  const got = await p.evaluate(async () => {
+    APP.act('layout', 'conf');
+    APP.pick = 'UNIHEADINGA';
+    src.feed('ok', 1);
+    await new Promise((r) => setTimeout(r, 300));
+    const lines = (n) => { // 見えている行ごとの字
+      const out = [], w = document.createTreeWalker(n, NodeFilter.SHOW_TEXT), g = document.createRange();
+      while (w.nextNode()) for (let i = 0; i < w.currentNode.length; i++) { g.setStart(w.currentNode, i); g.setEnd(w.currentNode, i + 1); const y = Math.round(g.getBoundingClientRect().top); if (!out.length || out.at(-1)[0] !== y) out.push([y, '']); out.at(-1)[1] += w.currentNode.data[i]; }
+      return out.map((x) => x[1]);
+    };
+    const cells = [...document.querySelectorAll('#fields td:nth-child(3)')].filter((c) => c.textContent.includes('_'));
+    return cells.map((c) => [c.textContent, ...lines(c)]);
+  });
+  A.deepEqual(got, [['SOL_COMPUTED', 'SOL_', 'COMPUTED'], ['NARROW_INT', 'NARROW_', 'INT']]);
 });
 test('小さい方位計：針が，どの向きでも方位の字に重ならない', async () => {
   for (const [w, h] of [[911, 512], [1280, 720], [1366, 768], [1440, 860]]) {

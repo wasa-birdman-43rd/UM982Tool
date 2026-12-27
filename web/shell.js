@@ -60,9 +60,8 @@ const LOW = { level: [150, 110], series: [250, 186], console: [110, 78], heading
   scatter: [330, 256], corr: [380, 120], rtcm: [120, 80], static: [221, 120], twopoint: [220, 120], config: [150, 120], fields: [120, 80] };
 /* 横に欠けない幅 */
 const WIDE = { message: 190, diag: 250, nav: 230, heading: 240, sky: 200, static: 376, scatter: 230, corr: 306, config: 392, level: 460, series: 460, console: 460, rtcm: 460, fields: 460, twopoint: 460 };
-/* 枠を足すときに要る幅．これより狭い列には足さない．図と，狭い幅の形がある表は，中央の列の一番狭いところまで使える */
+/* 枠を出すのに要る幅．列がこれより狭ければ，広げて出す．図と，狭い幅の形がある表は，WIDEより狭くても使える */
 const LEAST = { ...WIDE, level: 240, series: 240, console: 240, rtcm: 240, fields: 240, static: 348, twopoint: 292 };
-const MIDDLE = 240; // 中央の列は，左右の列がWIDEまで縮んでも足りないときに，ここまで縮める
 const GROW = { diag: 0, nav: 0, console: 0, level: 0.25 }; // 余りを受け取る割合
 const GAP = 4, PAD = 4, HARD = 44;
 
@@ -140,7 +139,7 @@ function sound(v) {
   if (!v || !Array.isArray(v.cols) || v.cols.length !== 3 || !v.cols.every(size) || !Array.isArray(v.panes) || v.panes.length !== 3) return false;
   const all = v.panes.flat();
   return v.panes.every(Array.isArray) && all.every((p) => Array.isArray(p) && typeof p[0] === 'string' && size(p[1]))
-    && new Set(all.map((p) => p[0])).size === all.length && Array.isArray(v.bands) && v.bands.length > 0 && size(v.span);
+    && new Set(all.map((p) => p[0])).size === all.length && Array.isArray(v.bands) && v.bands.length > 0 && size(v.span) && (v.thin === undefined || Array.isArray(v.thin));
 }
 
 /* ---- ファイル．APIがなければブラウザの機能で代える ---- */
@@ -650,15 +649,15 @@ function keep() { settings.layouts[settings.layout] = APP.view; dirty = true; AP
 APP.keep = keep;
 
 /* 覚えている大きさ want を，今の幅 total に合わせる．余りは伸びる枠へ．
-   不足は，まず伸びる枠から low まで，次に全部から low まで，それでも足りなければ floor まで縮める */
-function share(want, low, floor, grow, total) {
+   不足は，まず伸びる枠から low まで，次に全部から low まで，それでも足りなければ more の順に，その値まで縮める */
+function share(want, grow, total, low, ...more) {
   const size = [...want], sum = (a) => a.reduce((x, y) => x + y, 0);
   let left = total - sum(size);
   if (left > 0) {
     const w = sum(grow) ? grow : grow.map(() => 1), all = sum(w);
     size.forEach((_, i) => { size[i] += (left * w[i]) / all; });
   } else {
-    for (const [some, to] of [[(i) => grow[i] > 0, low], [() => true, low], [() => true, floor]]) {
+    for (const [some, to] of [[(i) => grow[i] > 0, low], [() => true, low], ...more.map((to) => [() => true, to])]) {
       const room = size.map((s, i) => (some(i) ? Math.max(0, s - to[i]) : 0)), all = sum(room), cut = Math.min(all, -left);
       if (all) size.forEach((_, i) => { size[i] -= (cut * room[i]) / all; });
       left += cut;
@@ -668,10 +667,14 @@ function share(want, low, floor, grow, total) {
   let used = 0; // 端数は切り捨て，最後の1つで合わせる
   return size.map((s, i) => { const v = i === size.length - 1 ? total - used : Math.round(s); used += v; return Math.max(0, v); });
 }
-/* 列の幅．cs は枠のある列 */
+/* 列 c の枠が全部入る幅 */
+const needs = (view, c, of = LEAST) => Math.max(...listed(c, view).map(([id]) => of[id] || 200));
+/* 列の幅．cs は枠のある列．枠に要る幅より狭い列は，広げて出す．覚えた幅（cols）は変えないので，その枠を閉じれば元に戻る．
+   利用者が仕切り線で，要る幅より狭くした列（thin）は，そのまま出す */
 function across(view, W) {
-  const cs = [0, 1, 2].filter((c) => listed(c, view).length), wide = (c) => Math.min(view.cols[c], Math.max(...listed(c, view).map(([id]) => WIDE[id] || 200)));
-  return { cs, widths: share(cs.map((c) => view.cols[c]), cs.map(wide), cs.map((c) => (c === 1 ? Math.min(MIDDLE, wide(c)) : wide(c))), cs.map((c) => (c === 1 || !cs.includes(1) ? 1 : 0)), W - GAP * (cs.length - 1)) };
+  const cs = [0, 1, 2].filter((c) => listed(c, view).length), want = cs.map((c) => (view.thin && view.thin[c] ? view.cols[c] : Math.max(view.cols[c], needs(view, c))));
+  const low = cs.map((c, k) => Math.min(want[k], needs(view, c, WIDE))), least = cs.map((c, k) => Math.min(want[k], needs(view, c)));
+  return { cs, want, widths: share(want, cs.map((c) => (c === 1 || !cs.includes(1) ? 1 : 0)), W - GAP * (cs.length - 1), low, cs.map((c, k) => (c === 1 ? least : low)[k]), least) };
 }
 function box(node, x, y, w, h) { Object.assign(node.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` }); }
 function place() {
@@ -689,11 +692,11 @@ function place() {
   columns = [];
   if (maxed) put(maxed, PAD, PAD, W, H);
   else {
-    const { cs, widths } = across(APP.view, W);
+    const { cs, want, widths } = across(APP.view, W);
     let x = PAD;
     cs.forEach((c, k) => {
       const list = listed(c), low = (k) => list.map(([id, s]) => Math.min(s, (LOW[id] || [120, 80])[k]));
-      const hs = share(list.map((p) => p[1]), low(0), low(1), list.map(([id]) => GROW[id] ?? 1), H - GAP * (list.length - 1));
+      const hs = share(list.map((p) => p[1]), list.map(([id]) => GROW[id] ?? 1), H - GAP * (list.length - 1), low(0), low(1));
       let y = PAD;
       list.forEach(([id], i) => {
         put(id, x, y, widths[k], hs[i]);
@@ -701,7 +704,7 @@ function place() {
         if (i < list.length - 1) gut(`${c}-${i}`, 'h', x, y, widths[k], GAP, { axis: 'y', c, i });
         y += GAP;
       });
-      columns.push({ c, list, heights: hs, width: widths[k] });
+      columns.push({ c, list, heights: hs, width: widths[k], widened: widths[k] === want[k] && want[k] > APP.view.cols[c] });
       x += widths[k];
       if (k < cs.length - 1) gut(`c${k}`, 'v', x, PAD, GAP, H, { axis: 'x', k });
       x += GAP;
@@ -730,13 +733,14 @@ function startDrag(e, g) {
   g.setPointerCapture(e.pointerId);
   g.classList.add('on');
   const { axis, c, i, k } = g.drag, at = axis === 'x' ? e.clientX : e.clientY;
-  // 動かす前に，今見えている大きさを覚えた値にする
-  columns.forEach((col) => { APP.view.cols[col.c] = col.width; col.list.forEach((p, n) => { p[1] = Math.max(1, col.heights[n]); }); });
+  const { view } = APP, thin = view.thin || (view.thin = [false, false, false]), wide = (n, w) => { view.cols[n] = w; thin[n] = w < needs(view, n); };
+  // 動かす前に，今見えている大きさを覚えた値にする．枠のために広げている列は，元の幅を覚えたまま
+  columns.forEach((q) => { if (axis === 'x' && !q.widened) wide(q.c, q.width); q.list.forEach((p, n) => { p[1] = Math.max(1, q.heights[n]); }); });
   const col = columns.find((q) => q.c === c), a = axis === 'x' ? columns[k].width : col.heights[i], b = axis === 'x' ? columns[k + 1].width : col.heights[i + 1];
   const left = axis === 'x' ? columns[k].c : null, right = axis === 'x' ? columns[k + 1].c : null, least = axis === 'x' ? 120 : HARD;
   const move = (ev) => {
     const d = Math.max(Math.min(0, least - a), Math.min(Math.max(0, b - least), (axis === 'x' ? ev.clientX : ev.clientY) - at));
-    if (axis === 'x') { APP.view.cols[left] = a + d; APP.view.cols[right] = b - d; } else { col.list[i][1] = a + d; col.list[i + 1][1] = b - d; }
+    if (axis === 'x') { wide(left, a + d); wide(right, b - d); } else { col.list[i][1] = a + d; col.list[i + 1][1] = b - d; }
     place();
   };
   const up = () => { g.removeEventListener('pointermove', move); g.removeEventListener('pointerup', up); g.removeEventListener('pointercancel', up); g.classList.remove('on'); keep(); };
@@ -770,6 +774,7 @@ function swap(from, to) {
   if (!a || from === to) return;
   if (b) b[0] = from;
   a[0] = to;
+  for (const id of [from, to]) loosen(APP.view, id);
   active = to;
   if (maxed) maxed = to;
   place();
@@ -781,11 +786,16 @@ function hide(id) {
   place();
   keep();
 }
-/* 列 c に枠を足した配置．列が枠より狭ければ，足りない分を中央の列から取って広げる */
+/* 枠を入れた列が，その枠に要る幅より狭ければ，利用者が狭くしたものでも，広げて出す */
+function loosen(view, id) {
+  const c = view.panes.findIndex((col) => col.some((p) => p[0] === id));
+  if (c >= 0 && view.thin && view.cols[c] < (LEAST[id] || 200)) view.thin[c] = false;
+}
+/* 列 c に枠を足した配置 */
 function joined(id, c, height, at = Infinity) {
-  const v = { ...APP.view, cols: [...APP.view.cols], panes: APP.view.panes.map((p) => [...p]) }, lack = (WIDE[id] || 0) - v.cols[c];
+  const v = { ...APP.view, thin: [...(APP.view.thin || [])], panes: APP.view.panes.map((p) => [...p]) };
   v.panes[c].splice(at, 0, [id, height]);
-  if (lack > 0) { v.cols[c] += lack; if (c !== 1) v.cols[1] = Math.max(MIDDLE, v.cols[1] - lack); }
+  loosen(v, id);
   return v;
 }
 /* 今の窓で，足した列 to と中央の列に，中の枠に要る幅があるか */
@@ -941,7 +951,7 @@ function arm(at) {
 function waitTip() { tip.timer = setTimeout(() => { tip.timer = null; tip.open = true; hint(); }, DELAY); }
 /* F1で開く番号．乗せている項目，なければフォーカスのある項目 */
 function helpAt() {
-  const a = tip.at || find(focused());
+  const a = tip.at && tip.at.el.getClientRects().length ? tip.at : find(focused()); // 配置を替えると，乗せていた項目が見えなくなることがある
   if (!a) return '';
   if (!a.fn) return a.help;
   const r = a.el.getBoundingClientRect(), v = a.fn(tip.x - r.left, tip.y - r.top), section = a.el.closest('.p');
@@ -984,6 +994,7 @@ function onKey(e) {
   altOnly = e.key === 'Alt' && !e.repeat;
   const stop = () => { e.preventDefault(); e.stopPropagation(); };
   if (asking) { if (askKey(e)) stop(); return; }
+  if (!pop && (e.key === 'Enter' || (typing(e.target) && !/^(Escape|F\d+|Tab|Shift|Control|Alt)$/.test(e.key)))) unhint(); // キーで移った欄のヒントが，打つ字や返事を隠し続けないように
   if (e.isComposing) return;
   if (pop && popKey(e)) return stop();
   if (barKey(e)) return stop();
@@ -995,7 +1006,7 @@ function onKey(e) {
     if (id) { stop(); closePop(); APP.act('layout', id); } else if (e.code === 'KeyL') { stop(); closePop(); APP.act('console'); }
     return;
   }
-  if (e.key === 'Escape') { if (tip.open) unhint(); else if (maxed === 'manual') closeManual(); return; }
+  if (e.key === 'Escape') { if (tip.node && tip.node.isConnected) unhint(); else if (maxed === 'manual') closeManual(); return; }
   // Spaceは，文字の入力中のほかは，いつも一時停止（docs/UI.md）．ボタンはEnterで押す
   if (e.key === ' ' && !typing(e.target)) { stop(); if (!e.repeat) APP.act('pause'); }
 }

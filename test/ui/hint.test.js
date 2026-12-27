@@ -194,4 +194,75 @@ test('メッセージの木：キーで移ったときと選んだとき，選�
   await p.keyboard.press('Escape');
   await steady();
 });
+test('キーで移った欄のヒントは，打ち始めたときと，Enterで消える．そのあとも出ない', async () => {
+  await steady();
+  for (const [name, go, sel] of [['コンソール', () => p.keyboard.press('Control+KeyL'), '命令'], ['基線長', async () => { await p.focus('button[data-help="tool.layout"]'); await p.keyboard.press('Tab'); }, '基線長 [cm]']]) {
+    await go();
+    await p.locator('#tip').waitFor();
+    A.equal(await title(), sel, name);
+    await p.keyboard.type('5');
+    A.equal(await title(), '', `${name}：打ち始め`);
+    await sleep(650);
+    A.equal(await title(), '', `${name}：打ったあと`);
+    await p.keyboard.press('Backspace');
+    await steady();
+  }
+  // 待っている途中に打っても，あとから出ない
+  await p.keyboard.press('Control+KeyL');
+  await sleep(200);
+  await p.keyboard.type('MODE');
+  await sleep(650);
+  A.equal(await title(), '');
+  await p.keyboard.press('Enter');
+  await sleep(650);
+  A.equal(await title(), '');
+  await p.waitForFunction(() => document.querySelector('#raw').textContent.includes('> MODE'));
+  await steady();
+  // ボタンをEnterで押したとき．Spaceは一時停止で，図の値を見たまま止めるので，消さない
+  await p.focus('#p-console [data-help="console.filter"]');
+  await p.keyboard.press('Tab');
+  await p.locator('#tip').waitFor();
+  await p.keyboard.press('Enter');
+  A.equal(await title(), '');
+  await sleep(650);
+  A.equal(await title(), '');
+  await p.keyboard.press('Enter');
+  await steady();
+  await at('#p-series canvas', 200, 20);
+  await p.locator('#tip').waitFor();
+  await p.keyboard.press('Space');
+  await sleep(150);
+  A.notEqual(await title(), '');
+  await p.keyboard.press('Space');
+  await p.mouse.move(700, 5);
+  await steady();
+});
+test('配置を替えた直後のF1：見えなくなった項目ではなく，フォーカスのある項目の使い方', async () => {
+  await p.hover('[data-help="nav.alt"]');
+  await p.locator('#tip').waitFor();
+  await p.keyboard.press('Control+4'); // 測位の枠のない配置
+  await p.keyboard.press('F1');
+  A.notEqual(await p.evaluate(() => APP.manualAt), 'nav.alt');
+  await p.keyboard.press('Escape');
+  await p.keyboard.press('Control+1');
+  await p.hover('[data-help="nav.alt"]');
+  await p.keyboard.press('F1');
+  A.equal(await p.evaluate(() => APP.manualAt), 'nav.alt'); // 見えていれば，乗せている項目
+  await p.keyboard.press('Escape');
+  await p.mouse.move(700, 5);
+  await steady();
+});
+test('ヒントを止めていても，使い方は1回のEscで閉じる', async () => {
+  await p.evaluate(() => APP.act('hints'));
+  A.equal(await p.evaluate(() => APP.set.hints), false);
+  await p.keyboard.press('F1');
+  await p.hover('#p-manual h2');
+  await sleep(700);
+  A.equal(await p.locator('#tip').count(), 0);
+  await p.keyboard.press('Escape');
+  A.equal(await p.locator('#p-manual:not([hidden])').count(), 0);
+  await p.evaluate(() => APP.act('hints'));
+  await p.mouse.move(700, 5);
+  await steady();
+});
 test('画面の中で例外が出ていない', () => A.deepEqual(ui.errors, []));

@@ -113,6 +113,18 @@ test('時系列：縦線のところの時刻と，全部の段の値', async ()
   A.match(await p.locator('#tip b').textContent(), new RegExp(`^${want[2]}.*-(29\\.9|30\\.0|30\\.1) s$`));
   A.equal(await p.locator('.cur').isVisible(), true);
 });
+test('時系列：無出力の間，最後の値を，そのあとの時刻の値として出さない．始まりの前も', async () => {
+  const other = await open({ size: [1366, 768], boot: "window.src = hand(); APP.boot({ source: src }).then(() => { src.feed('ok', 30); src.feed('mute', 8); });" });
+  try {
+    const q = other.page, b = await q.locator('#p-series canvas').boundingBox(), x0 = 52, x1 = b.width - 92;
+    await sleep(250);
+    const at = async (sec) => { await q.mouse.move(700, 5); await q.mouse.move(b.x + x1 + (sec / 60) * (x1 - x0), b.y + 60); await q.locator('#tip').waitFor(); return q.locator('#tip tr td:last-child').first().textContent(); };
+    A.match(await at(-8.2), /°$/); // 値は8秒前まで
+    A.equal(await at(-7), '—');
+    A.match(await at(-37.5), /°$/); // 始まりは38秒前
+    A.equal(await at(-39), '—');
+  } finally { await other.close(); }
+});
 test('1366×768：全部の枠が欠けず，横スクロールがない', async () => {
   await p.mouse.move(5, 5);
   const r = await p.evaluate(() => {

@@ -180,7 +180,7 @@ test('登録されていない枠があっても動き，あとから登録し�
   A.deepEqual(ui.errors.filter((e) => !/わざと/.test(e)), []);
 });
 test('壊れた保存は使わず，はじめの配置にする', async () => {
-  const bad = { layout: 'std', base: '50', baud: 1, hints: 'x', layouts: { std: { cols: [1, 2], panes: 'x' }, head: null, corr: { cols: [1, 1, 1], panes: [[['nav', 1], ['nav', 1]], [], []], bands: ['q'], span: 60 } } };
+  const bad = { layout: 'std', base: '50', baud: 1, hints: 'x', layouts: { std: { cols: [1, 2], panes: 'x' }, head: null, corr: { cols: [1, 1, 1], panes: [[['nav', 1], ['nav', 1]], [], []], bands: ['q'], span: 60 }, conf: { cols: [500, 660, 264], panes: [[['config', 776]], [['fields', 776]], [['diag', 776]]], bands: ['hdg'], span: 60, thin: 5 } } };
   const next = await open({ size: [1440, 860], boot: API(bad) });
   try {
     await sleep(200);

@@ -28,7 +28,8 @@ APP.pane({
     const area = PLOT.fit(canvas);
     if (!area) return;
     const { g, w, h } = area, x0 = 30, base = h - 34, y = (v) => base - (Math.min(v, MAX) / MAX) * (base - 20);
-    for (let v = 0; v <= 50; v += h > 120 ? 10 : 25) {
+    const every = [10, 25, 50].find((s) => (s / MAX) * (base - 20) > 12) || 100; // 低い枠では，字が重ならないように間引く
+    for (let v = 0; v <= 50; v += every) {
       PLOT.rule(g, x0, y(v) - 0.5, w - 6, y(v) - 0.5); // 線の太さの真ん中を，値の高さに合わせる
       PLOT.text(g, String(v), x0 - 4, y(v) + 4, { align: 'right', color: gray, size: 11 });
     }

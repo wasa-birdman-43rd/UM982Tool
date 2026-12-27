@@ -185,6 +185,36 @@ test('番号は，画面に出ている名前と単位のものに付いてい�
   A.deepEqual(Object.keys(NAMES).filter((id) => !got.has(id)), [], '画面で見ていない名前');
   for (const [pane, n] of Object.entries({ heading: 9, nav: 14, config: 26, corr: 24, static: 15, twopoint: 23, series: 11, scatter: 7, rtcm: 6 })) A.ok([...got.keys()].filter((id) => id.startsWith(`${pane}.`)).length >= n, `${pane} ${[...got.keys()].filter((id) => id.startsWith(`${pane}.`)).length}`);
 });
+/* 表の外の部品．[場所, 番号, 題]．番号が隣のものと入れ替わっても，ここで分かる */
+const PLACES = [
+  ['#tb [aria-label="接続"]', 'tool.connect', '接続，切断'], ['#port', 'tool.port', 'ポート'], ['#baud', 'tool.baud', '通信速度'], ['#tb [aria-label="記録"]', 'tool.record', '記録'], ['#tb [aria-label="再生"]', 'tool.play', '再生'],
+  ['#tb [aria-label="一時停止"]', 'tool.pause', '一時停止'], ['#tb [aria-label="1行送り"]', 'tool.step', '1行送り'], ['#speed', 'tool.speed', '再生の倍率'], ['#seek', 'tool.seek', '再生の位置'], ['#layout', 'tool.layout', '配置'], ['#base', 'tool.base', '基線長'],
+  ['#s-port', 'status.port', '接続'], ['#s-model', 'status.model', '型番とファームの版'], ['#s-lines', 'status.lines', '行数とエラー'], ['#s-last', 'status.last', '最終受信'], ['#s-diag', 'status.diag', '診断の要点'],
+  ['#s-paused', 'status.paused', '一時停止，再生終了'], ['#s-rec', 'status.rec', '記録'], ['#s-say', 'status.say', '知らせ'], ['#fake', 'status.fake', '値の出どころ'],
+  ['#dial circle[fill="#0050b4"]', 'heading.main', '主アンテナ'], ['#dial path[fill="#d04000"]', 'heading.sub', '副アンテナ'], ['#p-manual h2 button', 'manual.close', '閉じる'],
+];
+/* メニューの行のうち，字が題と違うもの．ほかは，題と同じ */
+const ROWS = {
+  'menu.connect': [/^(接続|切断)$/, '接続，切断'], 'menu.record': [/^記録(開始|停止)$/, '記録'], 'menu.layout': [/^(標準|方位|補正|設定)$/, '配置'], 'menu.corrOpen': [/^(接続|切断)$/, '補正データの接続，切断'],
+  'menu.pane': [/./, '枠の表示と非表示'], 'menu.swap': [/./, '枠の差し替え'], 'menu.maximize': [/^(最大化|元の大きさに戻す)$/, '最大化'],
+};
+test('ツールバー，メニュー，ステータスバー，方位計の印の番号も，その部品のもの', async () => {
+  const base = (id) => HELP[id].title.replace(/(（`.*）| \[.*\])$/, ''), bad = [];
+  await ev(() => { APP.act('layout', 'std'); APP.act('layoutReset'); APP.act('manual'); }); // 使い方は，「閉じる」のボタンを作るため
+  await p.keyboard.press('Escape');
+  await drawn();
+  for (const [sel, id, name] of PLACES) { const got = await p.locator(sel).evaluateAll((a) => a.map((n) => n.dataset.help || '')); if (got.length !== 1 || got[0] !== id || base(id) !== name) bad.push(`${sel}：${got}，題「${base(id)}」`); }
+  const check = async () => { for (const [id, label] of await p.locator('.pop [role^=menuitem]').evaluateAll((a) => a.map((n) => [n.dataset.help, n.children[1].textContent]))) { const [re, name] = ROWS[id] || [null, label]; if ((re && !re.test(label)) || base(id) !== name) bad.push(`${id}：「${label}」，題「${base(id)}」`); } await p.keyboard.press('Escape'); };
+  for (let i = 0; i < 7; i++) {
+    const n = p.locator('#menu span').nth(i), [id, label] = await n.evaluate((x) => [x.dataset.help, x.textContent.replace(/\(.\)$/, '')]);
+    if (base(id) !== label) bad.push(`${id}：「${label}」，題「${base(id)}」`);
+    await n.click();
+    await check();
+  }
+  await p.locator('#p-sky > h2').click({ button: 'right' });
+  await check();
+  A.deepEqual(bad, []);
+});
 test('番号と文が，過不足なく合う', () => {
   A.deepEqual([...seen].filter((id) => !HELP[id]).sort(), [], '文のない番号');
   A.deepEqual(ITEMS.filter((id) => !seen.has(id)), [], '画面にない番号の文');
@@ -268,8 +298,25 @@ test('使い方の文が，動きと合っている', () => {
   has('manual.trouble', /「基線長」と「基線長の許容差」だけが「—」なのは[^．]*故障ではない/);
   has('corr.list', /つないでいる間は入らないので，先に切断する/);
   has('manual.record', /補正データの受け取りと，送った命令は，記録に入らない/);
-  has('manual.static', /デモ，ログ，基板の間で替えると，結果は消える．基板を別の基板に替えたときは残る/);
+  has('manual.static', /デモ，ログ，基板の間で替えるか，別のログを開くと，結果は消える．基板を別の基板に替えたときは残る/); // 動きは test/ui/measure.test.js
+  for (const id of ['static.pane', 'static.stop', 'twopoint.pane']) has(id, /別のログを開く/);
   has('manual.twopoint', /楕円体から140 mの高さで/);
+  // F5は，前に変えた周期も，決まった値に戻す
+  A.deepEqual(['GPGGA', 'UNIHEADINGA', 'GPGST'].map((n) => UM.BASIC.find((x) => x.startsWith(`${n} `))), ['GPGGA 0.2', 'UNIHEADINGA 0.1', 'GPGST 1']);
+  A.equal(UM.BASIC.length, 8);
+  has('menu.basic', /位置は5 Hz，方位は10 Hz，ほかは1 Hzで，前に変えた周期もこの値になる/);
+  // 補正データの「切断」は，つなぎ直しを続けていて，欄を変えられない．抜けるには「切断」を押す（動きは test/ui/corr.test.js）
+  has('corr.error', /「切断」の間は，自動でつなぎ直しを続ける．[^．]*先に「切断」ボタンを押す/);
+  has('corr.caster', /「切断」は，つながらず，つなぎ直している印/);
+  has('diag.corr', /「切断」は，つなぎ直している印/);
+  has('manual.trouble', /補正データが「切断」（赤）[^\n]*その間は欄を変えられない．[^\n]*先に「切断」を押す/);
+  has('manual.corr', /「PC」が「RTCMなし」か「CRCエラー」で/, /このツールでは，補正データを保存できない/);
+  has('heading.zero', /切断してつなぐか，ログの位置を移すと消える．線が抜けて，自動で戻ったときは残る/); // 動きは test/ui/source.test.js
+  // 衛星だけは4秒
+  const sat = new UM.Rx();
+  sat.feed(UM.nmea('GPGSV,1,1,01,01,45,100,40,1'), 0);
+  A.deepEqual([sat.live('m', 3999).length, sat.live('m', 4000).length], [1, 0]);
+  has('manual.screen', /3秒（衛星は4秒）届かないと「—」/);
   has('manual.demo', /増幅度の値は，実物の目安に合わせていない/);
 });
 test('変えられる項目には，変えるとどうなるかがある', () => {

@@ -197,4 +197,20 @@ test('CSVで書き出す：再生中は，ログの全部の行', async () => {
   A.match(lines[0], /^\ufeffUTC,/);
   A.match(lines[1], /^00:00:00\.000,4,35\.500000000,/);
 });
+test('2点の差：別のログを開いても，結果は消える', async () => {
+  const load = async (path) => { await ev((x) => { const real = api.open_file; api.open_file = async (k) => { api.open_file = real; return { ...(await real(k)), path: `C:/log/${x}` }; }; }, path); await menu(0, 'ログを開く'); await until(path, () => ev((x) => APP.link.name === x && APP.link.state === 'open', path)); };
+  await load('b.log');
+  await ev(() => { window.src = log; APP.act('show', 'twopoint'); pos('17.70', '86.0'); });
+  await press('twopoint.startA');
+  await ev(() => pos('17.71', '87.0'));
+  await press('twopoint.stopA');
+  await press('twopoint.startB');
+  await ev(() => pos('17.72', '87.0'));
+  await press('twopoint.stopB');
+  await sleep(150);
+  A.deepEqual([await cell('count'), await cell('count', 2)], ['1', '1']);
+  await load('c.log');
+  await sleep(150);
+  A.deepEqual([await cell('count'), await cell('count', 2), await cell('h')], ['—', '—', '—']);
+});
 test('画面の中で例外が出ていない', () => A.deepEqual(ui.errors, []));

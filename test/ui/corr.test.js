@@ -131,6 +131,19 @@ test('4行の表：どこで止まっているか．データが来ていない�
   await mon(back);
   await ev(() => { poll({ state: 'open', rate: 612.4, bytes: 48300, age: 0.42, sent: 48210, sent_age: 9 }); src.feed('rtk', 2); });
 });
+test('つなぎ直している間（切断）は，欄を変えられない．「切断」を押すと，変えられる', async () => {
+  const host = line('host').locator('input');
+  await calls();
+  await ev(() => poll({ state: 'lost', kind: 'ntrip', error: '127.0.0.1:39997に接続できません．ポート番号，配信局の停止' }));
+  await drawn();
+  A.deepEqual([(await stage('caster'))[0], await host.isDisabled(), await line('open').textContent()], ['切断', true, '切断']);
+  await press('open');
+  await drawn();
+  A.deepEqual(await calls(), [['close']]);
+  await ev(() => poll({ state: 'closed', error: '' }));
+  await drawn();
+  A.deepEqual([(await stage('caster'))[0], await host.isDisabled(), await line('open').textContent()], ['未接続', false, '接続']);
+});
 test('切断したあとも，理由は次の接続まで残る．解の古い値は残さない', async () => {
   await ev(() => poll({ state: 'closed', error: '認証の失敗．ユーザー名，パスワード' }));
   await ev(() => { poll({ error: '' }); src.lines([], 3000); });
@@ -212,6 +225,27 @@ test('配信局の一覧：長い名前があっても，5つの列が全部，�
     A.deepEqual(got, { wide: 0, shown: ['マウントポイント', '距離 [km]', '形式', '衛星系', '名前'], cut: [], text: ['VERY-LONG-MOUNTPOINT-NAME-RTCM33-MSM7-0001', '—', 'RTCM 3.3', 'GPS+GLO+GAL+BDS+QZS', '長い名前'.repeat(30)], rows: 4 }, `${width}`);
   }
   await p.setViewportSize({ width: 1366, height: 768 });
+});
+test('配信局の一覧：低い枠では枠だけを送る．数と「件」が，行の終わりで分かれない', async () => {
+  const host = await line('host').locator('input').inputValue(), lines = [];
+  await ev(() => { const list = api.corr_list; api.corr_list = async (c) => { api.corr_list = list; const r = await list(c); return { ...r, list: Array.from({ length: 12 }, (_, i) => ({ ...r.list[0], mount: `M${i}` })) }; }; });
+  await press('list');
+  await drawn();
+  for (const [w, h, inner] of [[1366, 768, true], [1280, 720, true], [911, 512, false]]) {
+    await p.setViewportSize({ width: w, height: h });
+    await drawn();
+    const got = await ev(() => { const n = document.querySelector('.pane-corr'), r = n.querySelector('.roll'); return [r.scrollHeight > r.clientHeight, n.scrollHeight > n.clientHeight]; });
+    A.deepEqual(got, [inner, !inner], `${w}×${h}：一覧の中の送り，枠の送り`); // どちらか1つだけ
+  }
+  for (let n = 10; n <= 44; n++) { // 名前の長さを1字ずつ変えて，折れる所を動かす
+    const parts = await ev((s) => { const c = document.querySelector('[data-help="corr.table"]'), old = c.firstChild.data; c.firstChild.data = `配信局の一覧　${s}　`; const k = c.querySelector('span'), out = [k.getClientRects().length, c.offsetHeight]; c.firstChild.data = old; return out; }, 'n'.repeat(n));
+    A.equal(parts[0], 1, `${n}字`);
+    lines.push(parts[1]);
+  }
+  A.ok(Math.min(...lines) < Math.max(...lines), '折れる長さまで試していない');
+  await p.setViewportSize({ width: 1366, height: 768 });
+  A.equal(await line('host').locator('input').inputValue(), host);
+  await calls();
 });
 test('接続の設定：実際の長さの配信局の名前が，切れずに入る', async () => {
   for (const [id, v] of [['host', 'ntrip.example-network.co.jp'], ['mount', 'RTCM33-MSM7-TOKYO-01']]) {

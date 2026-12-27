@@ -102,6 +102,25 @@ test('途切れて戻ったら，版と設定を忘れて聞き直す．グラ�
   await pass(150);
   A.equal(await text('fake'), '');
 });
+test('相対の0：線が抜けて，自動で戻ったときは残る．切断してつなぐと消える', async () => {
+  const rel = () => p.locator('#p-heading [data-help="heading.rel"] b').textContent(), point = (deg) => ev((d) => poll([UM.uni(`UNIHEADINGA,89,GPS,FINE,2451,51547000,0,0,18,11;SOL_COMPUTED,NARROW_INT,0.5000,${d},-3.4200,0.0000,0.2100,0.4200,"999",29,25,25,21,3,01,3,f3`)]), deg);
+  await cut();
+  await connect();
+  await point('10.0000');
+  await pass(150);
+  await p.click('#zero');
+  await ev(() => { link.state = 'lost'; link.error = 'COM3が切れました．再接続待ち'; poll([], 1000); });
+  await pass(150);
+  await ev(() => { link.state = 'open'; link.error = ''; link.opens++; poll([], 1000); });
+  await point('12.5000');
+  await pass(150);
+  A.equal(await rel(), '+2.5');
+  await cut();
+  await connect();
+  await point('12.5000');
+  await pass(150);
+  A.equal(await rel(), '—');
+});
 test('切断したあとも時計は進み，3秒で値が消える', async () => {
   await ev(() => poll([gga()]));
   await pass(150);
