@@ -146,7 +146,7 @@ private:
   bool runOutput(char **w, size_t n);
   bool runUnlog(char **w, size_t n);
   void listConfig();
-  void listOutputs();
+  void listOutputs(bool loglist);
   static size_t split(char *text, char **w);
   static bool same(const char *a, const char *b) { return strcmp(a, b) == 0; }
   static int outputIndex(const char *name);
@@ -454,7 +454,10 @@ inline bool FakeUM982::run(char **w, size_t n) {
     endCrc();
   } else if (same(w[0], "UNILOGLIST")) {
     ok();
-    listOutputs();
+    listOutputs(false);
+  } else if (same(w[0], "LOGLIST")) { // マニュアルにない命令．1行目に，つないでいるポートが入る
+    ok();
+    listOutputs(true);
   } else if (same(w[0], "SAVECONFIG")) {
     saved_ = cur_;
     store();
@@ -490,7 +493,7 @@ inline bool FakeUM982::runConfig(char **w, size_t n) {
     const bool changed = a != cur_.group[0] || b != cur_.group[1];
     cur_.group[0] = (uint8_t)a;
     cur_.group[1] = (uint8_t)b;
-    if (changed) { saved_ = cur_; store(); }
+    if (changed) { memcpy(saved_.group, cur_.group, sizeof saved_.group); store(); } // 自動で保存されるのは，信号の組だけ
     ok();
     if (changed) restart();
     return true;
@@ -621,16 +624,27 @@ inline void FakeUM982::listConfig() {
   endXor(0);
 }
 
-inline void FakeUM982::listOutputs() {
-  header("UNILOGLIST");
+inline void FakeUM982::listOutputs(bool loglist) {
+  if (loglist) {
+    const uint64_t gps = kStart + clock_ - 315964800000ULL + kLeap * 1000;
+    put("<LOGLIST COM1 11 89.000000 FINE ");
+    number(gps / 604800000);
+    put(' ');
+    number(gps % 604800000 / 1000);
+    put('.');
+    number(gps % 1000 * 1000, 6);
+    put(" 0 18 11");
+  } else header("UNILOGLIST");
   finish();
   int count = 0;
   for (int i = 0; i < kCells; i++) count += cur_.period[i / kOutputs][i % kOutputs] != 0;
+  if (loglist) put("<\t");
   number((uint64_t)count);
   finish();
   for (int i = 0; i < kPorts; i++) {
     for (int k = 0; k < kOutputs; k++) {
       if (!cur_.period[i][k]) continue;
+      if (loglist) put("<\t");
       put(outputName(k));
       put(" COM");
       put((char)('1' + i));

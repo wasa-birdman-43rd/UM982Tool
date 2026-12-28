@@ -115,7 +115,7 @@ test('信号の組：確認の既定は「やめる」．送ると，基板が�
   await pick('SIGNALGROUP', '4 5');
   A.deepEqual(await lines(), [['CONFIG SIGNALGROUP 4 5', '']]);
   await button('send').click();
-  A.equal(await p.locator('#ask p').textContent(), '信号の組を変える．基板が自動で保存し，再起動する');
+  A.equal(await p.locator('#ask p').textContent(), '信号の組を変える．基板は信号の組だけを自動で保存し，再起動する．保存していないほかの設定は消える');
   await p.keyboard.press('Enter');
   await sleep(200);
   A.deepEqual(await sent(), []);
@@ -127,6 +127,13 @@ test('信号の組：確認の既定は「やめる」．送ると，基板が�
   const got = await sent();
   A.equal(got[0], 'CONFIG SIGNALGROUP 4 5');
   A.deepEqual(got.slice(-3), READ.slice(1));
+  // 保存していない設定は，はじめの値に戻る．あとの試験のために，送り直す
+  A.deepEqual([await now('HEADING_LENGTH'), await now('HEADING_TOL'), await now('GPGGA')], ['—', '—', '5']);
+  await type('HEADING_LENGTH', '50');
+  await type('HEADING_TOL', '2');
+  await pick('GPGGA', '10 Hz');
+  await button('send').click();
+  await until('送り直し', async () => (await now('GPGGA')) === '10' && (await now('HEADING_LENGTH')) === '50.0');
 });
 test('設定ファイル：保存したものを開くと，新しい値に入る．開いただけでは送らない', async () => {
   const [file] = await Promise.all([p.waitForEvent('download'), button('save').click()]);

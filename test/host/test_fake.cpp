@@ -828,7 +828,7 @@ static void testSave() {
     CHECK(again.fake.baud() == 115200);
     EQUAL(configOf(again), factory);
   }
-  { // 信号の組が変わったら，保存して再起動．同じなら何もしない
+  { // 信号の組が変わったら，それだけを保存して再起動．保存していないほかの設定は消える．同じなら何もしない
     Rig r;
     r.ask("CONFIG HEADING OFFSET 45 0");
     EQUAL(join(r.ask("CONFIG SIGNALGROUP 3 6")), okay("CONFIG SIGNALGROUP 3 6") + "|");
@@ -838,7 +838,7 @@ static void testSave() {
     r.run(2000);
     EQUAL(join(r.take()), "$devicename,COM1*67|");
     const string c = configOf(r);
-    CHECK(c.find("SIGNALGROUP 4 5*05|") != string::npos && c.find("OFFSET 45 0*") != string::npos, c);
+    CHECK(c.find("SIGNALGROUP 4 5*05|") != string::npos && c.find("OFFSET 0 0*") != string::npos, c);
     Rig again(5, r.saved.at(0));
     EQUAL(configOf(again), c);
   }

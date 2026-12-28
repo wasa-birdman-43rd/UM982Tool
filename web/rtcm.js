@@ -10,6 +10,7 @@ const SYNC = 0xd3;
 const STALE = 3000; // UM.STALE と同じ．周期の「止まった」の下限[ms]
 const WINDOW = 5000; // 流量をならす長さ[ms]
 const KEEP = 12; // 周期をならす回数
+const SAME = 80; // ms．同じ番号がこれより早く続いたら，同じ回の続き（衛星ごとに1枠の軌道情報，2枠に分かれたMSM）
 const ONCE = 30000; // 1回だけ届いた番号を，止まったとみなすまで[ms]．基準局の座標などは，10〜30秒おきが多い
 
 /* ---- CRCと番号の名前 ---- */
@@ -110,7 +111,7 @@ class Monitor {
     this._rest = new Uint8Array(0); // まだ枠になっていない分
     this._skip = 0; // 壊れた枠の範囲の残り．この中の0xD3は，別の壊れた枠として数えない
     this._flow = []; // [t, バイト数]
-    this._nums = new Map(); // 番号 → {n, bad, last, t:[届いた時刻]}
+    this._nums = new Map(); // 番号 → {n, bad, last, time:MSMの時刻, t:[届いた時刻．同じ回の続きは除く]}
   }
 
   push(bytes, t) {
@@ -157,10 +158,13 @@ class Monitor {
     const num = bits(body, 0, 12);
     const m = this._nums.get(num) || { n: 0, bad: 0, last: null, t: [] };
     this._nums.set(num, m);
+    const time = title(num).includes('MSM') ? bits(body, 24, 30) : 0; // 回線が遅れて，時刻の違うMSMがまとまって届いたら，別の回と数える
+    const more = m.last !== null && t - m.last < SAME && time === m.time;
     if (m.t.length > 1 && t - m.last >= pause(period(m.t))) m.t = []; // 止まったあとは数え直す
     m.n++;
     m.last = t;
-    m.t.push(t);
+    m.time = time;
+    if (!more) m.t.push(t);
     if (m.t.length > KEEP) m.t.shift();
     if (num === 1005 || num === 1006) this.station = stationOf(body, t);
   }

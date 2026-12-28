@@ -112,8 +112,12 @@ test('実例の行：1つのRxに続けて読ませても同じ．全部を1行�
     A.equal(r.bad,0);
     A.deepEqual(r.raw.map((x)=>x.text),lines);
     A.deepEqual([r.msgs.GNGGA.n,r.msgs.UNIHEADINGA.n,r.msgs.GNGSA.n],[n('$GNGGA'),2,3]);
-    A.deepEqual([r.port,r.ver.model,r.ver.date],['COM3','UM980','2022/09/28']);
+    A.deepEqual([r.port,r.ver],['COM3',null]); // $devicenameは，版の行よりあとにある．立ち上がり直したら，版を聞き直すまで分からない
   }
+});
+test('実例の行：版',()=>{
+  const {ver}=feed(...EXAMPLES.map(([l])=>l).filter((l)=>!l.startsWith('$devicename')));
+  A.deepEqual([ver.model,ver.date],['UM980','2022/09/28']);
 });
 test('実例の行：検査が合わないものは読まない',()=>{
   for(const line of WRONG){A.ok(!sound(line),line);const r=feed(line);A.deepEqual([r.bad,r.last,r.raw[0].kind],[1,null,'er'],line)}
@@ -626,4 +630,161 @@ test('hms：一番近い0.1秒．方位がGGAより数ms遅れて届いても，
   for(let i=0;i<5;i++){r.feed(gga(hhmmss(at+i*200)),1000+i*200);r.feed(heading(at+i*200+18000),1003+i*200)}
   A.deepEqual(r.series('alt').map(([t])=>U.hms(r.utc(t))),['14:00:00.0','14:00:00.2','14:00:00.4','14:00:00.6','14:00:00.8']);
   A.deepEqual([U.hms(100-0.001),U.hms(86399960)],['00:00:00.1','23:59:59.9']); // 24:00:00とは書かない
+});
+
+/* ======== 段階5で見つけた ======== */
+/* 実機UM982 Build13495の一覧（github.com/bettellam/GNSS_lowcostのREADME）．出力の一覧は，1行に3つ並べて書かれていたものを1つずつに分けた */
+const BOARD=['$CONFIG,ANTENNA,CONFIG ANTENNA POWERON*7A','$CONFIG,RTK,CONFIG RTK TIMEOUT 600*69','$CONFIG,HEADING,CONFIG HEADING RELIABILITY 3*67','$CONFIG,HEADING,CONFIG HEADING FIXLENGTH*6F','$CONFIG,HEADING,CONFIG HEADING LENGTH 150.60 0.50*3F',
+  '$CONFIG,SIGNALGROUP,CONFIG SIGNALGROUP 3 6*01','$CONFIG,LOGSEQ,CONFIG LOGSEQ 1*15','$CONFIG,COM1,CONFIG COM1 115200*23','$CONFIG,COM2,CONFIG COM2 115200*23','$CONFIG,COM3,CONFIG COM3 115200*23'];
+const BOARD_LIST=['$command,UNILOGLIST,response: OK*4A','#UNILOGLIST,92,GPS,FINE,2353,142915000,0,0,18,296;','23',
+  ...['GNGGA','GPGSA','GNGSV','GNRMC','GPVTG','GPZDA','GPGST'].flatMap((n)=>[1,2,3].map((c)=>`${n} COM${c} 1`)),'AGRICA COM1 1','PVTSLNA COM1 1'];
+/* 命令LOGLISTの返事．実機UM980（github.com/jclark/satpulseのuncmsg/protocol.md）．1行目に，今つないでいるポートが入る */
+const LOGLIST=['<LOGLIST COM1 13504 93.000000 FINE 2377 350719.000000 -1024084801 32 18','<\t13',...['GPRMC COM1 1','PPSSTATUSA COM1 1','SATSINFOA COM1 1','GPGGA COM2 1','GPGSA COM2 1','GPGST COM2 1','GNGSV COM2 1','GPRMC COM2 1',
+  'GPGGA COM3 1','GPGSA COM3 1','GPGST COM3 1','GNGSV COM3 1','GPRMC COM3 1'].map((x)=>'<\t'+x)];
+const FIXLENGTH='$CONFIG,HEADING,CONFIG HEADING FIXLENGTH*6F',cfgOf=(r)=>U.values(r.cfg);
+const outs=(over={})=>Object.fromEntries(U.OUTPUTS.map(([n])=>['OUT.'+n,over[n]??0]));
+
+test('設定：基線長を決めていない返事（FIXLENGTH）で，前に読んだ基線長と許容差を消す',()=>{
+  const r=feed('$CONFIG,HEADING,CONFIG HEADING LENGTH 150.60 0.50*3F','$CONFIG,HEADING,CONFIG HEADING OFFSET 0.0 0.0*29');
+  A.deepEqual(cfgOf(r),{'HEADING.LENGTH':150.6,'HEADING.TOL':0.5,'HEADING.OFFSET':0,'HEADING.PITCH':0});
+  r.feed(FIXLENGTH,2000);
+  A.deepEqual(cfgOf(r),{'HEADING.OFFSET':0,'HEADING.PITCH':0});
+  // 範囲の外の値で読み直したときも，前の値を残さない
+  const q=feed('$CONFIG,COM1,CONFIG COM1 115200*23',U.reply('$CONFIG,COM1,CONFIG COM1 1152'));
+  A.deepEqual(cfgOf(q),{});
+});
+test('実例：UM982の設定の一覧．HEADINGの行が3つあっても，基線長を読める',()=>{
+  for(const l of BOARD)A.ok(sound(l),l);
+  const want={'HEADING.LENGTH':150.6,'HEADING.TOL':0.5,SIGNALGROUP:'3 6',COM1:115200,COM2:115200,COM3:115200},r=feed(...BOARD);
+  A.deepEqual([r.bad,cfgOf(r)],[0,want]);
+  r.feed('$CONFIG,HEADING,CONFIG HEADING RELIABILITY 3*67',2000); // 基線長とは別の設定．行の順がどうでも，消さない
+  A.deepEqual(cfgOf(r),want);
+  r.feed(U.reply('$command,CONFIG HEADING RELIABILITY 4,response: OK'),2000);
+  A.deepEqual(cfgOf(r),want);
+});
+test('信号の組：先に送る．デモが自動で保存するのは信号の組だけで，保存していないほかの設定は消える',()=>{
+  // 公式マニュアルV2 EN R1.4の4.24：信号の組は自動で保存され，再起動する．ほかの設定といっしょに変えるなら，ほかを先に保存すること
+  const next={'HEADING.LENGTH':50,'HEADING.TOL':2,'OUT.GPGGA':0.1,SIGNALGROUP:'4 5'},{list}=U.commands({},next);
+  A.deepEqual(list,['CONFIG SIGNALGROUP 4 5','CONFIG HEADING LENGTH 50 2','GPGGA 0.1']);
+  const run=(d,cmds)=>{for(const c of cmds){d.command(c);for(let i=0;i<41;i++)d.step(0.05)}const r=new U.Rx();for(const c of U.READ)for(const l of d.command(c))r.feed(l,1000);return cfgOf(r)};
+  const got=(d,cmds)=>pick(run(d,cmds),...Object.keys(next));
+  A.deepEqual(got(new U.Demo(),list),Object.values(next)); // 戻るのを待ってから残りを送れば，全部残る
+  A.deepEqual(got(new U.Demo(),[...list.slice(1),list[0]]),[undefined,undefined,0.2,'4 5']); // 逆の順なら，信号の組しか残らない．GPGGAはデモの始めの5 Hzに戻る
+  A.match(U.danger('CONFIG SIGNALGROUP 4 5').text,/保存していないほかの設定は消える/);
+});
+test('$devicename：基板が立ち上がり直したら，前の版を忘れる．本物と擬似UM982を取り違えない',()=>{
+  const ver=(fw)=>uniOf(`VERSIONA,97,GPS,FINE,2389,337235000,0,0,18,969;"UM982","${fw}","-","-","-","2026/12/27"`),r=feed(ver('R4.10Build11833'));
+  A.deepEqual([r.ver.fw,r.ver.sim],['R4.10Build11833',false]);
+  r.feed('$devicename,COM1*67',2000);
+  A.equal(r.ver,null);
+  r.feed(ver('SIM-ESP32'),2100);
+  A.equal(r.ver.sim,true);
+});
+test('診断：解が残っていても，補正の古さが15秒を超えたら「正常」にしない',()=>{
+  // 公式マニュアルR1.4の4.6：UM982は，補正が切れても600秒までRTKの解を出す
+  const at=(age,corr,q=4)=>{const x=U.diagnose(feed(nmeaOf(`GNGGA,055234.00,3517.71204,N,13614.76567,E,${q},28,0.7,61.8089,M,37.1,M,${age},0043`)),{now:1000,state:'open',corr})[5];return [x.st,x.text,x.fix,x.note]};
+  const ok=(text)=>['ok',text,null,null],old=(text,fix='補正データの接続先')=>['warn',text,fix,'補正データ：古い'];
+  const serial={state:'open',kind:'serial',bytes:50000,rate:0,age:60};
+  A.deepEqual(['1.0','15.0','15.1','60.0','590.0'].map((a)=>at(a,serial)),[ok('1.0 s'),ok('15.0 s'),old('15.1 s'),old('60.0 s'),old('590.0 s')]);
+  A.deepEqual([2,4,5].map((q)=>at('60.0',null,q)),Array(3).fill(old('60.0 s'))); // 無線機から直に入る補正
+  A.deepEqual(at('60.0',{...serial,kind:'ntrip'}),old('60.0 s','補正データの接続先，位置の送信間隔'));
+  A.deepEqual(at('60.0',{state:'lost'}),['bad','切断','補正データの接続先，ネット接続','補正データ：切断']);
+  // 受信機が古さを出さないときは，届いてからの時間で見る
+  A.deepEqual([at('',serial),at('',{...serial,age:1}),at('',{state:'closed',age:60})],[old('受信待ち'),ok(''),ok('')]);
+});
+test('実例：3つのポートに同じ出力がある基板．ポートが分からなくても，どれでも同じ値なら入れる',()=>{
+  const r=feed(...BOARD_LIST);
+  A.deepEqual([r.bad,r.port,cfgOf(r)],[0,null,outs({GPGGA:1,GPRMC:1,GPGST:1,GPGSV:1})]);
+  // ポートで違うもの（位置，位置のσ，衛星）は入れない．前に読めていた値も残さない
+  const head=BOARD_LIST[1],rows=LOGLIST.slice(1).map((l)=>l.slice(2)),q=feed('$devicename,COM2*64',head,...rows);
+  A.deepEqual(cfgOf(q),outs({GPGGA:1,GPRMC:1,GPGST:1,GPGSV:1}));
+  q.port=null;[head,...rows].forEach((l)=>q.feed(l,2000));
+  A.deepEqual(cfgOf(q),{'OUT.GPRMC':1,'OUT.UNIHEADINGA':0,'OUT.GPGSVH':0,'OUT.AGCA':0,'OUT.FREQJAMSTATUSA':0});
+});
+test('実例：LOGLISTの返事．1行目のポートで，出力の値が決まる',()=>{
+  const com2=LOGLIST.map((l,i)=>i?l:l.replace('COM1','COM2'));
+  for(const [lines,port,want] of [[LOGLIST,'COM1',outs({GPRMC:1})],[com2,'COM2',outs({GPGGA:1,GPRMC:1,GPGST:1,GPGSV:1})]]){
+    const r=feed(...lines);
+    A.deepEqual([r.bad,r.port,cfgOf(r)],[0,port,want]);
+    A.deepEqual([r.raw.length,...new Set(r.raw.map((x)=>x.kind))],[15,'rs']);
+  }
+  // UM982 Build23575の1行目（github.com/Zhangshuokai/gps-rtk-2-wire）．受信機の時刻が決まる前
+  A.equal(feed('<LOGLIST COM3 23575 96.000000 UNKNOWN 1 3793.200000 3795240 28 18').port,'COM3');
+  // 検査がないので，形が全部そろった行だけを読む
+  for(const l of ['<LOGLIST COM4 23575 96.000000 UNKNOWN 1 3793.200000 3795240 28 18','<LOGLIST COM3 23575 96.000000 UNKNOWN 1 3793.2','<LOGLIST COM3','LOGLIST COM3 23575 96.000000 UNKNOWN 1 3793.200000 3795240 28 18'])A.deepEqual([feed(l).port,feed(l).bad],[null,1],l);
+});
+test('設定：LOGとUNLOGALLのOKでも，出力の「今の値」を残さない',()=>{
+  // 実機UM982 Build23575で LOG COM3 PVTSLNA ONTIME 0.1 が通った記録がある（gps-rtk-2-wire）．公式マニュアルには載っていない
+  const left=(cmd,text='OK')=>{const r=feed('$devicename,COM1*67',BOARD_LIST[1],'2','GPGGA COM1 0.2','GPGST COM1 1',BOARD[4],U.reply(`$command,${cmd},response: ${text}`));return [Object.keys(r.cfg).length,r.cfg['OUT.GPGGA']?.value]};
+  A.deepEqual(left('MODE'),[10,0.2]); // 出力8つ，基線長，許容差
+  for(const cmd of ['LOG GPGGA ONTIME 1','LOG COM1 GNGGA ONTIME 1','log com3 gpgga onchanged'])A.deepEqual(left(cmd),[9,undefined],cmd);
+  for(const cmd of ['UNLOGALL','UNLOGALL COM1','unlogall true'])A.deepEqual(left(cmd),[2,undefined],cmd);
+  for(const cmd of ['LOG COM3 PVTSLNA ONTIME 0.1','LOG','LOGLIST'])A.deepEqual(left(cmd),[10,0.2],cmd);
+  A.deepEqual(left('UNLOGALL','PARSING FAILD NO MATCHING FUNC  UNLOGALL'),[10,0.2]);
+});
+test('CSV：最後の列は日付（UTC）．0時をまたぐと1日進む',()=>{
+  const rmc=(utc,day,ok='A')=>nmeaOf(`GNRMC,${utc},${ok},,,,,1.0,,${day},,,A,V`),dates=(r)=>{const [head,...rows]=U.csv(r.rows).slice(1).trimEnd().split('\r\n').map((l)=>l.split(','));A.equal(head.at(-1),'日付（UTC）');return rows.map((x)=>[x[0].slice(0,8),x.at(-1)])};
+  // RMCは1秒ごと，GGAは0.5秒ごと．RMCの届く前と，0時をまたいだ直後も，日付が決まる
+  const r=new U.Rx();
+  [['235958.50'],['235959.00','311226'],['235959.50'],['000000.00'],['000000.50'],['000001.00','010127'],['000001.50']].forEach(([utc,day],i)=>{r.feed(gga(utc),1000+i*500);if(day)r.feed(rmc(utc,day),1010+i*500)});
+  A.deepEqual(dates(r),[['23:59:58','2026-12-31'],['23:59:59','2026-12-31'],['23:59:59','2026-12-31'],['00:00:00','2027-01-01'],['00:00:00','2027-01-01'],['00:00:01','2027-01-01'],['00:00:01','2027-01-01']]);
+  // 前の日の行が，0時のあとに遅れて届いた．RMCが1つもない．RMCが無効（V）．ありえない日付
+  A.deepEqual(dates(feed(gga('000000.00'),heading(86400e3+17900),rmc('000001.00','010127'))),[['00:00:00','2027-01-01'],['23:59:59','2026-12-31'],['00:00:01','2027-01-01']]);
+  A.deepEqual(dates(feed(gga('030000.00'))),[['03:00:00','']]);
+  for(const x of [rmc('030000.00','271226','V'),rmc('030000.00','320126'),rmc('030000.00','300226'),rmc('030000.00','')])A.deepEqual(dates(feed(gga('030000.00'),x)),[['03:00:00','']],x);
+  // 2日続きの記録で，間が抜けている．前からと後ろからで日付が違う行は，決められないので空ける
+  const gap=new U.Rx();
+  [['030000.00','271226'],['030001.00'],['050000.00'],['050001.00','291226']].forEach(([utc,day],i)=>{gap.feed(gga(utc),1000+i*1000);if(day)gap.feed(rmc(utc,day),1010+i*1000)});
+  A.deepEqual(dates(gap).map((x)=>x[1]),['2026-12-27','','','2026-12-29']);
+  // うるう秒の1秒（作り話）は，次の日の0秒と同じ時刻になる．日付も次の日にそろえる
+  A.deepEqual(dates(feed(rmc('235959.00','311226'),rmc('235960.00','311226'))),[['23:59:59','2026-12-31'],['00:00:00','2027-01-01']]);
+});
+test('周期：115200 bpsで20 Hzをたくさん出しても，抜けがなければ約20 Hzと出す',()=>{
+  /* 1秒に20回，4つの行（80＋160＋75＋70字）．1秒に1回，衛星の1300字が割り込み，その後ろが遅れて届く．線は1秒に11520字 */
+  const r=new U.Rx(),seen=[],sizes={GNGGA:80,UNIHEADINGA:160,GNRMC:75,GNGST:70};
+  let free=0;
+  for(let i=0;i<20*30;i++){
+    const at=i*50,utc=hhmmss(3*3600e3+at);
+    free=Math.max(free,at);
+    if(i%20===0)free+=1300/11.52;
+    for(const [name,size] of Object.entries(sizes)){
+      free+=size/11.52;
+      r.feed(name==='GNGGA'?gga(utc):name==='UNIHEADINGA'?heading(3*3600e3+at+18000):name==='GNRMC'?nmeaOf(`GNRMC,${utc},A,,,,,1.0,,271226,,,A,V`):nmeaOf(`GNGST,${utc},1,1,1,0,0.1,0.2,0.3`),Math.ceil(free/5)*5);
+      if(i>60)seen.push(r.rate(name,r.last));
+    }
+  }
+  A.ok(Math.min(...seen)>18.5&&Math.max(...seen)<21.5,`${Math.min(...seen).toFixed(1)}〜${Math.max(...seen).toFixed(1)}`);
+  // 遅い出力は，今までどおり12回の平均．周期を変えたら，12回で新しい値になる
+  const q=new U.Rx();
+  for(let i=0;i<100;i++)q.feed(gga(hhmmss(3*3600e3+i*50)),i*50);
+  for(let i=0;i<12;i++)q.feed(gga(hhmmss(3*3600e3+6000+i*1000)),6000+i*1000);
+  A.deepEqual([q.rate('GNGGA',17000),q.msgs.GNGGA.t.length],[1,12]);
+  for(let i=0;i<500;i++)q.feed(gga(hhmmss(3*3600e3)),17000+i); // 速すぎても，ためすぎない
+  A.ok(q.msgs.GNGGA.t.length<=60);
+});
+test('実例：コロンのない断りの返事',()=>{
+  // UM980（satpulseのuncmsg/protocol.md）と，github.com/SergeyRusinovich/UCenterのtest_core.cpp
+  for(const [line,cmd] of [["$command,VERSION xyzzy,response can't found device (null)*09",'VERSION xyzzy'],["$command,UNIHEADINGA ONCE,response can't found device (null)*77",'UNIHEADINGA ONCE']]){
+    A.ok(sound(line),line);
+    const r=feed(line);
+    A.deepEqual([r.bad,r.replies.map((x)=>[x.cmd,x.ok,x.text])],[0,[[cmd,false,"can't found device (null)"]]],line);
+  }
+});
+test('診断：主アンテナが未接続なら，方位の処置も主アンテナを指す',()=>{
+  const fix=(scn)=>{const{r,t}=run(scn),d=U.diagnose(r,{now:t,state:'open'});return [d[1].st,d[3].st,d[4].text,d[4].fix]};
+  A.deepEqual(fix('noant'),['bad','ok','解なし　観測不足','主アンテナの接続，上空の見通し']);
+  A.deepEqual(fix('noslave'),['ok','bad','解なし　観測不足','副アンテナの接続，上空の見通し']);
+});
+test('診断：版の返事だけが届いて，出力が1つもない基板なら，処置は「基本の出力」',()=>{
+  const ver=uniOf('VERSIONA,97,GPS,FINE,2389,337235000,0,0,18,969;"UM982","R4.10Build13495","-","-","-","2024/04/02"'),usual='出力の設定，通信速度，ケーブル，電源';
+  const link=(r,now)=>{const x=U.diagnose(r,{now,state:'open',since:0})[0];return [x.st,x.text,x.fix]};
+  A.deepEqual(link(new U.Rx(),3000),['bad','受信なし',usual]);
+  const r=feed(U.reply('$command,VERSIONA,response: OK'),ver);
+  A.deepEqual(link(r,4000),['bad','受信なし','基本の出力']);
+  r.feed(gga('030000.00'),5000); // 出力が始まってから止まった
+  A.deepEqual(link(r,8000),['bad','受信なし',usual]);
+  r.renew(); // つなぎ直して，また版だけ届いた
+  A.deepEqual(link(r,9000),['bad','受信なし',usual]);
+  r.feed(ver,20000);
+  A.deepEqual(link(r,23000),['bad','受信なし','基本の出力']);
 });

@@ -342,9 +342,12 @@ async function runAll(cmds, my) {
       for (const rest of cmds.slice(out.length)) out.push({ cmd: rest, ok: false, text: '応答なし' });
       return out;
     }
+    if (hit && hit.ok && same === 'UNILOGLIST' && !(await allOutputs(my)) && my === session && (await APP.send('LOGLIST')).ok) await allOutputs(my);
   }
   return out;
 }
+/* 出力の一覧の行は，OKのあとに届く．つないでいるポートが分からなければ，そろっても決まらないので，LOGLISTで聞く（マニュアルにない命令．断られたら「—」のまま） */
+const allOutputs = (my) => until(() => my !== session || UM.OUTPUTS.every(([name]) => APP.rx.cfg['OUT.' + name]), 1000);
 /* 再起動した基板が戻るまで待つ */
 async function comeBack(danger, my) {
   const end = performance.now() + BACK;

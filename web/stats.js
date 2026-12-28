@@ -110,11 +110,21 @@ function twoPoint(a, b) {
 const ITEMS = [['hdg', '方位', '°'], ['pitch', 'ピッチ', '°'], ['len', '基線長', 'm'], ['e', '東西', 'm'], ['n', '南北', 'm'], ['u', '高さ', 'm']];
 
 const DAY = 86400e3;
+const LONG = 3000; // ms．これ以上届かなければ，途切れている．ログの再生は，ここまで縮める（source.jsのPlan）
 /* 前の回からの間隔．何行かまとまって届いても数え違えないように，受信機の時刻で測る．
-   受信機の時刻がない回，時刻が戻った回，届くまでより3秒を超えて進んだ回（時刻の飛び，ログの縮めた空白）は，届いた時刻で測る */
+   受信機の時刻がない回，時刻が戻った回，途切れていないのに3秒を超えて進んだ回（時刻の飛び）は，届いた時刻で測る */
 function step(t0, u0, t, u) {
   const came = t - t0, by = (((u - u0) % DAY) + DAY) % DAY;
-  return u0 !== null && u !== null && by <= came + 3000 ? by : came;
+  return u0 !== null && u !== null && by <= (came < LONG ? came + LONG : DAY / 2) ? by : came;
+}
+/* ログの再生が縮めた長さ[ms]．0.5秒までの差は，届くまでの遅れの違い */
+function shrunk(times, clocks) {
+  let sum = 0;
+  for (let i = 1; i < times.length; i++) {
+    const came = times[i] - times[i - 1], more = step(times[i - 1], clocks[i - 1], times[i], clocks[i]) - came;
+    if (came >= LONG && more > 500) sum += more;
+  }
+  return sum;
 }
 /* 抜けた回数．timesは届いた時刻，clocksは受信機の時刻 */
 function gaps(times, clocks, from, to) {
@@ -175,7 +185,8 @@ class Static {
       const s = spread(v[key], key === 'hdg'), n = v[key].length;
       return { key, label, unit, n, ...s, mean: key === 'e' || key === 'n' ? null : s.mean, miss: lost[i < 3 ? 0 : 1] - n };
     });
-    return { on: this.on, dur: Math.max(0, to - this._from) / 1000, lat: a && a.at.lat, lon: a && a.at.lon, items };
+    const cut = Math.max(shrunk(this._th, this._uh), shrunk(this._tg, this._ug));
+    return { on: this.on, dur: (Math.max(0, to - this._from) + cut) / 1000, lat: a && a.at.lat, lon: a && a.at.lon, items };
   }
 }
 

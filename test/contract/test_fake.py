@@ -263,12 +263,12 @@ class FakeTest(unittest.TestCase):
         self.assertEqual(only(lines, 'GST'), [])
         self.assertFalse([line for line in lines if 'MODE' in line])
         sim.send('CONFIG HEADING OFFSET 45 0')
-        sim.send('CONFIG SIGNALGROUP 4 5')  # 変わったら，保存して再起動する
+        sim.send('CONFIG SIGNALGROUP 4 5')  # 変わったら，それだけを保存して再起動する．保存していないほかの設定は消える
         self.assertIn(reply('$devicename,COM1'), sim.read(8))
         sim.send('CONFIG')
         text = '\n'.join(sim.read(2))
         self.assertIn(reply('$CONFIG,SIGNALGROUP,CONFIG SIGNALGROUP 4 5'), text)
-        self.assertIn('OFFSET 45', text)
+        self.assertNotIn('OFFSET 45', text)
         sim.send('FRESET')
         sim.read(4)
         self.assertEqual(sim.read(4), [])

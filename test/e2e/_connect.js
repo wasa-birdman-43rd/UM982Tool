@@ -29,7 +29,7 @@ module.exports = {
     // 出力のない基板．3秒たったら，受信なし
     await ui.until('出力なし', ui.states, ['異常', '—', '—', '—', '—', '—']);
     A.equal((await ui.values())[0], '受信なし');
-    A.match(await ui.advice(), /^処置　出力の設定/);
+    A.equal(await ui.advice(), '処置　基本の出力'); // 版は届いたので，通信速度とケーブルは合っている
     await ui.photo('出力なし');
 
     await ui.page.locator('#base').fill('50');

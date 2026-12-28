@@ -40,13 +40,13 @@ const pace = (ui, ms) => ui.page.evaluate((ms) => new Promise((done) => {
 }), ms);
 
 /* CSVの見出し．単位まで（docs/CONTRACT.md 第2節の列） */
-const HEAD = 'UTC,解（0なし 1単独 2DGNSS 4Fix 5Float）,緯度 [°],経度 [°],標高 [m],使用衛星 [機],HDOP,緯度σ [m],経度σ [m],標高σ [m],対地速度 [m/s],進路 [°],補正の古さ [s],方位 [°],ピッチ [°],方位σ [°],ピッチσ [°],基線長 [m],方位の解,主 平均受信強度 [dB-Hz],副 平均受信強度 [dB-Hz]';
-const DIGITS = [null, 0, 9, 9, 4, 0, 2, 4, 4, 4, 3, 2, 1, 4, 4, 4, 4, 4, null, 1, 1];
+const HEAD = 'UTC,解（0なし 1単独 2DGNSS 4Fix 5Float）,緯度 [°],経度 [°],標高 [m],使用衛星 [機],HDOP,緯度σ [m],経度σ [m],標高σ [m],対地速度 [m/s],進路 [°],補正の古さ [s],方位 [°],ピッチ [°],方位σ [°],ピッチσ [°],基線長 [m],方位の解,主 平均受信強度 [dB-Hz],副 平均受信強度 [dB-Hz],日付（UTC）';
+const DIGITS = [null, 0, 9, 9, 4, 0, 2, 4, 4, 4, 3, 2, 1, 4, 4, 4, 4, 4, null, 1, 1, null];
 /* 受信文字列の行から，CSVにあるはずの値を作る．core.js は使わない．1行は [UTC, …数か文字かnull] */
 function expected(lines) {
   const rows = new Map(), sats = { GSV: new Map(), GSVH: new Map() };
-  let last = null;
-  const row = (ms) => { if (!rows.has(ms)) rows.set(ms, last = [ms, ...Array(20).fill(null)]); return rows.get(ms); };
+  let last = null, base = null, nights = 0; // baseは，はじめのRMCの日付から，そこまでに越えた0時の数を引いたもの
+  const row = (ms) => { if (!rows.has(ms)) { if (last && last[0] - ms > 43200e3) nights++; rows.set(ms, last = [ms, ...Array(20).fill(null), nights]); } return rows.get(ms); };
   const put = (ms, at, values) => values.forEach((v, i) => { row(ms)[at + i] = v; });
   const num = (s) => (s === '' || s === undefined ? null : +s), day = (s) => Math.round((s.slice(0, 2) * 3600 + s.slice(2, 4) * 60 + +s.slice(4)) * 1000);
   const deg = (s, whole, side) => (s ? (+s.slice(0, whole) + s.slice(whole) / 60) * (/[SW]/.test(side) ? -1 : 1) : null);
@@ -57,7 +57,8 @@ function expected(lines) {
       put(day(f[1]), 1, f[6] === '0' ? [0, null, null, null, num(f[7]), null] : [+f[6], deg(f[2], 2, f[3]), deg(f[4], 3, f[5]), num(f[9]), num(f[7]), num(f[8])]);
       put(day(f[1]), 12, [num(f[13])]);
     } else if (/^\$..RMC/.test(line)) {
-      const f = body.split(',');
+      const f = body.split(','), d = f[9];
+      if (base === null && d) { row(day(f[1])); base = Date.parse(`20${d.slice(4)}-${d.slice(2, 4)}-${d.slice(0, 2)}T00:00:00Z`) - nights * 86400e3; }
       if (f[2] === 'A') put(day(f[1]), 10, [num(f[7]) === null ? null : (f[7] * 1852) / 3600, num(f[8])]);
     } else if (/^\$..GST/.test(line)) {
       const f = body.split(',');
@@ -73,7 +74,7 @@ function expected(lines) {
       put(ms, 18, [f[1]]);
     }
   }
-  return [...rows.values()];
+  return [...rows.values()].map((r) => [...r.slice(0, 21), base === null ? null : new Date(base + r[21] * 86400e3).toISOString().slice(0, 10)]);
 }
 /* CSVを読む．先頭のBOM，改行，見出しも確かめる */
 function parse(place) {
@@ -87,7 +88,7 @@ function parse(place) {
 }
 const clock = (ms) => new Date(ms).toISOString().slice(11, 23);
 function agree(cells, want, what) {
-  A.equal(cells.length, 21, what);
+  A.equal(cells.length, 22, what);
   want.forEach((v, i) => {
     const cell = cells[i], where = `${what} ${HEAD.split(',')[i]}　CSV ${cell}　行 ${v}`;
     if (i === 0) A.equal(cell, clock(v), where);

@@ -134,7 +134,7 @@ suite(() => {
     await box.fill(config);
     await box.ok();
     await saved(exe, config);
-    const orders = ['CONFIG HEADING LENGTH 50 2', 'CONFIG HEADING OFFSET 12.5 0', 'MODE ROVER SURVEY', 'GPGGA 0.1', 'GPRMC 1', 'UNLOG GPGST', 'UNIHEADINGA 0.1', 'GPGSV 1', 'GPGSVH 1', 'AGCA 1', 'FREQJAMSTATUSA 1', 'CONFIG SIGNALGROUP 3 6'];
+    const orders = ['CONFIG SIGNALGROUP 3 6', 'CONFIG HEADING LENGTH 50 2', 'CONFIG HEADING OFFSET 12.5 0', 'MODE ROVER SURVEY', 'GPGGA 0.1', 'GPRMC 1', 'UNLOG GPGST', 'UNIHEADINGA 0.1', 'GPGSV 1', 'GPGSVH 1', 'AGCA 1', 'FREQJAMSTATUSA 1'];
     A.equal(fs.readFileSync(config, 'utf8'), ['# UM982Tool 設定', ...orders, ''].join('\r\n'));
     await exe.layout('設定');
     await exe.menu('ファイル', '設定ファイルを開く');

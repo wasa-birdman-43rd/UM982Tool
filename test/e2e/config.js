@@ -121,7 +121,7 @@ suite(() => {
     await near(board, 90, -5);
     A.deepEqual(await steps(board, '$GNGGA', 5), [0.1]);
 
-    // 信号の組．保存していない値も，基板がいっしょに保存する
+    // 信号の組．基板が自動で保存するのは信号の組だけで，保存していない値は消える
     await c.fill('HEADING_PITCH', '0');
     await c.send();
     await c.pick('SIGNALGROUP', '4 5');
@@ -135,11 +135,37 @@ suite(() => {
     await ui.until('信号の組の返事', c.list, [['CONFIG SIGNALGROUP 4 5', '送信中']]);
     await ui.until('信号の組', c.said, '設定　OK');
     A.ok(Date.now() - began > 2000, `再起動（2秒）を待っていない ${Date.now() - began} ms`);
-    A.deepEqual(await c.now(), { ...changed, HEADING_PITCH: '0.0', SIGNALGROUP: '4 5' });
+    A.deepEqual(await c.now(), { ...changed, SIGNALGROUP: '4 5' });
     A.deepEqual(await c.list(), [['CONFIG SIGNALGROUP 4 5', 'OK']]);
     A.deepEqual(quiet(await board.commands()), [...sent, 'CONFIG SIGNALGROUP 4 5', ...READ.slice(1)]);
     await ui.until('信号の組のあとの診断', ui.states, OK);
+
+    // ほかの設定といっしょに送ると，信号の組が先．基板が戻ってから残りを送るので，全部残る
+    await c.fill('HEADING_LENGTH', '80');
+    await c.pick('GPGGA', '1 Hz');
+    await c.pick('SIGNALGROUP', '3 6');
+    A.deepEqual((await c.list()).map((x) => x[0]), ['CONFIG SIGNALGROUP 3 6', 'CONFIG HEADING LENGTH 80 2', 'GPGGA 1']);
+    await c.button('send').click();
+    await ui.answer('送る');
+    await ui.until('送信中', c.said, '設定　送信中'); // 前の「設定　OK」が残っている
+    await ui.until('いっしょに送る', c.said, '設定　OK');
+    A.deepEqual(await c.now(), { ...changed, HEADING_LENGTH: '80.0', GPGGA: '1' });
+    A.deepEqual([await c.next(), await c.yellow()], [{}, []]);
     await steady();
+  });
+
+  scene('いくつものポートに出力がある基板：つないでいるポートを聞いて，出力の今の値を出す', async (ui) => {
+    const board = await ui.board({ first: [...ui.BASIC, 'GPGGA COM2 1', 'UNIHEADINGA COM3 0.05'] }), c = pane(ui);
+    await ui.connect(board);
+    await ui.layout('設定');
+    await c.read();
+    A.deepEqual(await c.now(), BASIC);
+    A.deepEqual(await board.commands(), ['VERSIONA', ...READ, 'LOGLIST']);
+    await c.button('read').click(); // 1度分かれば，聞かない
+    await ui.until('読み直し', async () => (await board.commands()).length, 10);
+    await sleep(1500);
+    A.deepEqual(await board.commands(), ['VERSIONA', ...READ, 'LOGLIST', ...READ]);
+    A.equal((await ui.status()).lines.includes('エラー 0'), true);
   });
 
   for (const baud of ['自動', '230400']) scene(`初期化：115200でつなぎ直して続く（速度の選び方 ${baud}）`, async (ui) => {
@@ -215,7 +241,7 @@ suite(() => {
     await c.button('save').click();
     const [place] = await ui.until('書き出し', ui.saved, (s) => s.length === 1 && fs.existsSync(s[0]));
     await ui.until('保存した場所', c.said, `保存　${place}`);
-    const orders = ['CONFIG HEADING LENGTH 50 2', 'CONFIG HEADING OFFSET 12.5 0', 'MODE ROVER SURVEY', 'GPGGA 0.1', 'GPRMC 1', 'UNLOG GPGST', 'UNIHEADINGA 0.1', 'GPGSV 1', 'GPGSVH 1', 'AGCA 1', 'FREQJAMSTATUSA 1', 'CONFIG SIGNALGROUP 3 6'];
+    const orders = ['CONFIG SIGNALGROUP 3 6', 'CONFIG HEADING LENGTH 50 2', 'CONFIG HEADING OFFSET 12.5 0', 'MODE ROVER SURVEY', 'GPGGA 0.1', 'GPRMC 1', 'UNLOG GPGST', 'UNIHEADINGA 0.1', 'GPGSV 1', 'GPGSVH 1', 'AGCA 1', 'FREQJAMSTATUSA 1'];
     A.equal(fs.readFileSync(place, 'utf8'), ['# UM982Tool 設定', ...orders, ''].join('\r\n'));
 
     // 別の値にしてから，読み込んで戻す
@@ -264,7 +290,7 @@ suite(() => {
     const bad = ['FRESET', 'reset', 'SaveConfig', '$RESET*2A', 'CONFIG COM1 9600', 'UNLOG', 'UNLOG COM1', 'GPGGA COM2 1', 'GPGGA 0.01', 'CONFIG HEADING OFFSET 200 0', 'SIM MUTE', 'さしすせそ'];
     await open('danger.txt', ['\ufeff# 注釈', ...bad.slice(0, 6), '', 'gpgga  1', ...bad.slice(6), 'CONFIG  SIGNALGROUP 4 5'].join('\n'));
     await ui.until('新しい値', c.next, { GPGGA: '1', SIGNALGROUP: '4 5' });
-    A.deepEqual(await c.list(), [['GPGGA 1', ''], ['CONFIG SIGNALGROUP 4 5', ''], ...bad.map((x) => [x, '読まない行'])]);
+    A.deepEqual(await c.list(), [['CONFIG SIGNALGROUP 4 5', ''], ['GPGGA 1', ''], ...bad.map((x) => [x, '読まない行'])]);
     await ui.until('知らせ', c.said, `設定ファイル　2項目　読まない行 ${bad.length}`);
     await c.button('send').click();
     await ui.until('確認', ui.asking, UM.danger('CONFIG SIGNALGROUP 4 5').text);
