@@ -2,7 +2,7 @@
 
 この環境には窓を出す部品がないので，pywebviewは本物，その下の「窓を出す部品」だけを偽物にする．
 WebView2へ渡す引数は，pywebviewの本物の edgechromium.py を，偽物の.NETの上で動かして確かめる．
-本物のWindowsでは確かめていない．
+Windowsで動かすときも，本物の窓，「ドキュメント」，設定のフォルダ，WebView2には触らない．それらの試験は test/windows/ にある．
 """
 
 import base64
@@ -33,7 +33,7 @@ from contract.test_api import NAMES  # noqa: E402
 from contract.test_link import GGA, Board  # noqa: E402
 from webview.util import inject_pywebview, js_bridge_call, parse_file_type  # noqa: E402
 
-from app import main  # noqa: E402
+from app import main, store  # noqa: E402
 
 JAPANESE = r'[ぁ-んァ-ン一-龥]'
 SECRET = 'himitsu-9713'
@@ -94,10 +94,12 @@ class MainCase(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
-        env = mock.patch.dict(os.environ)
+        env = mock.patch.dict(os.environ, {'APPDATA': str(self.folder / '.config')})  # Windowsでも，Linuxと同じ場所になる
         env.start()
         self.addCleanup(env.stop)
         self.patch(Path, 'home', return_value=self.folder)
+        self.patch(store, '_known_folder', return_value=self.folder / 'Documents')
+        self.patch(main, 'webview2_version', return_value='1.0')
         self.shown = []
         self.patch(main, 'show_error', self.shown.append)
         self.addCleanup(webview.windows.clear)
@@ -122,6 +124,7 @@ class MainCase(unittest.TestCase):
 
 class WindowTest(MainCase):
     def test_window(self):
+        self.patch(main, 'work_area', return_value=None)
         gui = Gui()
         self.assertEqual(self.run_main(gui), 0)
         window = gui.window
@@ -321,6 +324,7 @@ class BrowserTest(MainCase):
 
     def test_same_in_selftest(self):
         """--selftest も，同じ引数で開く．"""
+        self.patch(main, 'work_area', return_value=None)
         set_browser = self.patch(main, 'set_browser', side_effect=RuntimeError('ここまで'))
         output = self.folder / 'selftest.json'
         self.assertEqual(main.selftest(output), 1)
@@ -495,6 +499,7 @@ class ProcessTest(unittest.TestCase):
         caster.start()
         self.addCleanup(caster.stop)
         process = self.start('record', board.url, str(caster.port))
+        board._server.settimeout(30)  # 別のプロセスが起動するのを待つ長さ
         board.accept()
         data = b''.join(b'%06d,' % n + GGA.encode() + b'\r\n' for n in range(200000))
         sent, live = 0, True
@@ -525,6 +530,7 @@ class ProcessTest(unittest.TestCase):
         board = Board()
         self.addCleanup(board.close)
         process = self.start('stuck', board.url)
+        board._server.settimeout(30)
         board.accept()
         for _ in range(20):
             board.send(GGA + '\r\n')
@@ -566,6 +572,9 @@ def child(mode, *args):
         real = gui.create_window
         gui.create_window = lambda window: (real(window), time.sleep(60))
     webview.initialize = lambda _: gui
+    store._known_folder = lambda _: Path.home() / 'Documents'  # 本物の「ドキュメント」に書かない
+    main.webview2_version = lambda: '1.0'
+    main.show_error = lambda text: print(text, file=sys.stderr)  # 小さな窓を出して止まらない
     main.run()
 
 

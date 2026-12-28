@@ -18,6 +18,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / 'tools')]
 import check  # noqa: E402
 
+from test.needs import WINDOWS, needs_pty  # noqa: E402
+
 
 def program():
     source = ROOT / 'test' / 'host' / 'sim_host.cpp'
@@ -80,10 +82,10 @@ class Sim:
         self.port = int(found[1])
         self.connect()
 
-    def connect(self):
+    def connect(self, seconds=5):
         if hasattr(self, '_line'):
             self._line.close()
-        self._line = socket.create_connection(('127.0.0.1', self.port), 5)
+        self._line = socket.create_connection(('127.0.0.1', self.port), seconds)
         self._rest = b''
 
     def type(self, text):
@@ -387,8 +389,9 @@ class FakeTest(unittest.TestCase):
         sim.type('drop 1')
         with self.assertRaises((AssertionError, ConnectionError)):
             sim.read(3)
-        with self.assertRaises(ConnectionError):
-            sim.connect()
+        # Windowsは，断られても0.5秒ごとに2秒まで試し続ける．その間に戻ってつながるので，短く区切る
+        with self.assertRaises((ConnectionError, TimeoutError) if WINDOWS else ConnectionError):
+            sim.connect(0.3)
         time.sleep(1.2)
         sim.connect()
         self.assertTrue(only(sim.read(1), 'GGA'))  # 電源は切れていないので，頼んだ出力は続いている
@@ -396,40 +399,39 @@ class FakeTest(unittest.TestCase):
         again = Sim(self, port=sim.port)  # 同じ番号ですぐ起動し直せる
         self.assertEqual(again.port, sim.port)
 
-    if os.name == 'posix':
+    @needs_pty
+    def test_baud(self):
+        import termios
+        import tty
 
-        def test_baud(self):
-            import termios
-            import tty
+        process = subprocess.Popen(
+            [*program(), '--pty', '--speed', '5'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True
+        )
+        self.addCleanup(process.stdout.close)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        path = re.fullmatch(r'READY (/dev/\S+)\n', process.stdout.readline())[1]
+        port = os.open(path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+        self.addCleanup(os.close, port)
+        tty.setraw(port)
 
-            process = subprocess.Popen(
-                [*program(), '--pty', '--speed', '5'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True
-            )
-            self.addCleanup(process.stdout.close)
-            self.addCleanup(process.wait)
-            self.addCleanup(process.kill)
-            path = re.fullmatch(r'READY (/dev/\S+)\n', process.stdout.readline())[1]
-            port = os.open(path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
-            self.addCleanup(os.close, port)
-            tty.setraw(port)
+        def ask(command, speed):
+            mode = termios.tcgetattr(port)
+            mode[4] = mode[5] = speed
+            termios.tcsetattr(port, termios.TCSANOW, mode)
+            time.sleep(0.1)
+            os.write(port, command)
+            time.sleep(0.3)
+            try:
+                return os.read(port, 4096)
+            except BlockingIOError:
+                return b''
 
-            def ask(command, speed):
-                mode = termios.tcgetattr(port)
-                mode[4] = mode[5] = speed
-                termios.tcsetattr(port, termios.TCSANOW, mode)
-                time.sleep(0.1)
-                os.write(port, command)
-                time.sleep(0.3)
-                try:
-                    return os.read(port, 4096)
-                except BlockingIOError:
-                    return b''
-
-            self.assertIn(b'MODE,response: OK*5D', ask(b'MODE\r\n', termios.B115200))
-            self.assertNotIn(b'response', ask(b'MODE\r\n', termios.B230400))
-            self.assertIn(b'response: OK', ask(b'\r\nCONFIG COM1 230400\r\n', termios.B115200))
-            self.assertIn(b'MODE,response: OK*5D', ask(b'MODE\r\n', termios.B230400))
-            self.assertNotIn(b'response', ask(b'MODE\r\n', termios.B115200))
+        self.assertIn(b'MODE,response: OK*5D', ask(b'MODE\r\n', termios.B115200))
+        self.assertNotIn(b'response', ask(b'MODE\r\n', termios.B230400))
+        self.assertIn(b'response: OK', ask(b'\r\nCONFIG COM1 230400\r\n', termios.B115200))
+        self.assertIn(b'MODE,response: OK*5D', ask(b'MODE\r\n', termios.B230400))
+        self.assertNotIn(b'response', ask(b'MODE\r\n', termios.B115200))
 
 
 if __name__ == '__main__':

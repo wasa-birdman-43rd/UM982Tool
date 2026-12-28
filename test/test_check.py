@@ -10,8 +10,10 @@ import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / 'tools'))
+sys.path[:0] = [str(ROOT), str(ROOT / 'tools')]
 import check  # noqa: E402
+
+from test.needs import ABSENT, WINDOWS  # noqa: E402
 
 NODE_OK = "require('node:test')('a', () => {});\n"
 NODE_BAD = "require('node:test')('壊れた試験', () => { throw new Error('理由 50%'); });\n"
@@ -60,7 +62,7 @@ EVERYTHING = {
     'test/contract/test_b.py': PY_OK,
     'test/host/test_a.cpp': CPP_OK,
     'test/host/server.cpp': CPP_OK,
-    'test/e2e/a.js': "process.exit(require('fs').existsSync('build/host/server') ? 0 : 1);\n",
+    'test/e2e/a.js': f"process.exit(require('fs').existsSync('build/host/server{'.exe' if WINDOWS else ''}') ? 0 : 1);\n",
     'test/e2e/b.py': 'pass\n',
     'tools/shots.py': shots({'a': PICTURE, 'b': PICTURE}),
 }
@@ -154,21 +156,26 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn('error:', out)
 
-    @unittest.skipIf(os.name == 'nt', '偽のコンパイラはシェルの台本')
     def test_compile_does_not_touch_the_old_program(self):
         """作っている途中のものが，動かしているほかの試験から見えると，「Text file busy」で落ちる．"""
-        fake = self.root / 'fake'  # 最後の引数に書いてから，前に作ったものの中身を seen に写すコンパイラ
-        fake.write_text('#!/bin/sh\nfor out; do :; done\necho new > "$out"\ncat build/host/server > seen\nexit $FAIL\n', encoding='utf-8')
+        program = self.root / 'build/host' / ('server.exe' if WINDOWS else 'server')
+        script = self.root / 'fake.py'  # -o の次に書いてから，前に作ったものの中身を seen に写すコンパイラ
+        script.write_text(
+            'import os, sys, pathlib\npathlib.Path(sys.argv[sys.argv.index("-o") + 1]).write_text("new")\n'
+            f'pathlib.Path("seen").write_bytes(pathlib.Path({str(program)!r}).read_bytes())\nsys.exit(int(os.environ["FAIL"]))\n',
+            encoding='utf-8',
+        )
+        fake = self.root / ('fake.cmd' if WINDOWS else 'fake')
+        fake.write_text(f'@"{sys.executable}" "{script}" %*\n' if WINDOWS else f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n', encoding='utf-8')
         fake.chmod(0o755)
-        program = self.root / 'build/host/server'
         program.parent.mkdir(parents=True)
-        for fail, left in (('1', 'old\n'), ('0', 'new\n')):
-            program.write_text('old\n')
+        for fail, left in (('1', 'old'), ('0', 'new')):
+            program.write_text('old')
             os.utime(program, (0, 0))
             code, out = self.check({'test/host/server.cpp': CPP_OK}, '--only', '3', CXX=str(fake), FAIL=fail)
             self.assertEqual(code, int(fail), out)
-            self.assertEqual(((self.root / 'seen').read_text(), program.read_text()), ('old\n', left))
-            self.assertEqual([path.name for path in program.parent.iterdir()], ['server'])
+            self.assertEqual(((self.root / 'seen').read_text(), program.read_text()), ('old', left))
+            self.assertEqual([path.name for path in program.parent.iterdir()], [program.name])
 
     def test_same_name_in_two_folders_runs_once_each(self):
         tree = {'test/__init__.py': '', 'test/contract/__init__.py': '', 'test/test_a.py': PY_OK, 'test/contract/test_a.py': PY_OK}
@@ -193,6 +200,31 @@ class CheckTest(unittest.TestCase):
             code, out = self.check({}, '--only', number, '--final')
             self.assertEqual(code, 1, out)
             self.assertIn('が残っている', out)
+
+    def test_windows(self):
+        """--windows：画面の試験を除き，Windowsにない機能が要る試験のskipだけを認めて，一覧に出す．"""
+        lack = PY + (
+            f"    @unittest.skip('{check.ABSENT}pty')\n    def test_a(self): pass\n"
+            f"    @unittest.skip('{check.ABSENT}pty')\n    def test_b(self):\n        \"\"\"説明\"\"\"\n"
+            '    def test_c(self): pass\n'
+        )
+        tree = {'test/a.test.js': NODE_OK, 'test/ui/b.test.js': "require('./_page.js');\n", 'test/test_a.py': lack, 'test/e2e/b.py': 'raise SystemExit(1)\n'}
+        code, out = self.check(tree, '--windows', actions=True)
+        self.assertEqual(code, 0, out)
+        self.assertIn('画面の試験は除く：test/ui/b.test.js\n', out)
+        self.assertIn('2 Pythonの試験：合格（1本，試験 3件，', out)
+        self.assertIn(f'\n動かしていない試験 2件．{check.ABSENT}pty\n  test/test_a.T：test_a，test_b\n', out)
+        self.assertEqual(len([line for line in out.splitlines() if line.startswith('::notice title=') and '：合格' in line]), 2, out)
+        self.assertNotIn('通し試験', out)
+        code, out = self.check({'test/test_b.py': PY_LEFT}, '--windows')  # 理由のないskip
+        self.assertEqual(code, 1, out)
+        self.assertIn('skip 1，expectedFailure 1 が残っている', out)
+        code, out = self.check({'test/test_b.py': PY_OK}, '--only', '2', '--final')  # ふだんの判定では，認めない
+        self.assertEqual(code, 1, out)
+
+    def test_same_words(self):
+        self.assertEqual(ABSENT, check.ABSENT)
+        self.assertEqual(check.count_left("test_a (a.T.test_a) ... skipped 'x'\nOK (skipped=1)"), {'skip': 1})
 
     def test_annotation_only_in_actions(self):
         code, out = self.check({'test/a.test.js': NODE_BAD}, '--only', '1')

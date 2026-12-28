@@ -26,6 +26,8 @@ from caster import Caster, chunk, epoch, hang_up  # noqa: E402
 
 from app import ntrip  # noqa: E402
 from app.ntrip import Corr  # noqa: E402
+from test.needs import needs_pty  # noqa: E402
+from test.test_link import Windows  # noqa: E402
 
 GGA = b'$GNGGA,055234.00,4004.73879510,N,11614.19821957,E,1,28,0.7,61.8089,M,-8.4923,M,,*50'
 NO_FIX = b'$GNGGA,055234.00,,,,,0,00,99.99,,,,,,*7B'
@@ -972,7 +974,6 @@ class Table(Case):
         self.assertEqual([r['path'] for r in caster.requests], ['/TEST', '/'])
 
 
-@unittest.skipIf(os.name == 'nt', '擬似端末はLinuxだけ')
 class SecondSerial(Case):
     """2台目のシリアル．擬似端末を，名前を固定したリンクで開く（抜き差しで番号が変わるため）．"""
 
@@ -1000,6 +1001,7 @@ class SecondSerial(Case):
         self.addCleanup(unplug)
         return master, unplug
 
+    @needs_pty
     def test_unplug_and_plug(self):
         self.start(self.config_)
         state, _ = self.until(lambda s: s['state'] == 'lost')  # まだ挿していない
@@ -1023,6 +1025,7 @@ class SecondSerial(Case):
         self.corr.close()
         self.assertLess(time.monotonic() - started, 0.5)
 
+    @needs_pty
     def test_half_a_frame(self):
         master, _ = self.plug()
         self.start(self.config_)
@@ -1087,17 +1090,65 @@ class SecondSerial(Case):
             (ntrip.serial.SerialException(16, 'busy'), '使用中'),
             (ValueError('Not a valid baudrate'), 'COM5を開けません'),
         ):
-            self.assertIn(want, ntrip._port_error('COM5', error))
+            self.assertIn(want, ntrip.open_error('COM5', error))
         self.start({**self.config_, 'device': tempfile.gettempdir()})  # ポートではないもの
         state, _ = self.until(lambda s: s['error'])
         self.assertEqual(state['state'], 'lost')
 
 
-class File(Case):
+class SecondSerialOnWindows(Case):
+    """Windowsの読み方．本物のserialwin32.pyを，偽物のWindowsの関数の上で動かす（test/test_link.py）．"""
+
     def setUp(self):
         super().setUp()
+        self.win = Windows()
+        self.win.install(self)
+        self.config_ = {'kind': 'serial', 'device': 'COM5', 'baud': 115200}
+
+    def test_unplug_and_plug(self):
+        device = self.win.plug('COM5')
+        self.start(self.config_)
+        self.until(lambda s: s['state'] == 'open')
+        self.assertEqual({(dtr, rts) for _, dtr, rts in device.dcb}, {(0, 0)})  # ESP32の基板を再起動させない
+        for start in range(0, len(RTCM), 100):
+            self.win.send(device, RTCM[start : start + 100])
+            time.sleep(0.005)
+        state, copy = self.until(lambda s: s['sent'] == len(RTCM))
+        self.assertEqual((copy, self.written, state['error']), (RTCM, RTCM, ''))
+        self.win.unplug('COM5')  # 直後の1回は例外なしで空．次の1回で例外が出る
+        state, _ = self.until(lambda s: s['state'] == 'lost')
+        self.assertIn(state['error'], ('COM5が切れました．再接続待ち', 'COM5がありません'))
+        self.until(lambda s: s['error'] == 'COM5がありません')
+        self.assertTrue(device.ended)  # 閉じておかないと，挿し直したときに番号が変わる
+        device = self.win.plug('COM5')
+        self.until(lambda s: s['state'] == 'open')
+        self.win.send(device, REF)
+        self.until(lambda s: s['sent'] == len(RTCM) + len(REF))
+        started = time.monotonic()
+        self.corr.close()
+        self.assertLess(time.monotonic() - started, 0.5)
+        self.assertTrue(device.ended)
+
+    def test_reasons(self):
+        """31番もPythonではPermissionErrorになる．使用中とは言わない．基板のポートと同じ文にする．"""
+        device = self.win.plug('COM5')
+        for code, error in (
+            (5, 'COM5を開けません．ほかのソフトが使用中'), (32, 'COM5を開けません．ほかのソフトが使用中'), (2, 'COM5がありません'),
+            (433, 'COM5がありません'), (1167, 'COM5がありません'), (31, 'COM5を開けません．ケーブル，ドライバー'), (121, 'COM5を開けません．ケーブル，ドライバー'),
+        ):  # fmt: skip
+            device.busy = code
+            self.start(self.config_)
+            self.assertEqual(self.until(lambda s: s['error'])[0]['error'], error, code)
+        device.busy, device.speeds = 0, {9600}
+        self.start(self.config_)
+        self.assertEqual(self.until(lambda s: s['error'])[0]['error'], 'COM5を開けません．この通信速度に非対応')
+
+
+class File(Case):
+    def setUp(self):
         folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
+        self.addCleanup(folder.cleanup)  # 流しているファイルを閉じたあとに消す．Windowsでは，開いているファイルを消せない
+        super().setUp()
         self.path = Path(folder.name) / '基準局 1.rtcm3'
 
     def file(self, data, rate=1e6, loop=False):
