@@ -18,7 +18,7 @@
 | もの | 今 |
 |---|---|
 | コード | ブランチ`v1`．`main`へのPRは[#4](https://github.com/wasa-birdman-43rd/UM982Tool/pull/4)．まだ入れていないので，**`main`は古い試作のまま** |
-| exe | GitHub Actionsの成果物．試験と組み立ての4つの仕事（linux，windows，esp，package）は，コミット`ef992da`で全部成功した（実行52302592666）．そのあとの直しの結果は，PR #4のチェックで見る．受け取り方は[README](../README.md#1-受け取る)．リリースは，1つも作っていない．下書きを作るジョブはあるが，`main`に入るまで動かせず，1度も動かしていない．出し方は[第6節](#6-リリースを出す) |
+| exe | GitHub Actionsの成果物．試験と組み立ての4つの仕事（linux，windows，esp，package）は，コミット`cab41fe`で全部成功した（実行52392266311）．そのあとは，資料だけを直した．受け取り方は[README](../README.md#1-受け取る)．リリースは，1つも作っていない．下書きを作るジョブはあるが，`main`に入るまで動かせず，1度も動かしていない．出し方は[第6節](#6-リリースを出す) |
 | 確かめた範囲 | 偽データだけ（デモ，擬似UM982，試験用の配信局）．LinuxとActionsのWindows Server 2025の自動試験 |
 | 実機，本物のCOMポート，本物の配信局，Windows 10と11のPC，ESPの基板 | **1つも確かめていない** |
 | README，使い方，この文書 | 別の担当が，擬似UM982とデモで手順を試しながら読み，指摘を直した．最後の直しは，直した担当が手順を通しただけで，別の担当は読んでいない．班員が読んで使ったことは，まだない |
@@ -306,12 +306,12 @@ docs/OPEN.md の段階5の表の「枠の置き場所」は，今のままでよ
 はじめの1回だけです．
 
 1. [PR #4](https://github.com/wasa-birdman-43rd/UM982Tool/pull/4)を開く．「Ready for review」のボタンがあれば，押して下書きから外す．
-2. 下の方の「checks」が全部緑であることを見る．
+2. 「Commits」の一覧で，`cab41fe`に緑のチェックが付いていることを見る．そのあとのコミットは，資料だけなので試験を動かしておらず，印は付かない．試験は，次の6.2でもう1度，全部動く．
 3. 「Merge pull request」，「Confirm merge」の順に押す．
 
 ### 6.2 下書きを作る
 
-はじめに，成果物の置き場所を空けておくと安心です（[OPEN.md](OPEN.md#段階7)の「Actionsの成果物の置き場所」）．
+はじめに，成果物の置き場所を空けます．今は497 MBで，下書きを1回作ると約40 MB増えます．上限が500 MBなら，そのままでは途中で落ちます（[OPEN.md](OPEN.md#段階7)の「Actionsの成果物の置き場所」）．[`check`の実行の一覧](https://github.com/wasa-birdman-43rd/UM982Tool/actions/workflows/check.yml)で，一番上の成功した実行は残し，古い実行を4つほど開いて，下の「Artifacts」のごみ箱の印を押すと，約100 MB空きます．
 
 1. [`release`の実行の一覧](https://github.com/wasa-birdman-43rd/UM982Tool/actions/workflows/release.yml)を開き，「Run workflow」を押す．
 2. ブランチは`main`のまま，番号の欄に`v1.0.0-rc.1`と半角で入れ，緑の「Run workflow」を押す．
