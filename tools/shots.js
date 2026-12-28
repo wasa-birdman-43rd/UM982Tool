@@ -1,7 +1,7 @@
 /* 画面の撮影．python tools/shots.py から呼ぶ．撮るものは，下の SHOTS の表に1行ずつ書く．
 
-     node tools/shots.js 置き場所 名前,…    名前のものだけを撮る
-     node tools/shots.js --list             表を「名前 幅 高さ readme」で出す（readme でなければ -）
+     node tools/shots.js 置き場所 名前,… [細かさ]   名前のものだけを撮る．細かさが2なら，同じ画面を，縦横2倍の画素で撮る
+     node tools/shots.js --list                     表を「名前 幅 高さ readme」で出す（readme でなければ -）
 
    1つの状態の流れ：STATES の状態にする → 受信機の時計を止める → 表の行ごとに，前に出したものを消す，大きさを変える，act，偽の値の表示を確かめる，撮る
    state が同じ行は，1つの画面を使い，表の順に撮る．1行足しても，1秒ほどしか延びない．
@@ -23,17 +23,36 @@ const TIMES = 8;
 const PORT = 'COM3', NAME = 'USB-SERIAL CH340';
 const AT_ONCE = 5; // 同時に動かす状態の数
 
+/* ---- README の番号 ----
+   番号は，この並びの1から．README.md の「画面の見方」の表は，これと同じ番号と名前にする（test/readme.test.js が比べる）
+   [場所, 名前, x, y]   名前は，枠の見出しと同じ．x と y は，場所の左上から番号の左上まで[px]．字も値もない所を選ぶ
+   番号は撮るときだけ重ねる．本体の画面（web/）には入れない．スマホの幅（約390 px）に縮めても読める大きさにする */
+const MARKS = [
+  ['#tb', 'ツールバー', 800, -4],
+  ['#p-message', 'メッセージ', 75, 2],
+  ['#p-diag', '診断', 170, 2],
+  ['#p-level', '衛星レベル', 75, 2],
+  ['#p-series', '時系列', 75, 2],
+  ['#p-console', 'コンソール', 75, -17],
+  ['#p-heading', '方位', 45, 2],
+  ['#p-sky', '衛星配置', 75, 2],
+  ['#p-nav', '測位', 95, 2],
+  ['#sb', 'ステータスバー', 620, -14],
+];
+
 /* ---- 撮るものの表 ----
    name    ファイルの名前（.png が付く）
    what    写っているはずのもの
    state   STATES の名前
    size    窓の大きさ．省くと1440×860．scale はWindowsの表示倍率にあたる
    act     (p, ui) 撮る前の操作．p は Playwright の Page．ヘルプ，メニュー，確認，使い方，一時停止は，次の行の前に戻る
-   readme  真なら，python tools/shots.py --readme で docs/images/ にも撮る */
+   marks   重ねる番号の表
+   readme  真なら，python tools/shots.py --readme で docs/images/ にも撮る．右下に「擬似UM982」と出ていなければ，撮らずに失敗する */
 const SIZES = [['1440', [1440, 860]], ['1366', [1366, 768]], ['1280', [1280, 720]], ['911', [911, 512]], ['1440x1.5', [1440, 860], 1.5]];
 const every = (state, what) => SIZES.map(([name, size, scale]) => ({ name: `${state}-${name}`, what: `${what}　${size.join('×')}${scale ? `の${scale}倍` : ''}`, state, size, scale, readme: state === 'std' && name === '1440' }));
 const SHOTS = [
   ...every('std', '標準．正常'),
+  { name: 'std-marks', what: '標準．枠の番号つき', state: 'std', marks: MARKS, readme: true },
   { name: 'state-pause', what: '一時停止', state: 'std', act: (p) => p.keyboard.press('Space') },
   { name: 'help-series', what: '時系列の縦線と，その時刻の値', state: 'std', act: (p) => hover(p, '#p-series canvas', { x: 260, y: 120 }) },
   { name: 'help-menu', what: '受信機のメニューと，基板に保存のヘルプ', state: 'std', act: (p) => help(p, '受信機', '基板に保存') },
@@ -222,12 +241,42 @@ async function hold(ui, read, want) {
 }
 
 /* ---- 撮る ---- */
-/* 偽の値だと分かる表示が，全部見えているか．見えていなければ，その理由 */
-const hidden = () => {
+/* 画面の中で動く．番号を重ねる．plain は，重ねる前の画像．返すのは，番号の場所の，合わないところ（空なら合格） */
+async function mark([marks, plain]) {
+  const layer = document.createElement('div'), boxes = [], bad = [];
+  layer.id = 'marks';
+  layer.style.cssText = 'position:fixed;inset:0;z-index:50;pointer-events:none';
+  document.body.append(layer);
+  const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${plain}`)).blob()), k = image.width / innerWidth;
+  const g = new OffscreenCanvas(image.width, image.height).getContext('2d');
+  g.drawImage(image, 0, 0);
+  for (const [i, [at, name, x, y]] of marks.entries()) {
+    const a = document.querySelector(at).getBoundingClientRect(), title = document.querySelector(`${at} > h2 > span`), n = document.createElement('b');
+    n.className = '番号';
+    n.textContent = i + 1;
+    n.style.cssText = `position:absolute;left:${a.left + x}px;top:${a.top + y}px;min-width:36px;height:36px;padding:0 5px;background:#000;border:1px solid #fff;color:#fff;font:700 30px/33px sans-serif;text-align:center`;
+    layer.append(n);
+    const b = n.getBoundingClientRect(), side = (p, q, r, s) => Math.max(0, Math.min(q, s) - Math.max(p, r)), over = (c) => side(b.left, b.right, c.left, c.right) * side(b.top, b.bottom, c.top, c.bottom);
+    if (title && title.textContent !== name) bad.push(`${i + 1}：画面の見出しは「${title.textContent}」，番号の表は「${name}」`);
+    if (b.left < 0 || b.top < 0 || b.right > innerWidth || b.bottom > innerHeight) bad.push(`${i + 1}：画面からはみ出している`);
+    if (over(a) < b.width * b.height / 2) bad.push(`${i + 1}：半分より多くが，${name}の外にある`);
+    if (boxes.some((c) => over(c))) bad.push(`${i + 1}：ほかの番号と重なっている`);
+    boxes.push(b);
+    // 地と線（一番濃い線で #a8a8a8）より濃い画素があれば，字か値か図を隠している
+    const { data } = g.getImageData(Math.floor(b.left * k), Math.floor(b.top * k), Math.ceil(b.width * k), Math.ceil(b.height * k));
+    let dark = 0;
+    for (let j = 0; j < data.length; j += 4) if (Math.min(data[j], data[j + 1], data[j + 2]) < 0xa0) dark++;
+    if (dark) bad.push(`${i + 1}：下の字か値を隠している（${dark}画素）`);
+  }
+  return bad;
+}
+/* 偽の値だと分かる表示が，全部見えているか．見えていなければ，その理由．README の画像では，右下の「擬似UM982」だけを認める */
+const hidden = (readme) => {
   const n = document.getElementById('fake'), a = n.getBoundingClientRect();
-  if (!/擬似UM982|偽データ/.test(n.textContent)) return `表示が「${n.textContent}」`;
+  if (!/擬似UM982|偽データ/.test(n.textContent) || (readme && n.textContent !== '擬似UM982')) return `表示が「${n.textContent}」`;
   if (!a.width || a.left < 0 || a.top < 0 || a.right > innerWidth || a.bottom > innerHeight || n.scrollWidth > n.clientWidth) return '画面からはみ出している';
-  for (const q of document.querySelectorAll('#tip, .pop, #ask > div')) {
+  if (readme && (a.right < innerWidth - 20 || a.bottom < innerHeight - 5)) return '右下にない';
+  for (const q of document.querySelectorAll('#tip, .pop, #ask > div, #marks > *')) {
     const b = q.getBoundingClientRect();
     if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) return `${q.id || q.className || 'ask'}に隠れている`;
   }
@@ -238,22 +287,24 @@ async function clear(p) {
   await p.evaluate(() => { // 最後のマウスの動き．ヘルプが消えたときに，理由を見る
     if (!window.pointed) for (const type of ['pointermove', 'pointerleave', 'pointerdown', 'wheel', 'focusin', 'keydown']) document.documentElement.addEventListener(type, (e) => { (window.pointed ||= []).push([Math.round(performance.now()), type, e.clientX, e.clientY]); }, { capture: true, passive: true });
     window.pointed = [];
+    document.getElementById('marks')?.remove();
   });
   await p.mouse.move(800, 5); // メニューの右の，何もないところ
   for (let i = 0; i < 5 && await p.locator('.pop, #ask, #p-manual:not([hidden])').count(); i++) await p.keyboard.press('Escape');
   await p.evaluate(() => { document.activeElement.blur(); if (APP.frozen) APP.act('pause'); });
 }
 /* 今の状態で，表の行を順に撮る．ui.session は，CDPを直接使う口．返すのは，ヘルプを出し直した回数 */
-async function take(ui, rows, folder) {
-  const p = ui.page;
+async function take(ui, rows, folder, fine = 1) {
+  const p = ui.page, photo = async () => (await ui.session.send('Page.captureScreenshot', { format: 'png' })).data; // p.screenshot() は，あとから変えた表示倍率を使わない
   let again = 0;
   for (const row of rows) try {
     await clear(p);
-    await resize(p, ui.session, row.size || [1440, 860], row.scale);
+    await resize(p, ui.session, row.size || [1440, 860], (row.scale || 1) * fine);
     if (row.act) again += await row.act(p, ui) || 0;
     await drawn(p);
-    A.equal(await p.evaluate(hidden), '', '偽の値だと分かる表示');
-    const { data } = await ui.session.send('Page.captureScreenshot', { format: 'png' }); // p.screenshot() は，あとから変えた表示倍率を使わない
+    if (row.marks) A.deepEqual(await p.evaluate(mark, [row.marks, await photo()]), [], '番号の場所');
+    A.equal(await p.evaluate(hidden, row.readme), '', '偽の値だと分かる表示');
+    const data = await photo();
     if (/^(look-)?help-/.test(row.name)) A.ok(await p.locator('#tip').isVisible(), `撮る前に，ヘルプが消えた．${JSON.stringify(await p.evaluate(() => window.pointed.slice(-8)))}`);
     fs.writeFileSync(path.join(folder, `${row.name}.png`), data, 'base64');
     A.deepEqual(ui.errors, [], '画面の中の例外');
@@ -262,12 +313,12 @@ async function take(ui, rows, folder) {
   return again;
 }
 /* 1つの状態と，その行を全部 */
-async function shoot(state, rows, folder) {
+async function shoot(state, rows, folder, fine) {
   const { layout = 'std', open: start = () => Ui.open({ settings: { version: 1, base: 0.5, layout } }), reach } = STATES[state], ui = await start();
   try {
     await reach(ui);
     ui.session = await ui.page.context().newCDPSession(ui.page);
-    await take(ui, rows, folder);
+    await take(ui, rows, folder, fine);
     A.equal(ui.stderr || '', '', '台のエラー出力');
   } catch (error) {
     const now = error.row || state;
@@ -277,7 +328,7 @@ async function shoot(state, rows, folder) {
   } finally { await ui.close(); }
 }
 
-async function main([folder, only]) {
+async function main([folder, only, fine = 1]) {
   if (folder === '--list') {
     for (const { name, size = [1440, 860], scale = 1, readme } of SHOTS) console.log(name, size[0] * scale, size[1] * scale, readme ? 'readme' : '-');
     return;
@@ -285,8 +336,8 @@ async function main([folder, only]) {
   const names = only.split(','), states = Object.keys(STATES).map((s) => [s, SHOTS.filter((x) => x.state === s && names.includes(x.name))]).filter(([, rows]) => rows.length);
   let failed = 0;
   await Promise.all(Array.from({ length: AT_ONCE }, async () => {
-    for (let next; (next = states.shift());) await shoot(...next, folder).catch((e) => { failed++; console.error(e.stack); });
+    for (let next; (next = states.shift());) await shoot(...next, folder, +fine).catch((e) => { failed++; console.error(e.stack); });
   }));
   process.exit(failed ? 1 : 0); // 開いたままのブラウザも，ここで終わる
 }
-if (require.main === module) main(process.argv.slice(2)); else module.exports = { SHOTS, STATES, take }; // Windowsの exe の撮影（test/windows/look.js）も使う
+if (require.main === module) main(process.argv.slice(2)); else module.exports = { SHOTS, STATES, MARKS, take }; // Windowsの exe の撮影（test/windows/look.js）も使う
