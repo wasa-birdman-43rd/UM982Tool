@@ -72,4 +72,4 @@ async function pixels(page, png) {
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-module.exports = { open, sleep, pixels, MOCK };
+module.exports = { open, sleep, pixels, HAND, MOCK };

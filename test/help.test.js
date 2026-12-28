@@ -4,6 +4,7 @@ const A = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { open } = require('./ui/_page.js');
+const { ruler, manual } = require('./ui/_look.js');
 const HELP = require('../web/help.js');
 const UM = require('../web/core.js');
 
@@ -37,8 +38,6 @@ const GUIDES = [
 ];
 
 /* ---- 画面 ---- */
-/* 500 msの待ちだけを飛ばす．ほかの待ちはそのまま */
-const QUICK = () => { const real = window.setTimeout; window.setTimeout = (f, ms, ...a) => { if (ms !== 500 || !window.quick) return real(f, ms, ...a); f(...a); return 0; }; };
 const REF = 'D300133ED7D30202980EDEEF34B4BD62AC0941986F33360B98'; // RTCM 1005（test/rtcm.test.js）
 const BOOT = `
 window.nums = new Set(); window.charts = new Map(); window.quick = false;
@@ -71,7 +70,7 @@ const LAYOUTS = ['std', 'head', 'corr', 'conf'];
 let ui, p, seen;
 const ev = (f, a) => p.evaluate(f, a);
 const drawn = () => ev(() => new Promise((r) => { requestAnimationFrame(() => setTimeout(r, 120)); })); // 描画の1回ぶん
-before(async () => { ui = await open({ size: [1366, 768], init: QUICK, boot: BOOT }); p = ui.page; await p.waitForFunction(() => window.done); });
+before(async () => { ui = await open({ size: [1366, 768], boot: BOOT }); p = ui.page; await p.waitForFunction(() => window.done); await p.evaluate(ruler); });
 after(() => ui.close());
 
 /* 下に開いた一覧の番号．行の数だけ返す */
@@ -341,39 +340,11 @@ test('目安は，出典の表にあるものだけ', () => {
 });
 
 /* ---- 大きさ ---- */
-/* 全部の文を，窓の四隅と中央の小さい項目に出して測る */
-const measure = () => {
-  window.quick = true;
-  const spot = document.createElement('div'), out = [], move = (n, x, y) => n.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: x, clientY: y }));
-  document.body.append(spot);
-  const [W, H] = [innerWidth, innerHeight], w = 40, h = 17;
-  for (const id of Object.keys(HELP).filter((k) => !HELP[k].text)) for (const [x, y] of [[0, 0], [W - w, 0], [0, H - h], [W - w, H - h], [W / 2, H / 2]]) {
-    spot.style.cssText = `position:fixed;z-index:9;left:${x}px;top:${y}px;width:${w}px;height:${h}px`;
-    move(document.body, 1, 1);
-    delete spot.dataset.help;
-    if (document.querySelector('#tip')) out.push(`${id}：前のヒントが残っている`);
-    spot.dataset.help = id;
-    move(spot, x + 2, y + 2);
-    const tip = document.querySelector('#tip');
-    if (!tip) { out.push(`${id}：出ない`); continue; }
-    const r = tip.getBoundingClientRect(), [b, ...rest] = tip.children, c = getComputedStyle(b), line = parseFloat(getComputedStyle(tip).lineHeight);
-    const lines = (b.clientHeight - parseFloat(c.paddingTop) - parseFloat(c.paddingBottom) + rest.reduce((s, n) => s + n.getBoundingClientRect().height, 0)) / line;
-    if (b.textContent !== HELP[id].title.replaceAll('`', '')) out.push(`${id}：違う文 ${b.textContent}`);
-    if (r.width > 300) out.push(`${id}：幅 ${r.width}`);
-    if (lines > 7.01 || r.height > 7 * line + 20) out.push(`${id}：${lines.toFixed(1)}行 ${r.height}px`);
-    if ([tip, ...tip.querySelectorAll('*')].some((n) => n.scrollWidth > n.clientWidth && n.clientWidth)) out.push(`${id}：横にはみ出す`);
-    if (r.left < 0 || r.top < 0 || r.right > W || r.bottom > H) out.push(`${id}：窓の外`);
-    if (r.left < x + w && r.right > x && r.top < y + h && r.bottom > y) out.push(`${id}：項目に重なる`);
-  }
-  spot.remove();
-  window.quick = false;
-  return out;
-};
 for (const [w, h] of [[1366, 768], [911, 512]]) test(`ヒントの大きさと場所：${w}×${h}`, async () => {
   await p.setViewportSize({ width: w, height: h });
   await ev(() => { const s = document.activeElement; if (s) s.blur(); });
   await drawn();
-  A.deepEqual(await ev(measure), []);
+  A.deepEqual(await ev(() => ruler.hints().bad), []);
 });
 test('ヒントの場所：実際の項目', async () => {
   await p.setViewportSize({ width: 1366, height: 768 });
@@ -411,10 +382,7 @@ test('ヒントの場所：実際の項目', async () => {
 test('使い方：章と項目が並び，字が切れない', async () => {
   for (const [w, h] of [[911, 512], [1366, 768]]) {
     await p.setViewportSize({ width: w, height: h });
-    await ev(() => APP.act('manual'));
-    await drawn();
-    const r = await ev(() => ({ nav: [...document.querySelectorAll('#p-manual nav div')].map((n) => n.textContent), rows: document.querySelectorAll('#pages tr:has(td)').length,
-      cut: [...document.querySelectorAll('#p-manual nav div, #pages, #pages p, #pages td, #pages th')].filter((n) => n.scrollWidth > n.clientWidth).map((n) => n.textContent.slice(0, 40)) }));
+    const r = await manual(p);
     A.deepEqual(r.nav.slice(0, CHAPTERS.length), CHAPTERS.map((id) => HELP[id].title));
     A.equal(r.nav.length, CHAPTERS.length + 3 + PANES.length);
     A.equal(r.rows, ITEMS.length);

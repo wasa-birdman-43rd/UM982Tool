@@ -17,6 +17,7 @@ const { isDeepStrictEqual } = require('node:util');
 const { Ui, sleep } = require('../test/e2e/_kit.js');
 const { fill, to, line, stages, flow } = require('../test/e2e/_corr.js');
 const { open, MOCK } = require('../test/ui/_page.js');
+const { resize, drawn } = require('../test/ui/_look.js');
 
 const TIMES = 8;
 const PORT = 'COM3', NAME = 'USB-SERIAL CH340';
@@ -60,10 +61,15 @@ const SHOTS = [
 ];
 
 /* ---- 表の act ---- */
-async function hover(p, selector, position) {
-  await p.hover(selector, { position });
-  await p.locator('#tip').waitFor();
+/* ヘルプを出す．窓のある画面（exe）では，ほかの窓が上に開いただけで，本物のカーソルが離れた知らせがページに届き，ヘルプが消える．そのときはやり直す */
+async function hint(p, node) {
+  for (let left = 3; ; left--) {
+    await node.hover();
+    try { return await p.locator('#tip').waitFor({ timeout: 2500 }); } catch (e) { if (!left) throw e; }
+    await p.mouse.move(800, 5);
+  }
 }
+const hover = (p, selector, position) => hint(p, { hover: () => p.hover(selector, { position }) });
 async function menu(p, bar, name) {
   await p.locator('#menu > span', { hasText: bar }).click();
   const item = p.locator('.pop [role^=menuitem]', { has: p.getByText(name, { exact: true }) });
@@ -71,8 +77,7 @@ async function menu(p, bar, name) {
   return item;
 }
 async function help(p, bar, name) {
-  await (await menu(p, bar, name)).hover();
-  await p.locator('#tip').waitFor();
+  await hint(p, await menu(p, bar, name));
 }
 async function ask(p, name) { // 出すだけ．命令は，確認で「はい」にあたる方を押すまで送られない
   await (await menu(p, '受信機', name)).click();
@@ -218,18 +223,6 @@ async function hold(ui, read, want) {
 }
 
 /* ---- 撮る ---- */
-async function resize(ui, { size = [1440, 860], scale = 1 }) {
-  const p = ui.page;
-  ui.cdp ||= await p.context().newCDPSession(p);
-  await p.setViewportSize({ width: size[0], height: size[1] });
-  await ui.cdp.send('Emulation.setDeviceMetricsOverride', { width: size[0], height: size[1], deviceScaleFactor: scale, mobile: false });
-  await p.waitForFunction(([w, h, s]) => innerWidth === w && innerHeight === h && devicePixelRatio === s, [...size, scale]);
-}
-/* 図が今の大きさで描き直されるまで */
-async function drawn(p) {
-  await sleep(250); // 描くのは0.1秒ごと
-  await p.waitForFunction(() => [...document.querySelectorAll('canvas')].every((c) => !c.clientWidth || c.width === Math.round(c.clientWidth * devicePixelRatio)));
-}
 /* 偽の値だと分かる表示が，全部見えているか．見えていなければ，その理由 */
 const hidden = () => {
   const n = document.getElementById('fake'), a = n.getBoundingClientRect();
@@ -247,26 +240,32 @@ async function clear(p) {
   for (let i = 0; i < 5 && await p.locator('.pop, #ask, #p-manual:not([hidden])').count(); i++) await p.keyboard.press('Escape');
   await p.evaluate(() => { document.activeElement.blur(); if (APP.frozen) APP.act('pause'); });
 }
+/* 今の状態で，表の行を順に撮る．ui.session は，CDPを直接使う口 */
+async function take(ui, rows, folder) {
+  const p = ui.page;
+  for (const row of rows) try {
+    await clear(p);
+    await resize(p, ui.session, row.size || [1440, 860], row.scale);
+    if (row.act) await row.act(p, ui);
+    await drawn(p);
+    A.equal(await p.evaluate(hidden), '', '偽の値だと分かる表示');
+    const { data } = await ui.session.send('Page.captureScreenshot', { format: 'png' }); // p.screenshot() は，あとから変えた表示倍率を使わない
+    if (/^(look-)?help-/.test(row.name)) A.ok(await p.locator('#tip').isVisible(), '撮る前に，ヘルプが消えた');
+    fs.writeFileSync(path.join(folder, `${row.name}.png`), data, 'base64');
+    A.deepEqual(ui.errors, [], '画面の中の例外');
+    console.log(`${row.name}　${row.what}`);
+  } catch (error) { throw Object.assign(error, { row: row.name }); }
+}
 /* 1つの状態と，その行を全部 */
 async function shoot(state, rows, folder) {
-  const { layout = 'std', open: start = () => Ui.open({ settings: { version: 1, base: 0.5, layout } }), reach } = STATES[state], ui = await start(), p = ui.page;
-  let now = state;
+  const { layout = 'std', open: start = () => Ui.open({ settings: { version: 1, base: 0.5, layout } }), reach } = STATES[state], ui = await start();
   try {
     await reach(ui);
-    for (const row of rows) {
-      now = row.name;
-      await clear(p);
-      await resize(ui, row);
-      if (row.act) await row.act(p, ui);
-      await drawn(p);
-      A.equal(await p.evaluate(hidden), '', '偽の値だと分かる表示');
-      const { data } = await ui.cdp.send('Page.captureScreenshot', { format: 'png' }); // p.screenshot() は，あとから変えた表示倍率を使わない
-      fs.writeFileSync(path.join(folder, `${row.name}.png`), data, 'base64');
-      A.deepEqual(ui.errors, [], '画面の中の例外');
-      console.log(`${row.name}　${row.what}`);
-    }
+    ui.session = await ui.page.context().newCDPSession(ui.page);
+    await take(ui, rows, folder);
     A.equal(ui.stderr || '', '', '台のエラー出力');
   } catch (error) {
+    const now = error.row || state;
     error.message = `${now}：${error.message}`;
     if (ui.leave) await ui.leave(path.join(folder, `failed-${now}`), error);
     throw error;
@@ -285,4 +284,4 @@ async function main([folder, only]) {
   }));
   process.exit(failed ? 1 : 0); // 開いたままのブラウザも，ここで終わる
 }
-main(process.argv.slice(2));
+if (require.main === module) main(process.argv.slice(2)); else module.exports = { SHOTS, STATES, take }; // Windowsの exe の撮影（test/windows/look.js）も使う

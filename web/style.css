@@ -259,6 +259,10 @@ td.in>div{display:flex}
   #config .new{width:128px}
   #cmds .new{width:163px}
   #config td .mono{display:none}
+  /* 一番長い「基準局（60秒の平均）」だけ，入らないので2行にする．行の高さが変わるのも，その行だけ */
+  #config td:nth-child(2),#config .pick{white-space:normal;word-break:auto-phrase;line-height:16px}
+  #config .pick{height:auto;min-height:18px}
+  #config .pick::after{top:calc(50% - 2px)}
   #fields th:nth-child(1){width:36px}#fields th:nth-child(2){width:120px}#fields th:nth-child(3){width:112px}
 }
 @container (max-width:303px){
