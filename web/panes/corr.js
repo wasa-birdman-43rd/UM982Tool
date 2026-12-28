@@ -18,10 +18,10 @@ const STATE = { closed: '未接続', connecting: '接続中', open: '受信中',
 const STAGES = [['caster', '配信局', 'B/s'], ['pc', 'PC', '枠'], ['um982', 'UM982', 'B'], ['fix', '解', '機']];
 const LIST = [['mount', 'マウントポイント', '', 112], ['dist', '距離 [km]', 'r', 68], ['format', '形式', '', 76], ['nav', '衛星系', '', 150], ['name', '名前', '', null]]; // 狭い枠では，1つの基準局を2行に書く（style.css）
 const LATE = ['host', 'user']; // 欄を離れたときに保存する．「パスワード@アドレス」と打つ途中の文字を残さないため
-const WHOLE = 1029; // バイト．RTCMの枠の最大．これを超えて届いても枠が1つも読めなければ，RTCMではない
 const set = { ...START }, inputs = {}, lines = {}, stages = {};
 let body, table, error, away, caption, roll, box, open, listing, password = '', found = null, fetching = false, picked = [], measured = 0;
 
+APP.set.corr = { ...START, ...APP.set.corr }; // 読む前から，初期値を入れておく．変えていない欄が，変えたものとして保存されないように
 const face = (id, options) => (options.find(([v]) => v === set[id]) || [0, String(set[id])])[1];
 /* 接続に渡す設定．足りない欄があれば，その番号を返す */
 function lack() {
@@ -118,7 +118,7 @@ function measure(g) {
 }
 
 /* ---- 表示 ---- */
-/* 配信局の行の状態．つながっていても，データが来ていなければ「受信中」とは書かない（直近5秒の速さが0．ntrip.py の rate）．
+/* 配信局の行の状態．gは，基板から届いている位置．つながっていても，データが来ていなければ「受信中」とは書かない（直近5秒の速さが0．ntrip.py の rate）．
    基準点を作る配信局は，位置を1つ受け取るまで流さない．送る設定なのに，まだ測位していないあいだは「位置待ち」 */
 function source(corr, g) {
   if (corr.state !== 'open' || corr.rate) return STATE[corr.state] || '—';
@@ -178,11 +178,11 @@ APP.pane({
     APP.on('corr', (what) => { if (what === 'setup') focus('kind'); else if (what === 'lack') missing(); else if (what === 'list') fetchList(); else update(); });
   },
   draw(rx, t) {
-    const { corrAt: corr, mon, tc } = APP, g = rx.fresh(rx.gga, t), nothing = !mon.frames && !mon.bad, rest = corr.state === 'open' && corr.rate ? '' : 'O'; // 今は流れていないところは灰色
+    const { corrAt: corr, mon, tc } = APP, board = APP.link.kind === 'serial', g = board || corr.state === 'closed' ? rx.fresh(rx.gga, t) : null, nothing = !mon.frames && !mon.bad, rest = corr.state === 'open' && corr.rate ? '' : 'O'; // 今は流れていないところは灰色．ログやデモの位置は配信局へ行かず，その解に，今つないでいる補正データは効いていない
     stage('caster', source(corr, g), corr.state === 'closed' ? null : num(corr.rate, 0), corr.age, corr.state === 'lost' ? 'B' : corr.state === 'closed' ? 'O' : '');
-    const other = nothing && !rest && mon.bytes > WHOLE; // 通信速度の間違い，RTCMではない形式
+    const other = corr.state === 'open' && corr.rtcm === false; // 通信速度の間違い，RTCMではない形式
     stage('pc', other ? 'RTCMなし' : nothing ? '—' : mon.bad ? `CRCエラー ${mon.bad}` : '正常', nothing ? null : mon.frames, mon.last == null ? null : (tc - mon.last) / 1000, other || mon.bad ? 'W' : rest);
-    const stuck = !!corr.error && corr.state === 'open';
+    const stuck = !!corr.error && corr.state === 'open' && !other; // 送るものがないときは，基板のせいではない
     stage('um982', stuck ? '送れない' : corr.state === 'open' && corr.sent ? '送信中' : '—', corr.sent || null, corr.sent_age, stuck ? 'B' : rest);
     stage('fix', g ? UM.QUAL[g.q] || '—' : '—', g && g.n, g && g.age, g ? '' : 'O');
     const far = g ? RTCM.distance(mon.station, g.lat, g.lon) : null;

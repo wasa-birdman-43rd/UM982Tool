@@ -11,7 +11,7 @@ const at = (e, n, alt = 100, q = 1, t = 0) => ({ t, lat: 35 + n * N1, lon: 136 +
 test('形：0点のとき', () => {
   A.deepEqual([S.mean([]), S.sd([1]), S.circMean([]), S.circSd([1]), S.percentile([], 50), S.scatter([]), S.avgPos([])], [null, null, null, null, null, null, null]);
   const r = new S.Static().result(0);
-  A.deepEqual(Object.keys(r).sort(), ['dur', 'items', 'lat', 'lon', 'on']);
+  A.deepEqual(Object.keys(r).sort(), ['dur', 'items', 'lat', 'lon', 'on', 'q']);
   A.deepEqual([r.on, r.dur, r.lat, r.lon], [false, 0, null, null]);
   A.deepEqual(r.items.map((x) => [x.key, x.label, x.unit]), [['hdg', '方位', '°'], ['pitch', 'ピッチ', '°'], ['len', '基線長', 'm'], ['e', '東西', 'm'], ['n', '南北', 'm'], ['u', '高さ', 'm']]);
   for (const x of r.items) A.deepEqual([x.n, x.mean, x.sd, x.max, x.miss], [0, null, null, null, 0]);

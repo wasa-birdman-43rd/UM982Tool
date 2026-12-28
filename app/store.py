@@ -123,6 +123,24 @@ def _user(value):
     return '' if isinstance(value, str) and ':' in value else _clean(value)
 
 
+PARTS = ('layouts', 'corr')  # 中の欄ごとに比べるもの．ほか（portなど）は，ひとまとまり
+NONE = object()
+
+
+def _add(before, now, file, top=True):
+    """fileの中身に，beforeからnowまでに変わった欄だけを重ねたもの．並びはnowのまま．"""
+    result = {}
+    for key in {**now, **file}:
+        old, new, there = (x.get(key, NONE) for x in (before, now, file))
+        if top and key in PARTS and all(isinstance(x, dict) for x in (old, new, there)):
+            value = _add(old, new, there, False)
+        else:
+            value = new if new != old or (top and there is NONE) else there
+        if value is not NONE:
+            result[key] = value
+    return result
+
+
 def _patient(work, errors=PermissionError):
     """断られたら，少し待ってやり直す．ファイルやフォルダがないときは，待たない．"""
     for left in reversed(range(TRIES)):
@@ -132,6 +150,15 @@ def _patient(work, errors=PermissionError):
             if not left or isinstance(error, (FileNotFoundError, NotADirectoryError)):
                 raise
             time.sleep(PAUSE)
+
+
+def _parse(data):
+    """設定のファイルの中身．壊れていれば None．"""
+    try:
+        settings = json.loads(data.decode('utf-8-sig'))  # メモ帳で直すと，先頭にBOMが付くことがある
+    except (ValueError, RecursionError):
+        return None
+    return settings if isinstance(settings, dict) else None
 
 
 class Store:
@@ -158,24 +185,34 @@ class Store:
             except OSError as error:
                 self._unread = file_error(error)
                 return {'error': f'前回の設定を読めません．{self._unread}．ツールの再起動'}
-            try:
-                settings = json.loads(data.decode('utf-8-sig'))  # メモ帳で直すと，先頭にBOMが付くことがある
-                if isinstance(settings, dict):
-                    return settings
-            except (ValueError, RecursionError):
-                pass
+            settings = _parse(data)
+            if settings is not None:
+                return settings
             try:
                 _patient(lambda: os.replace(self._file, self._folder / 'settings.broken.json'))
             except OSError:
                 pass  # もう1つのUM982Toolが先に移した
             return {'error': '前回の設定を読めません．壊れたファイル'}
 
-    def save(self, settings):
-        """設定を書く．パスワードの欄は，どの深さにあっても落とす．{ok, error}"""
+    def _now(self):
+        """今のファイルの中身．ないときと壊れているときは {}．読めなければ OSError．"""
+        try:
+            settings = _parse(_patient(self._file.read_bytes, OSError))
+        except (FileNotFoundError, NotADirectoryError):
+            settings = None
+        return settings or {}
+
+    def save(self, settings, before=None):
+        """設定を書く．パスワードの欄は，どの深さにあっても落とす．{ok, error}
+
+        beforeは，この画面が前に読んだか書いた設定．渡すと，そこから変わった欄だけを，今のファイルに重ねる．
+        2つ起動していて，もう1つのUM982Toolがあとから変えた設定を，消さないため．
+        """
         try:
             if not isinstance(settings, dict):
                 raise TypeError
-            data = json.dumps(_clean(settings), indent=1, allow_nan=False).encode()
+            settings = _clean(settings)
+            json.dumps(settings, allow_nan=False)
         except (TypeError, ValueError, RecursionError):
             return {'ok': False, 'error': '設定を保存できません．値の形が不正'}
         part = self._folder / f'settings.{os.getpid()}.tmp'  # 2つ起動しても，同じ名前に書かない
@@ -183,9 +220,11 @@ class Store:
             if self._unread:
                 return {'ok': False, 'error': f'設定を保存できません．前回の設定が未読（{self._unread}）．ツールの再起動'}
             try:
+                if isinstance(before, dict):
+                    settings = _clean(_add(_clean(before), settings, self._now()))
                 self._folder.mkdir(parents=True, exist_ok=True)
                 with open(part, 'wb') as file:
-                    file.write(data)
+                    file.write(json.dumps(settings, indent=1).encode())
                     file.flush()
                     os.fsync(file.fileno())  # 置き換えたあとに電源が切れても，中身が空にならないように
                 _patient(lambda: os.replace(part, self._file))

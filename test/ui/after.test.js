@@ -382,6 +382,18 @@ test('ログから書き出すCSVは，ログと同じ名前にする', async ()
   const name = async (log, sim = false) => { await openLog(log); await ev((s) => { src.sim = s; src.lines([gga(1)]); saved.length = 0; }, sim); await sleep(150); await ev(() => APP.act('csv')); await until('保存', () => ev(() => saved.length)); const [n] = await ev(() => saved.pop()); await cut(); return n; };
   A.deepEqual([await name('um982_20261228_065538.log'), await name('飛行 1.0.txt'), await name('um982_20261228_065539.log', true)], ['um982_20261228_065538.csv', '飛行 1.0.csv', 'um982_20261228_065539_sim.csv']);
 });
+test('ログのCSVをまとめている間に，ほかへ替えても，擬似UM982の値だと名前で分かる', async () => {
+  await openLog('um982_20261228_065540.log');
+  await ev(() => { src.sim = true; src.lines([gga(1)]); saved.length = 0; const rows = APP.rx.rows.slice(); src.rows = () => new Promise((done) => { window.ready = () => done(rows); }); });
+  await sleep(150);
+  await ev(() => { APP.act('csv'); });
+  await cut();
+  await link(); // 大きなログは，まとめるのに時間がかかる．その間に，基板につないだ
+  await ev(() => ready());
+  await until('保存', () => ev(() => saved.length));
+  A.equal((await ev(() => saved.pop()))[0], 'um982_20261228_065540_sim.csv');
+  await cut();
+});
 test('F1：メニューの項目を選んでいるときは，その項目の使い方を開く', async () => {
   for (const [open, id] of [[() => p.keyboard.press('Alt+f'), 'menu.logOpen'], [async () => { const b = await p.locator('#menu span').nth(2).boundingBox(); await p.mouse.click(b.x + 5, b.y + 5); await p.locator('.pop [data-help="menu.store"]').hover(); }, 'menu.store']]) {
     await open();

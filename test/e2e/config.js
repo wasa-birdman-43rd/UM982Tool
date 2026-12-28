@@ -59,7 +59,7 @@ suite(() => {
     const steady = await ui.watchFake();
     await ui.layout('設定');
     await ui.until('診断', ui.states, OK);
-    A.deepEqual(await c.now(), all('—')); // つないだだけでは，読まない
+    await ui.until('つないだだけでは，読まない', c.now, all('—'));
     A.deepEqual(await board.commands(), ['VERSIONA']);
     A.equal(await c.button('send').isEnabled(), false);
     await near(board, 0, 0);
@@ -67,7 +67,7 @@ suite(() => {
 
     await c.read();
     A.deepEqual(await c.now(), BASIC);
-    let sent = ['VERSIONA', ...READ];
+    let sent = ['VERSIONA', ...READ, 'LOGLIST']; // 出力の一覧だけでは，つないでいるのがCOM1か分からない
     A.deepEqual(await board.commands(), sent);
 
     // 変える．送るまでは，基板へ何も出ない
@@ -152,6 +152,23 @@ suite(() => {
     A.deepEqual(await c.now(), { ...changed, HEADING_LENGTH: '80.0', GPGGA: '1' });
     A.deepEqual([await c.next(), await c.yellow()], [{}, []]);
     await steady();
+  });
+
+  scene('ほかのポートだけに出力がある基板：その値を，今の値と取り違えない．「反映なし」にもしない', async (ui) => {
+    const board = await ui.board({ first: ['GPGGA COM2 0.2', 'UNIHEADINGA COM2 0.1', 'GPGST COM2 1'] }), c = pane(ui);
+    await ui.connect(board);
+    await ui.layout('設定');
+    await c.read();
+    const none = Object.fromEntries(Object.keys(BASIC).filter((k) => UM.OUTPUTS.some(([name]) => name === k)).map((k) => [k, '出さない']));
+    A.deepEqual(await c.now(), { ...BASIC, ...none });
+    A.deepEqual(await board.commands(), ['VERSIONA', ...READ, 'LOGLIST']);
+    await c.pick('GPGGA', '5 Hz');
+    A.deepEqual((await c.list()).map((x) => x[0]), ['GPGGA 0.2']);
+    await c.button('send').click();
+    await ui.until('送る', c.said, '設定　OK');
+    A.equal((await c.now()).GPGGA, '5');
+    await ui.until('届き始める', async () => (await lines(board, '$GNGGA', 5)).length, 5);
+    A.deepEqual(await steps(board, '$GNGGA', 5), [0.2]);
   });
 
   scene('いくつものポートに出力がある基板：つないでいるポートを聞いて，出力の今の値を出す', async (ui) => {
@@ -275,7 +292,7 @@ suite(() => {
     A.deepEqual(await c.list(), orders.filter((x) => !/^UNLOG|MODE|SIGNALGROUP/.test(x)).map((x) => [x, '']));
     await c.send();
     A.deepEqual(await c.now(), mine);
-    A.deepEqual(quiet(await other.commands()).slice(3, -3), orders.filter((x) => !/^UNLOG|MODE|SIGNALGROUP/.test(x)));
+    A.deepEqual(quiet(await other.commands()).slice(3, -4), orders.filter((x) => !/^UNLOG|MODE|SIGNALGROUP/.test(x)));
     await ui.until('2台目の診断', ui.states, OK);
   });
 

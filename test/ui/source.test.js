@@ -309,6 +309,41 @@ test('記録：つないでいるときだけ．始めたら版を聞く', async
   await pass(110);
   A.deepEqual([await text('say'), await text('port')], ['', '記録を止めました．空き容量なし']);
 });
+test('記録のファイルごとに，版の行が入るまで聞く．分かれたときも，黙っているうちに始めたときも', async () => {
+  const sent = () => ev(() => last().sent.splice(0)), rec = (path, lines = [], ms = 50) => ev(([path, lines, ms]) => poll(lines === 'ver' ? [ver('SIM-ESP32')] : lines, ms, { rec: { on: !!path, path, bytes: 1 } }), [path, lines, ms]);
+  const g = await ev(() => gga());
+  await ev(() => poll([ver('SIM-ESP32')])); // 版はもう分かっている
+  await sent();
+  await ev(() => { api.record = async (on) => { calls.push('record ' + on); return { ok: true, path: 'C:/log/c1.log', bytes: 0, error: '' }; }; });
+  await p.keyboard.press('F3');
+  await p.waitForFunction(() => last().sent.length);
+  for (let i = 0; i < 70; i++) { await rec('C:/log/c1.log'); await pass(50); } // 3.5秒，黙っている．聞いても届かない
+  A.deepEqual(await sent(), ['VERSIONA']);
+  await rec('C:/log/c1.log', [g]); // 話し始めた
+  await pass(110);
+  A.deepEqual(await sent(), ['VERSIONA']);
+  for (let i = 0; i < 50; i++) { await rec('C:/log/c1.log', [g]); await pass(50); }
+  A.deepEqual(await sent(), []);
+  for (let i = 0; i < 20; i++) { await rec('C:/log/c1.log', [g]); await pass(50); }
+  A.deepEqual(await sent(), ['VERSIONA']); // 3秒おき
+  await rec('C:/log/c1.log', 'ver');
+  for (let i = 0; i < 80; i++) { await rec('C:/log/c1.log', [g]); await pass(50); }
+  A.deepEqual(await sent(), []);
+  await rec('C:/log/c2.log', [g]); // 90 MBを超えて，次のファイルに分かれた
+  await pass(110);
+  A.deepEqual(await sent(), ['VERSIONA']);
+  // 版の行を待ってから終える．来なければ1秒
+  await ev(() => { calls.length = 0; });
+  await p.keyboard.press('F3');
+  await pass(300);
+  A.deepEqual(await ev(() => calls), []);
+  await rec('C:/log/c2.log', 'ver');
+  await pass(50);
+  await settle();
+  A.deepEqual(await ev(() => calls), ['record false']);
+  await rec('');
+  await pass(110);
+});
 test('run：1つずつ送り，返事を待つ．返事がなければ1秒で次へ．同時に呼んでも混ざらない', async () => {
   await ev(() => { last().sent.length = 0; window.board = (t) => { if (t !== 'B') setTimeout(() => poll([UM.reply(`$command,${t},response: ${t === 'C' ? 'PARSING FAILD' : 'OK'}`)]), 60); }; window.out = null; Promise.all([APP.run(['A', 'B']), APP.run(['C'])]).then((r) => { out = r; }); });
   await pass(50);

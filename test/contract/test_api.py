@@ -68,7 +68,7 @@ class FakeStore:
     def load(self):
         return {'version': 1}
 
-    def save(self, settings):
+    def save(self, settings, before):
         return OK
 
 

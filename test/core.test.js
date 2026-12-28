@@ -492,6 +492,13 @@ test('診断：つながっていても，補正データが来ていない間�
   const fix=(kind)=>U.diagnose(r,{now:1000,state:'open',corr:{state:'open',kind,bytes:0,rate:0}})[5].fix;
   A.deepEqual(['ntrip','serial','file'].map(fix),['補正データの接続先，位置の送信間隔','補正データの接続先','補正データの接続先']);
 });
+test('診断：届いているのがRTCMでないときは，距離や上空ではなく，データの形式を見る',()=>{
+  const r=feed(gga('030000.00')),at=(corr)=>{const x=U.diagnose(r,{now:1000,state:'open',corr:{state:'open',bytes:5000,rate:500,rtcm:false,...corr}})[5];return [x.st,x.text,x.fix,x.note]};
+  A.deepEqual(at({kind:'ntrip'}),['warn','RTCMなし','データの形式','補正データ：RTCMなし']);
+  A.deepEqual(at({kind:'serial'}),['warn','RTCMなし','通信速度，データの形式','補正データ：RTCMなし']);
+  for(const rtcm of [true,null])A.equal(at({kind:'ntrip',rtcm})[1],'解に未使用'); // 読めた．まだ分からない
+  A.equal(at({kind:'ntrip',rate:0})[1],'受信待ち'); // もう流れていない
+});
 test('診断：位置を待つ配信局につなぎ，まだ測位していない間は「位置待ち」．直すのは測位',()=>{
   const at=(q,corr)=>{const x=U.diagnose(feed(gga('030000.00',{q})),{now:1000,state:'open',corr:{state:'open',kind:'ntrip',bytes:0,rate:0,gga:10,...corr}})[5];return [x.st,x.text,x.fix]};
   const wait=['warn','位置待ち','測位の処置'],none=['warn','受信待ち','補正データの接続先，位置の送信間隔'];
@@ -730,6 +737,18 @@ test('実例：LOGLISTの返事．1行目のポートで，出力の値が決ま
   // 検査がないので，形が全部そろった行だけを読む
   for(const l of ['<LOGLIST COM4 23575 96.000000 UNKNOWN 1 3793.200000 3795240 28 18','<LOGLIST COM3 23575 96.000000 UNKNOWN 1 3793.2','<LOGLIST COM3','LOGLIST COM3 23575 96.000000 UNKNOWN 1 3793.200000 3795240 28 18'])A.deepEqual([feed(l).port,feed(l).bad],[null,1],l);
 });
+test('出力の一覧に1つのポートだけが載っていて，実はほかのポートにつないでいたとき：LOGLISTの1行目が届いた時点で，前の値を残さない',()=>{
+  // UNILOGLISTの形は実例（BOARD_LIST）．どのポートかは書いていないので，1つだけなら，そのポートとして読む
+  const only=['2','GPGGA COM2 0.2','UNIHEADINGA COM2 0.1'],r=feed(BOARD_LIST[1],...only),head=LOGLIST[0];
+  A.deepEqual([r.port,cfgOf(r)],[null,outs({GPGGA:0.2,UNIHEADINGA:0.1})]);
+  r.feed(head,1100);
+  A.deepEqual([r.port,cfgOf(r)],['COM1',{}]);
+  for(const l of only)r.feed(`<\t${l}`,1100);
+  A.deepEqual(cfgOf(r),outs()); // COM1には，何も出ていない
+  const same=feed('$devicename,COM1*67',BOARD_LIST[1],'1','GPGGA COM1 0.2');
+  same.feed(head,1100); // 同じポートなら，消さない
+  A.deepEqual(cfgOf(same),outs({GPGGA:0.2}));
+});
 test('設定：LOGとUNLOGALLのOKでも，出力の「今の値」を残さない',()=>{
   // 実機UM982 Build23575で LOG COM3 PVTSLNA ONTIME 0.1 が通った記録がある（gps-rtk-2-wire）．公式マニュアルには載っていない
   const left=(cmd,text='OK')=>{const r=feed('$devicename,COM1*67',BOARD_LIST[1],'2','GPGGA COM1 0.2','GPGST COM1 1',BOARD[4],U.reply(`$command,${cmd},response: ${text}`));return [Object.keys(r.cfg).length,r.cfg['OUT.GPGGA']?.value]};
@@ -791,6 +810,10 @@ test('診断：主アンテナが未接続なら，方位の処置も主アン�
   const fix=(scn)=>{const{r,t}=run(scn),d=U.diagnose(r,{now:t,state:'open'});return [d[1].st,d[3].st,d[4].text,d[4].fix]};
   A.deepEqual(fix('noant'),['bad','ok','解なし　観測不足','主アンテナの接続，上空の見通し']);
   A.deepEqual(fix('noslave'),['ok','bad','解なし　観測不足','副アンテナの接続，上空の見通し']);
+  // GSVを出していないだけで，測位はできているとき．主アンテナは生きている
+  const none=heading(97200000,{sol:'INSUFFICIENT_OBS',type:'NONE',len:'0.0000'}),at=(q)=>{const r=new U.Rx();for(let t=1000;t<=6000;t+=1000){r.feed(gga('030000.00',{q}),t);r.feed(none,t)}const d=U.diagnose(r,{now:6000,state:'open'});return [d[1].st,d[2].text,d[4].fix]};
+  A.deepEqual(at(1),['bad','単独測位','副アンテナの接続，上空の見通し']);
+  A.deepEqual(at(0),['bad','測位なし','主アンテナの接続，上空の見通し']);
 });
 test('診断：版の返事だけが届いて，出力が1つもない基板なら，処置は「基本の出力」',()=>{
   const ver=uniOf('VERSIONA,97,GPS,FINE,2389,337235000,0,0,18,969;"UM982","R4.10Build13495","-","-","-","2024/04/02"'),usual='出力の設定，通信速度，ケーブル，電源';

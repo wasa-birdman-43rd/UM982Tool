@@ -25,11 +25,11 @@ from app import __version__
 from app.link import now_ms, open_error
 
 TICK = 0.05  # 秒．受信を待つ区切り．この間隔で，中止，位置の送信，途切れを見る
-HOLD = 0.2  # 秒．シリアルで，枠の続きを待つ長さ
+GAP = 200  # ms．シリアルで，枠の途中でこれより長くあいたら，次に届いたものが続きか，次の枠かを見分ける
 WINDOW = 5000  # ms．流量をならす長さ
 BLOCK = 2048  # 1回にsinkへ渡す量の目安[バイト]．大きいと，その間は命令を送れない
 QUEUE = 32768  # 基板へ書けずにたまったら，古い枠から捨てる量[バイト]．古い補正は役に立たない
-LATE = 3000  # ms．これより長く待たせた枠も捨てる．通信速度が遅いと，QUEUEまでたまるのに何十秒もかかる
+LATE = 3000  # ms．これより長く待たせた枠も，続きがこれより長く来ない枠も捨てる．通信速度が遅いと，QUEUEまでたまるのに何十秒もかかる
 NOTICE = 5000  # ms．捨てたことを，最後に捨ててから知らせておく長さ
 FRAME = 1029  # RTCMの枠の最大[バイト]．これを超えて届いても枠が1つもなければ，RTCMではない
 COPY = 1_000_000  # 画面へ渡す写しの上限[バイト]
@@ -54,10 +54,25 @@ class _Cutter:
 
     def __init__(self):
         self.held = b''  # 続きを待っている枠
+        self._seam = 0  # heldの中で，間があいたところ．0は，なし
 
-    def feed(self, data):
-        """そろった枠のリスト．枠でないバイトは捨てる．"""
+    def feed(self, data, gap=False):
+        """そろった枠のリスト．枠でないバイトは捨てる．
+
+        gapは，前に届いてから間があいたとき．無線を通すと枠の途中でもあくので，それだけでは切れたとみない．
+        枠の始まりの形が届いたら，前の枠は途中で切れたとみて捨てる．形は2バイト目まで見ないと分からない．
+        """
+        if gap and not self._seam:
+            self._seam = len(self.held)
         data = self.held + data
+        if self._seam:
+            start = data[self._seam : self._seam + 2]
+            if start == b'\xd3':
+                self.held = data
+                return []
+            if start[0] == 0xD3 and not start[1] & 0xFC:
+                data = data[self._seam :]
+            self._seam = 0
         frames, at = [], 0
         while (at := data.find(b'\xd3', at)) >= 0:
             head = data[at : at + 3]
@@ -105,6 +120,7 @@ class _Run:
         """受け取った分を数え，写しを残し，そろった枠を基板へ書く側に回す．"""
         now = now_ms()
         with self.cond:
+            gap = self.kind == 'serial' and self.last is not None and now - self.last >= GAP  # TCPは抜けずに届くので，待てば残りが来る
             self.bytes += len(data)
             self.last = now
             self.since = self.since or now
@@ -114,17 +130,17 @@ class _Run:
             self._copied += len(data)
             while self._copied > COPY:
                 self._copied -= len(self._copies.popleft()[1])
-            for frame in self._cutter.feed(data):
+            for frame in self._cutter.feed(data, gap):
                 self.passed = True
                 self._queue.append((now, frame))
                 self._queued += len(frame)
             self._drop_late(now)
             self.cond.notify_all()
 
-    def cut(self, wait=0.0):
-        """枠の続きがwait秒来なければ，途中で切れたとみて捨てる．次に届く枠とつなげない．"""
+    def cut(self, wait=0):
+        """枠の続きがwait ms来なければ，途中で切れたとみて捨てる．次に届く枠とつなげない．"""
         with self.cond:
-            if self._cutter.held and now_ms() - self.last >= wait * 1000:
+            if self._cutter.held and now_ms() - self.last >= wait:
                 self._cutter = _Cutter()
 
     def _drop_late(self, now):
@@ -186,6 +202,7 @@ class _Run:
                 'rate': sum(size for _, size in self._flow) / (WINDOW / 1000),
                 'age': None if self.last is None else (now - self.last) / 1000,
                 'sent_age': None if self.last_sent is None else (now - self.last_sent) / 1000,
+                'rtcm': True if self.passed else False if self.bytes > FRAME else None,
                 'error': self.trouble or self.refused or self._note(now),
             }  # fmt: skip
             return state, copies
@@ -753,7 +770,7 @@ class Corr:
                 data = _read(port)
                 if data:
                     run.feed(data)
-                run.cut(HOLD)
+                run.cut(LATE)
         except OSError:
             raise _Lost(f'{name}が切れました．再接続待ち') from None
         finally:

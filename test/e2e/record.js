@@ -64,6 +64,39 @@ suite(() => {
     await steady();
   });
 
+  // 版の行がないと，開いたとき，本物の基板の記録に見える
+  const marked = async (ui, place) => {
+    const text = fs.readFileSync(place, 'latin1');
+    A.ok(text.includes('"SIM-ESP32"'), `${path.basename(place)} に版の行がない（${text.length}文字）`);
+    await open(ui, place);
+    await ui.until('再生の表示', async () => (await ui.status()).fake, PLAY);
+    await ui.menu('ファイル', 'CSVで書き出す');
+    await ui.until('CSVの名前', async () => path.basename((await ui.saved()).at(-1) || ''), path.basename(place).replace('.log', '_sim.csv'));
+  };
+  scene('分かれた記録：どのファイルを開いても，擬似UM982だと分かる', { split: 40000 }, async (ui) => {
+    const board = await ui.board({ speed: 5, first: ui.BASIC });
+    await ui.connect(board);
+    await ui.press('F3');
+    const size = () => { const names = fs.readdirSync(ui.logs).sort(); return names.length < 3 ? 0 : fs.statSync(path.join(ui.logs, names.at(-1))).size; };
+    await ui.until('3つ目の途中', size, (n) => n > 10000 && n < 25000, 20);
+    await ui.press('F3');
+    await ui.until('記録の終わり', async () => (await ui.status()).say, (s) => s.startsWith('保存　'));
+    const files = fs.readdirSync(ui.logs).sort().map((f) => path.join(ui.logs, f)), said = await board.said();
+    A.ok(said.includes(files.map((f) => fs.readFileSync(f, 'latin1')).join('')), '分けたファイルをつなげたものが，基板の出した文字列と違う');
+    for (const place of files) await marked(ui, place);
+  });
+  scene('基板が黙っているうちに始めた記録にも，版の行が入る', async (ui) => {
+    const board = await ui.board({ first: ui.BASIC });
+    await ui.connect(board);
+    await ui.type('SIM CUT');
+    await ui.until('黙った', async () => (await ui.values())[0], '受信なし');
+    await ui.press('F3');
+    await ui.until('戻る', ui.states, OK, 15);
+    await ui.press('F3');
+    await ui.until('記録の終わり', async () => (await ui.status()).say, (s) => s.startsWith('保存　'));
+    await marked(ui, path.join(ui.logs, fs.readdirSync(ui.logs)[0]));
+  });
+
   scene('再生の操作：倍率，一時停止，1行送り，位置，終わり', async (ui) => {
     const board = await ui.board({ first: ui.BASIC, speed: 10 }), { page } = ui; // 10倍の時計で，短い間に長い記録を作る
     await ui.connect(board);

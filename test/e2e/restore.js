@@ -3,7 +3,7 @@
 const A = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { suite, scene } = require('./_kit.js');
+const { suite, scene, Ui } = require('./_kit.js');
 
 /* 保存が終わるのを待つ．画面の設定と，ファイルの中身が同じになるまで */
 const kept = async (ui) => ui.until('保存', async () => JSON.stringify(ui.settings()) === await ui.page.evaluate(() => JSON.stringify(APP.set)), true, 3);
@@ -12,6 +12,27 @@ const field = (ui, id) => ui.page.locator(`[data-help="corr.${id}"] input`);
 
 suite(() => {
   for (const [name, work] of Object.entries(require('./_restore.js'))) scene(name, work);
+
+  scene('2つ起動して，別々の設定を変えると，どちらも残る', async (one) => {
+    const two = await Ui.open({ beside: one }); // 設定のファイルがまだないので，どちらも初期値で始まる
+    try {
+      await one.page.locator('#base').fill('52.3');
+      await one.layout('補正');
+      for (const [id, value] of Object.entries({ host: 'caster.example', mount: 'AAA', user: 'wasa' })) await field(one, id).fill(value);
+      await one.press('Tab');
+      await kept(one);
+      await two.menu('ヘルプ', 'ヒントを出す');
+      await two.until('2つ目の分', () => two.settings().hints, false);
+      const both = () => { const { base, layout, hints, corr } = one.settings(); return [base, layout, hints, corr.host, corr.mount, corr.user]; };
+      A.deepEqual(both(), [0.523, 'corr', false, 'caster.example', 'AAA', 'wasa']);
+      await one.page.locator('#base').fill('48');
+      await one.until('1つ目の分', () => one.settings().base, 0.48);
+      A.deepEqual(both(), [0.48, 'corr', false, 'caster.example', 'AAA', 'wasa']); // 2つ目の分も消えない
+      await two.restart();
+      A.deepEqual([await two.page.locator('#base').inputValue(), await field(two, 'host').inputValue(), await two.text('#layout')], ['48.0', 'caster.example', '補正']);
+      A.deepEqual([two.errors, two.stderr], [[], '']);
+    } finally { await two.close(); }
+  });
 
   scene('補正データのパスワードは，どのファイルにも残らない', async (ui) => {
     const secret = 'himitsu-43', board = await ui.board({ first: ui.BASIC }), caster = await ui.caster({ user: 'wasa', password: secret, period: 0.25 });

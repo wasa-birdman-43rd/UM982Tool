@@ -27,6 +27,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / 'tools')]
 import check  # noqa: E402
 import serial  # noqa: E402
 
+from app import link as link_module  # noqa: E402
 from app.api import Api  # noqa: E402
 from app.link import Link  # noqa: E402
 from app.ntrip import Corr  # noqa: E402
@@ -40,6 +41,7 @@ try:
 except ImportError:
     pass  # Windowsには擬似端末がない．基板の pty=True と，2台目のシリアル（Feeder）は使えない
 
+link_module.SPLIT = int(os.environ.get('UM982_SPLIT') or link_module.SPLIT)  # 分かれた記録の試験では，縮める
 SAID = 2_000_000  # 基板が出したもののうち，残しておく量[バイト]
 
 

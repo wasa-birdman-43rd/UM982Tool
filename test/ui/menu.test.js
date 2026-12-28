@@ -104,10 +104,10 @@ test('シリアル：全部の項目が働く', async () => {
     await sent();
     await press('受信機', '今の設定を読む');
     await until('読む', async () => (await said()) === '設定の読み取り　OK');
-    A.deepEqual(await sent(), ['VERSIONA', 'MODE', 'CONFIG', 'UNILOGLIST']);
+    A.deepEqual(await sent(), ['VERSIONA', 'MODE', 'CONFIG', 'UNILOGLIST', 'LOGLIST']); // つないでいるポートを聞く．このデモの受信機は，答えない
     await press('受信機', '基本の出力を始める');
     await until('基本', async () => (await said()) === '基本の出力　OK');
-    A.deepEqual((await sent()).length, (await p.evaluate(() => UM.BASIC.length)) + 4);
+    A.deepEqual((await sent()).length, (await p.evaluate(() => UM.BASIC.length)) + 5);
     // 危険なものは，確認の文が出て，やめると送らない．続けると送る
     for (const [name, cmd] of [['基板に保存', 'SAVECONFIG'], ['再起動', 'RESET'], ['初期化', 'FRESET']]) {
       await press('受信機', name);

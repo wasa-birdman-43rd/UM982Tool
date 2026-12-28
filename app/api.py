@@ -112,8 +112,9 @@ class Api:
             return {}
 
     @_safe()
-    def save(self, settings):
-        return self._store.save(settings)
+    def save(self, settings, before=None):
+        """beforeは，画面が前に読んだか書いた設定．"""
+        return self._store.save(settings, before)
 
     @_safe(path='', text='')
     def save_file(self, name, text):

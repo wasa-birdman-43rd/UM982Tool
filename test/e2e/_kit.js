@@ -12,6 +12,9 @@
      });
    });
 
+   Ui.open({ beside: ui })    2つ目を起動する．設定と記録の置き場所は，1つ目と同じ．終わったら close() する
+   scene の前の引数 { split: バイト数 }   記録を分ける大きさを縮める
+
    場面（scene）ごとに，台，一時フォルダ，画面が別になる．1ファイルの中の場面は同時に動く．suite の引数で数を絞れる．
    失敗したら，artifacts/e2e/ に画面の写し（.png）と，そのときの値（.txt）を残す．画面の中の例外と console.error も失敗にする．
 
@@ -111,12 +114,13 @@ class Ui {
     return ui;
   }
   static async end() { if (browser) await (await browser).close(); }
-  async begin({ size = [1440, 860], settings }) {
+  async begin({ size = [1440, 860], settings, beside, split }) {
     this.size = size;
-    this.folder = fs.mkdtempSync(path.join(os.tmpdir(), 'um982-e2e-'));
+    this.folder = beside ? beside.folder : fs.mkdtempSync(path.join(os.tmpdir(), 'um982-e2e-'));
+    this.guest = !!beside; // フォルダは，1つ目が消す
     this.logs = path.join(this.folder, 'Documents/UM982Tool');
     if (settings) this.keepSettings(settings);
-    await this.partner(path.join(__dirname, '_bridge.py'), { HOME: this.folder });
+    await this.partner(path.join(__dirname, '_bridge.py'), { HOME: this.folder, ...(split && { UM982_SPLIT: String(split) }) });
     await this.show();
   }
   /* 相手と道具を受け持つPythonを起動し，最初の1行を待つ */
@@ -149,7 +153,7 @@ class Ui {
   async close() {
     if (this.context) await this.context.close().catch(() => {});
     await this.dismiss();
-    if (this.folder) fs.rmSync(this.folder, { recursive: true, force: true });
+    if (this.folder && !this.guest) fs.rmSync(this.folder, { recursive: true, force: true });
   }
   async restart() {
     await this.context.close();

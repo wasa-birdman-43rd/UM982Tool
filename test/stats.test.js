@@ -468,12 +468,22 @@ test('静止試験のCSV', () => {
     ['高さ', 'm', '2', '100.0000', '1.4142', '1.0000', '9', '1.2'],
     ['緯度', '°', '2', '35.295200000', '', '', '', '1.2'],
     ['経度', '°', '2', '136.246100000', '', '', '', '1.2'],
+    ['解（0なし 1単独 2DGNSS 4Fix 5Float）', '', '2', '4', '', '', '', '1.2'],
   ]);
   s.start(0);
   heading(s, [[100, 359.99996], [200, 359.99996]]);
   A.equal(table(S.staticCsv(s.result(200)))[1][3], '0.0000'); // 丸めて360.0000にしない
   const empty = table(S.staticCsv(new S.Static().result(0)));
   A.deepEqual(empty[1], ['方位', '°', '0', '', '', '', '0', '0.0']);
+  A.deepEqual(empty.at(-1).slice(1, 4), ['', '0', '']);
+});
+test('静止試験：解の種類．途中で変わったら，ひとつの種類とは言わない', () => {
+  // 補正データが切れて，FixからFloat，単独測位へ落ちると，ばらつきの大きい位置が混ざる
+  const run = (qs) => { const s = new S.Static(); s.start(0); qs.forEach((q, i) => { const p = at(0, 0, 100, q, i * 200 + 100); s.add({ gga: q ? p : { ...p, lat: null, lon: null, alt: null }, hdg: null }); }); const r = s.result(qs.length * 200); return [r.q, item(r, 'e').n, table(S.staticCsv(r)).at(-1)[3]]; };
+  A.deepEqual(run([4, 4, 4]), [4, 3, '4']);
+  A.deepEqual(run([4, 4, 5, 1]), [null, 4, '混在']);
+  A.deepEqual(run([4, 0, 4]), [4, 2, '4']); // 測位のない回は，位置に入らない
+  A.deepEqual(run([0, 0]), [null, 0, '']);
 });
 test('CSVの受信元と，2点の値．省けば今までと同じ', () => {
   const s = new S.Static(), r = s.result(0), p = site(35.2952, 136.2461), a = { ...p(0, 0, 100.5), n: 240, se: 0.3, sn: 0.4, su: 1.25, q: 4 }, b = { ...p(3, 4, null), n: 12, se: null, sn: 0.1, su: null, q: null }, two = S.twoPoint(a, b);

@@ -35,7 +35,7 @@ module.exports = {
     await ui.page.locator('#base').fill('50');
     await ui.press('F5');
     await ui.until('基本の出力', async () => (await ui.status()).say, '基本の出力　OK');
-    A.deepEqual(await board.commands(), ['VERSIONA', ...ui.BASIC, 'VERSIONA', 'MODE', 'CONFIG', 'UNILOGLIST']);
+    A.deepEqual(await board.commands(), ['VERSIONA', ...ui.BASIC, 'VERSIONA', 'MODE', 'CONFIG', 'UNILOGLIST', 'LOGLIST']);
     await ui.until('診断', ui.states, OK);
 
     // 画面の値が，基板の出した行の値と合う．行はここで別に読む．緯度と経度は度分から直す

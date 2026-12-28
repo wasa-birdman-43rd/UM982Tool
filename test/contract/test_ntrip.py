@@ -65,7 +65,7 @@ class CorrCase(unittest.TestCase):
 class CorrTest(CorrCase):
     def test_closed(self):
         state, data = self.corr.poll()
-        self.assertEqual(set(state), {'state', 'kind', 'name', 'bytes', 'sent', 'rate', 'age', 'sent_age', 'error'})
+        self.assertEqual(set(state), {'state', 'kind', 'name', 'bytes', 'sent', 'rate', 'age', 'sent_age', 'rtcm', 'error'})
         self.assertEqual((state['state'], state['bytes'], state['sent'], state['error'], data), ('closed', 0, 0, '', []))
         self.assertEqual((state['age'], state['sent_age']), (None, None))
         self.assertEqual(self.corr.close(), {'ok': True, 'error': ''})

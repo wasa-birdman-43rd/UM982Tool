@@ -139,7 +139,7 @@ const order = ([id]) => ['p-level', 'p-series', 'p-sky', 'p-scatter'].indexOf(id
 const outputs = { GPGGA: ['位置', '位置の出力'], GPRMC: ['速度，日付', '速度の出力'], GPGST: ['位置のσ', '位置のσの出力'], UNIHEADINGA: ['方位，ピッチ', '方位の出力'], GPGSV: ['衛星（主）', '主の衛星の出力'], GPGSVH: ['衛星（副）', '副の衛星の出力'], AGCA: ['増幅度', '増幅度の出力'], FREQJAMSTATUSA: ['妨害電波', '妨害電波の出力'] };
 const NAMES = {
   'heading.base': ['設定', '基線長の設定'], 'heading.diff': ['差', '基線長の差'], 'heading.rel': ['相対', '相対方位'],
-  'nav.utc': ['UTC', '時刻（UTC）'], 'nav.fix': ['解', '解の種類'], 'nav.agcMain': ['増幅度 主', '主の増幅度'], 'nav.agcSub': ['増幅度 副', '副の増幅度'], 'twopoint.quality': ['解', '解の種類'],
+  'nav.utc': ['UTC', '時刻（UTC）'], 'nav.fix': ['解', '解の種類'], 'nav.agcMain': ['増幅度 主', '主の増幅度'], 'nav.agcSub': ['増幅度 副', '副の増幅度'], 'twopoint.quality': ['解', '解の種類'], 'static.quality': ['解', '解の種類'],
   'corr.password': ['パスワード（保存しない）', 'パスワード'], 'corr.open': ['切断', '補正データの接続，切断'], 'config.read': ['読む', '今の設定を読む'], 'config.open': ['ファイルを開く', '設定ファイルを開く'], 'config.save': ['ファイルに保存', '設定ファイルを保存'],
   ...Object.fromEntries(Object.entries(outputs).map(([k, v]) => [`config.${k}`, v])),
   ...Object.fromEntries(['A', 'B'].flatMap((x) => [['start', '開始'], ['stop', '停止']].map(([k, s]) => [`twopoint.${k}${x}`, [`点${x}　${s}`, `点${x}の${s}`]]))),
@@ -339,7 +339,7 @@ test('使い方の文が，動きと合っている', () => {
   has('manual.corr', /だけでは，補正データは出ない[^\n]*`RTCM1006 COM2 10`[^\n]*`RTCM1074 COM2 1`[^\n]*再起動のたびに計算し直す/);
   // 擬似UM982の作りものの位置を，本物の配信局へ送らない
   has('manual.corr', /擬似UM982につないでいるときは，作りものの位置が送られるので，本物の配信局では「送らない」にする/);
-  has('corr.gga', /擬似UM982の位置は作りものなので，本物の配信局へは送らない/);
+  has('corr.gga', /作りものの位置も送るので，擬似UM982では「送らない」にする/); // 止めてはいない．test/e2e/corr.js
   // 補正データの「切断」は，つなぎ直しを続けていて，欄を変えられない．抜けるには「切断」を押す（動きは test/ui/corr.test.js）
   has('corr.error', /「切断」の間は，自動でつなぎ直しを続ける．[^．]*先に「切断」ボタンを押す/);
   has('corr.caster', /「切断」は，つながらず，つなぎ直している印/);

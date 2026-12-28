@@ -48,7 +48,7 @@ suite(() => {
     await fill(ui, { kind: 'file', path: file });
     await line(ui, 'open').click();
     await ui.until('設定ファイル', reason(ui), `${file.split(/[\\/]/).at(-1)}にRTCMなし`);
-    await untouched(ui, board, ['VERSIONA', 'VERSIONA', 'MODE', 'CONFIG', 'UNILOGLIST']); // 「読む」で送ったものだけ
+    await untouched(ui, board, ['VERSIONA', 'VERSIONA', 'MODE', 'CONFIG', 'UNILOGLIST', 'LOGLIST']); // 「読む」で送ったものだけ
   });
 
   scene('配信局：200のあとの命令と，パスワードの入ったエラーの文', async (ui) => {

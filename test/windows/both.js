@@ -87,6 +87,11 @@ suite(() => {
       A.ok(a.n > 5 && b.n > 5, `書いた回数 ${a.n} ${b.n}`);
       await one.until('途中のファイルが残らない', () => names(one), ['settings.json']);
 
+      // 別々の設定を変えると，どちらも残る
+      await two.page.evaluate(() => { APP.act('hints'); return APP.save(); });
+      await one.page.evaluate(() => { APP.act('base', 0.51); return APP.save(); });
+      A.deepEqual((({ base, hints }) => [base, hints])(one.settings()), [0.51, false]);
+
       // 1つ目を×で閉じる．2つ目の行，記録，画面は続く
       const said = await lines(two)(), [, place] = await rec(two)();
       await one.quit();
@@ -96,9 +101,9 @@ suite(() => {
       A.deepEqual(await rec(two)(), [true, place]);
       if (WINDOWS) A.deepEqual(folders.filter((name) => name !== alone[0] && !data(two).includes(name)), [], '2つ目のデータのフォルダが消えた');
 
-      // もう一度開いた1つ目は，あとから書いた方の設定で始まる．2つ目は変わらない
+      // もう一度開いた1つ目は，2つを合わせた設定で始まる．2つ目は変わらない
       await one.start();
-      A.equal(await one.page.evaluate(() => typeof APP.base), 'number');
+      A.deepEqual(await one.page.evaluate(() => [APP.base, APP.set.hints]), [0.51, false]);
       await one.connect(boards[0]);
       await going(one, '開き直した1つ目');
       await going(two, '1つ目を開き直したあと');

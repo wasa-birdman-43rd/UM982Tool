@@ -46,7 +46,7 @@ const FRAME = 100; // 描画の間隔[ms]
 const REPLY = 1000, BACK = 15000; // 返事と，再起動からの戻りを待つ時間[ms]
 const BAUDS = [9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600];
 const SCENES = { ok: '正常', weak: '副アンテナが弱い', noslave: '副アンテナが未接続', noant: '主アンテナが未接続', garbage: '文字化け', cut: '5秒の無音', mute: '出力なし', rtk: '補正データあり' };
-const CLOSED = { state: 'closed', kind: null, name: '', bytes: 0, sent: 0, rate: 0, age: null, sent_age: null, error: '' };
+const CLOSED = { state: 'closed', kind: null, name: '', bytes: 0, sent: 0, rate: 0, age: null, sent_age: null, rtcm: null, error: '' };
 const NOREC = { on: false, path: '', bytes: 0 };
 
 /* 配置．大きさは1440×860のときのpx．窓の大きさに合わせて share() が直す */
@@ -117,10 +117,13 @@ APP.call = call;
 
 /* ---- 設定の保存 ---- */
 const secret = (key, value) => (/pass|pw/i.test(key) ? undefined : value);
-let saving = null, writing = Promise.resolve({ ok: true, error: '' }), loaded = false, unsaved = ''; // 読み込む前には書かない．unsavedは，前に知らせた，保存できない理由
-/* 失敗は知らせる．同じ理由が続く間は，変えるたびには出さない */
+let saving = null, writing = Promise.resolve({ ok: true, error: '' }), loaded = false, unsaved = '', told = null; // 読み込む前には書かない．unsavedは，前に知らせた，保存できない理由
+const copy = () => JSON.parse(JSON.stringify(settings, secret));
+/* 前に読んだか書いた設定（told）も渡す．そこから変わった欄だけが，ファイルに入る．2つ起動しているとき，もう片方で変えた設定を消さないため．
+   失敗は知らせる．同じ理由が続く間は，変えるたびには出さない */
 async function write() {
-  const r = await call('save', JSON.parse(JSON.stringify(settings, secret))), why = r.ok ? '' : r.error;
+  const now = copy(), r = await call('save', now, told), why = r.ok ? '' : r.error;
+  if (r.ok) told = now;
   if (why && why !== unsaved) APP.say(why);
   unsaved = why;
   return r;
@@ -144,8 +147,9 @@ function load(saved) {
   if (typeof s.hints === 'boolean') settings.hints = s.hints;
   if (LAYOUTS[s.layout]) settings.layout = s.layout;
   if (s.layouts && typeof s.layouts === 'object') for (const id of Object.keys(LAYOUTS)) if (sound(s.layouts[id])) settings.layouts[id] = s.layouts[id];
-  if (s.corr && typeof s.corr === 'object') settings.corr = s.corr;
+  if (s.corr && typeof s.corr === 'object') settings.corr = { ...settings.corr, ...s.corr };
   APP.base = settings.base;
+  told = copy();
   if (typeof s.error === 'string' && s.error) APP.say(s.error); // 前の設定を読めなかった
 }
 /* 保存してあった配置が使える形か */
@@ -198,6 +202,7 @@ let starting = Promise.resolve(), ending = Promise.resolve(), first = false, see
 let port = null, ports = []; // ツールバーで選んでいるポート．{demo:true} はデモ
 let asked = 0, askedAt = 0; // VERSIONA を送り直した回数と時刻
 let opens = null; // poll() で最後に見た，開いた回数
+let logged = '', bare = null; // 版を聞いた記録のファイルと，まだ版の行が入っていないときの，聞いた時刻
 const live = () => APP.src && APP.link.state === 'open';
 const canSend = () => live() && APP.link.kind !== 'log';
 const isLog = () => !!APP.src && APP.link.kind === 'log';
@@ -278,6 +283,9 @@ function toggleLink() {
   return connect(() => SRC.serial(APP.poller, device, baud));
 }
 function hello() { askedAt = performance.now(); APP.send('VERSIONA'); }
+/* 記録のファイルが始まるたびに，版を聞く．版の行がないと，開いたときに，擬似UM982の記録だと分からない．来るまで，frame() が聞き直す */
+function sign(path) { if (path === logged) return; logged = path; bare = APP.tc; asked = 0; if (serialOpen()) hello(); }
+const receiving = () => APP.rx.last !== null && APP.t - APP.rx.last < UM.STALE;
 
 function receive(lines, t) {
   APP.t = t;
@@ -289,6 +297,7 @@ function receive(lines, t) {
   }
   if (APP.rx.ver && APP.rx.ver !== seenVer) {
     seenVer = APP.rx.ver;
+    if (seenVer.t > bare) bare = null;
     APP.sim = seenVer.sim;
     if (APP.src && APP.src.kind === 'serial') comeFrom('serial', '', APP.sim);
   }
@@ -300,6 +309,7 @@ function onStatus(p) {
   if (p.rec) {
     if (APP.rec.on && !p.rec.on && !p.error) APP.say(`保存　${APP.rec.path}`); // 切断などで終わったときも，置き場所を知らせる
     APP.rec = p.rec;
+    if (p.rec.on) sign(p.rec.path); // 90 MBを超えて分かれた
   }
   if (p.corr && !corrBusy) { // 頼んでいる間に届くのは，頼む前の状態．前の失敗を，また出さない
     const { state: before, error: had } = APP.corr, kept = p.corr.state === 'closed' && !p.corr.error ? APP.corr.error : p.corr.error;
@@ -379,12 +389,18 @@ async function runAll(cmds, my) {
       for (const rest of cmds.slice(out.length)) out.push({ cmd: rest, ok: false, text: '応答なし' });
       return out;
     }
-    if (hit && hit.ok && same === 'UNILOGLIST' && !(await allOutputs(my)) && my === session && (await APP.send('LOGLIST')).ok) await allOutputs(my);
+    if (hit && hit.ok && same === 'UNILOGLIST') await outputs(my);
   }
   return out;
 }
-/* 出力の一覧の行は，OKのあとに届く．つないでいるポートが分からなければ，そろっても決まらないので，LOGLISTで聞く（マニュアルにない命令．断られたら「—」のまま） */
-const allOutputs = (my) => until(() => my !== session || UM.OUTPUTS.every(([name]) => APP.rx.cfg['OUT.' + name]), 1000);
+/* 出力の一覧の行は，OKのあとに届く．つないでいるポートが分からなければ，そろっても決まらないので，LOGLISTで聞く（マニュアルにない命令．断られたら，決まらないものは「—」のまま）．
+   1つのポートの出力だけが載っているときも聞く．つないでいるのは，出力のない，ほかのポートかもしれない．デモのポートは1つだけ */
+async function outputs(my) {
+  const got = () => UM.OUTPUTS.map(([name]) => APP.rx.cfg['OUT.' + name]), all = () => got().every(Boolean), known = () => APP.rx.port || APP.link.kind !== 'serial';
+  await until(() => my !== session || all(), 1000);
+  if (my !== session || (all() && (known() || got().every((x) => !x.value)))) return;
+  if ((await APP.send('LOGLIST')).ok) await until(() => my !== session || (all() && known()), 1000);
+}
 /* 再起動した基板が戻るまで待つ */
 async function comeBack(danger, my) {
   const end = performance.now() + BACK;
@@ -434,13 +450,15 @@ const closed = () => !APP.src && APP.link.state !== 'opening';
 const ACTS = {
   logOpen: { label: 'ログを開く', run: async () => { const f = await APP.openFile('log'); if (f.ok) await connect(() => SRC.log(f.text, f.name)); } },
   record: { label: () => (APP.rec.on ? '記録停止' : '記録開始'), key: 'F3', can: () => serialOpen() || (!!APP.api && APP.rec.on), run: async () => {
-    const on = !APP.rec.on, r = await call('record', on);
-    if (!r.ok) APP.say(r.error); else if (on) APP.send('VERSIONA'); else APP.say(`保存　${r.path}`);
+    const on = !APP.rec.on;
+    if (!on) await until(() => bare === null || !receiving(), 1000); // 版の行が入る前に終えない
+    const r = await call('record', on);
+    if (!r.ok) APP.say(r.error); else if (on) sign(r.path); else if (r.path) APP.say(`保存　${r.path}`);
   } },
   csv: { label: 'CSVで書き出す', can: () => isLog() || APP.rx.rows.length > 0, run: async () => {
-    const name = isLog() && APP.src.name, rows = name ? await APP.src.rows() : APP.rx.rows;
+    const name = isLog() && APP.src.name, sim = isFake(fakeText()), rows = name ? await APP.src.rows() : APP.rx.rows;
     if (!rows.length) APP.say('書き出す値なし');
-    else if (name) await APP.saveFile(`${name.replace(/\.[^.]*$/, '')}${isFake(fakeText()) ? '_sim' : ''}.csv`, UM.csv(rows)); // いつのデータか分かるように，ログと同じ名前
+    else if (name) await APP.saveFile(`${name.replace(/\.[^.]*$/, '')}${sim ? '_sim' : ''}.csv`, UM.csv(rows)); // いつのデータか分かるように，ログと同じ名前．simは，まとめる前に見る．その間に，ほかへ替わることがある
     else await APP.saveCsv('', UM.csv(rows));
   } },
   configOpen: { label: '設定ファイルを開く', can: () => has('config'), run: async () => {
@@ -1091,7 +1109,7 @@ function frame() {
   // 受信元の時計が来ない間は，自分で進める．値を古くするため．終わったログの時計は，受信元が進め続ける
   if (!APP.src || APP.link.state === 'opening') APP.t += passed;
   if (!APP.poller) APP.tc = APP.t;
-  if (canSend() && !APP.rx.ver && APP.rx.last !== null && APP.t - APP.rx.last < UM.STALE && asked < 10 && now - askedAt >= 3000) { asked++; hello(); }
+  if (canSend() && (!APP.rx.ver || (APP.rec.on && bare !== null)) && receiving() && asked < 10 && now - askedAt >= 3000) { asked++; hello(); }
   if (document.hidden) return;
   drawTools();
   drawStatus();

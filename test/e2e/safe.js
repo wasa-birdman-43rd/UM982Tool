@@ -94,7 +94,7 @@ suite(() => {
     await ui.layout('設定');
     await page.locator('.pane-config .bar').getByText('読む', { exact: true }).click();
     await ui.until('読み取り', async () => (await ui.status()).say, '設定の読み取り　OK');
-    want = [...want, 'VERSIONA', 'MODE', 'CONFIG', 'UNILOGLIST'];
+    want = [...want, 'VERSIONA', 'MODE', 'CONFIG', 'UNILOGLIST', 'LOGLIST'];
     await same('読む');
     await page.locator('#config [data-help="config.SIGNALGROUP"] button').click();
     await page.locator('.pop [role^=menuitem]', { hasText: '4 5' }).click();

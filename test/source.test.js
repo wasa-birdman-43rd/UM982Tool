@@ -519,6 +519,14 @@ test('poller：返事が遅い間も，時計は進む．遅れて届いた返�
     A.equal(status.length, n);
   } finally { io.stop(); }
 });
+test('ログとデモのstop()も，シリアルと同じ形を返す．始めていなくても，2回呼んでも', async () => {
+  for (const s of [keep(SRC.log(gga('140000.00'), 'a.log')), keep(SRC.demo())]) {
+    const got = [await s.stop()];
+    await s.start();
+    got.push(await s.stop(), await s.stop());
+    A.deepEqual(got, [1, 2, 3].map(() => ({ ok: true, error: '' })), s.kind);
+  }
+});
 test('シリアル：閉じられなかった理由を，stop()が返す．2回目は聞き直さない', async () => {
   for (const [close, want] of [[async () => ({ ok: false, error: '閉じられません' }), { ok: false, error: '閉じられません' }], [async () => ({ ok: true, error: '' }), { ok: true, error: '' }],
     [async () => { throw new Error('x'); }, { ok: false, error: '内部の通信エラー' }]]) {

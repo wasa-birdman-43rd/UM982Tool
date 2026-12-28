@@ -568,6 +568,7 @@ class Rx {
       for (const [k, v] of Object.entries(c.values)) if (!sane(k, v)) delete c.values[k];
       this._set(c.values, p.text, t);
     } else if (name === 'LOGLIST') {
+      if (this.port !== p.f[0]) for (const [name] of OUTPUTS) delete this.cfg['OUT.' + name]; // ほかのポートの値だった
       this.port = p.f[0];
       this._list = { t, count: null, rows: [] };
     } else if (name === 'UNILOGLIST') {
@@ -681,7 +682,7 @@ function diagnose(rx, { now, state, since = null, base = null, corr = null, ende
   const h = rx.fresh(rx.hdg, now), gap = baseDiff(h, base);
   if (!h && soon(STALE)) wait('heading');
   else if (!h) add('heading', 'warn', 'UNIHEADINGAなし', '基本の出力', 'UNIHEADINGAなし');
-  else if (!h.ok) add('heading', 'bad', h.sol === 'INSUFFICIENT_OBS' ? '解なし　観測不足' : '解なし', `${TITLES[out[1].st === 'bad' ? 'main' : 'sub']}の接続，上空の見通し`, '解なし');
+  else if (!h.ok) add('heading', 'bad', h.sol === 'INSUFFICIENT_OBS' ? '解なし　観測不足' : '解なし', `${TITLES[out[1].st === 'bad' && !(g && g.q) ? 'main' : 'sub']}の接続，上空の見通し`, '解なし');
   else if (gap && gap.over) add('heading', 'warn', `基線長 ${gap.diff > 0 ? '+' : ''}${(gap.diff * 100).toFixed(1)} cm`, '巻尺の値，両アンテナの受信', '基線長の差');
   else if (h.hs > TH.hs) add('heading', 'warn', `σ ${h.hs.toFixed(2)}°`, '両アンテナの受信，基線長の設定', 'σが大きい');
   else add('heading', 'ok', `${turn(h.hdg, 1)}°　σ ${h.hs.toFixed(2)}°`);
@@ -695,6 +696,7 @@ function diagnose(rx, { now, state, since = null, base = null, corr = null, ende
     else add('corr', 'ok', text);
   } else if (link === 'open' && corr.kind === 'ntrip' && corr.gga && !corr.bytes && !(g && g.q)) add('corr', 'warn', '位置待ち', '測位の処置', '位置待ち'); // 基準点を作る配信局は，位置を1つ受け取るまで流さない
   else if (link === 'open' && (corr.bytes === 0 || corr.rate === 0)) add('corr', 'warn', '受信待ち', source, '受信待ち');
+  else if (link === 'open' && corr.rtcm === false) add('corr', 'warn', 'RTCMなし', corr.kind === 'serial' ? '通信速度，データの形式' : 'データの形式', 'RTCMなし');
   else if (link === 'open') add('corr', 'warn', '解に未使用', '基準局との距離，RTCMの種類，上空の見通し', '解に未使用');
   else add('corr', 'off', link === 'connecting' ? '接続中' : '');
   return out;

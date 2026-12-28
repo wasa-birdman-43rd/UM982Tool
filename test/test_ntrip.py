@@ -995,11 +995,12 @@ class Commands(Case):
                 state, _ = self.until(lambda s: s['bytes'] == sum(map(len, self.TEXTS)))
                 self.assertEqual((state['state'], state['error']), ('open', ''))  # 少ないうちは，まだ分からない
                 line.sendall((GGA + b'\r\n') * 20)
+                self.assertIsNone(state['rtcm'])
                 state, _ = self.until(lambda s: s['error'])
-                self.assertEqual((state['state'], state['error'], state['sent'], self.written), ('open', 'RTCMなし．通信速度，データの形式', 0, b''))
+                self.assertEqual((state['state'], state['error'], state['rtcm'], state['sent'], self.written), ('open', 'RTCMなし．通信速度，データの形式', False, 0, b''))
                 line.sendall(GGA + b'\r\n' + REF)  # 1つでも読めたら消える．間にNMEAが混じっていてもよい
                 state, _ = self.until(lambda s: s['sent'])
-                self.assertEqual((state['error'], self.written), ('', REF))
+                self.assertEqual((state['error'], state['rtcm'], self.written), ('', True, REF))
                 line.sendall((GGA + b'\r\n') * 20)
                 bytes_ = state['bytes'] + 20 * (len(GGA) + 2)
                 self.assertEqual(self.until(lambda s: s['bytes'] == bytes_)[0]['error'], '')
@@ -1155,6 +1156,45 @@ class SecondSerial(Case):
         self.corr.close()
         self.assertLess(time.monotonic() - started, 0.5)
 
+    def test_radio_gaps(self):
+        """無線を通すと，枠の途中で間があく．続きが来れば，全部の枠を渡す．"""
+        with socket.create_server(('127.0.0.1', 0)) as server:
+            server.settimeout(5)
+            self.start({**self.config_, 'device': f'socket://127.0.0.1:{server.getsockname()[1]}'})
+            line = server.accept()[0]
+            with line:
+                for at, wait in zip(range(0, len(RTCM), 200), (0.3, 0.9, 0.3, 0.3, 0.3)):  # どれも枠の途中
+                    line.sendall(RTCM[at : at + 200])
+                    time.sleep(wait)
+                line.sendall(RTCM[1000:])
+                state, _ = self.until(lambda s: s['bytes'] == len(RTCM))
+                self.until(lambda s: s['sent'] >= len(RTCM))
+                self.assertEqual(self.written, RTCM)
+
+    def test_gap_in_a_frame(self):
+        """枠の途中で間があいたあと．次の枠の始まりが届いたら，前の枠は捨てる．時計は試験が進める．"""
+        half, other = REF[:10], b'\xd3\x00\x04\x01\x02\x03\x04abc'
+        for name, steps, want in (
+            ('続き', [(0, half), (2900, REF[10:])], [REF]),
+            ('続きの先頭が0xD3でも，次のバイトで決める', [(0, b'\xd3\x00\x04\x01\x02'), (300, b'\xd3'), (300, b'\xff\x04abc')], [b'\xd3\x00\x04\x01\x02\xd3\xff\x04ab']),
+            ('次の枠', [(0, half), (200, other)], [other]),
+            ('次の枠が1バイトずつ，間をあけて', [(0, half), (300, other[:1]), (300, other[1:2]), (300, other[2:])], [other]),
+            ('1バイトだけで切れた', [(0, half[:1]), (300, other)], [other]),
+            ('間がなければ，つながっている', [(0, REF[:5]), (190, REF[5:])], [REF]),  # REFの5バイト目からは D3 02
+            ('3秒来なければ捨てる', [(0, half), (3000, b''), (0, REF[10:] + other)], [other]),
+        ):
+            with self.subTest(name), mock.patch.object(ntrip, 'now_ms', lambda: clock):
+                clock, run, got = 1000.0, ntrip._Run('serial'), []
+                for wait, data in steps:
+                    clock += wait
+                    run.cut(ntrip.LATE)
+                    if data:
+                        run.feed(data)
+                run.finish()
+                while part := run.take():
+                    got.append(part)
+                self.assertEqual(b''.join(got), b''.join(want))
+
     @needs_pty
     def test_half_a_frame(self):
         master, _ = self.plug()
@@ -1163,8 +1203,8 @@ class SecondSerial(Case):
         os.write(master, REF[:10])
         state, copy = self.until(lambda s: s['bytes'] == 10)
         self.assertEqual((state['sent'], self.written, copy), (0, b'', REF[:10]))  # 写しは待たせない
-        time.sleep(0.4)  # 0.2秒続きが来なければ，途中で切れた枠とみて捨てる．次の枠とつなげない
-        for i in range(len(REF)):  # 0.2秒より短い間なら，何秒かかっても1枠のまま渡す
+        time.sleep(0.4)  # 間のあとに枠の始まりが届いたら，前の枠は途中で切れたとみて捨てる．つなげない
+        for i in range(len(REF)):
             os.write(master, REF[i : i + 1])
             time.sleep(0.03)
         self.until(lambda s: s['bytes'] == 35 and s['sent'] == 25)

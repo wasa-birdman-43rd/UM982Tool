@@ -5,7 +5,7 @@ const { open, sleep } = require('./_page.js');
 
 const LIST = [{ mount: 'FAR', name: '遠い局', format: 'RTCM 3.2', nav: 'GPS', lat: 36.2952, lon: 136.2461 }, { mount: 'NOPOS', name: '<b>x</b>', format: 'RTCM 3.3', nav: 'GPS+GLO', lat: null, lon: null }, { mount: 'NEAR', name: '近い局', format: 'RTCM 3.2', nav: 'GPS+QZS', lat: 35.3952, lon: 136.2461 }];
 const boot = (saved) => `
-window.calls = []; window.saves = []; window.src = hand();
+window.calls = []; window.saves = []; window.src = hand('serial', 'COM3'); // 位置が配信局へ送られ，補正が解に効くのは，基板につないでいるときだけ
 const ok = { ok: true, error: '' };
 RTCM.Monitor = class { constructor() { this.reset(); } reset() { Object.assign(this, { bytes: 0, frames: 0, bad: 0, last: null, station: null, rows: [], resets: (this.resets || 0) + 1 }); } push() {} rate() { return 612.4; } list() { return this.rows; } };
 RTCM.distance = (s, lat, lon) => (s ? Math.abs(s.lat - lat) * 111000 : null);
@@ -15,8 +15,8 @@ window.api = { load: async () => (${JSON.stringify(saved)}), save: async (s) => 
   corr_list: async (c) => { calls.push(['list', c]); return window.noList ? { ok: false, error: noList, list: [] } : { ok: true, error: '', list: ${JSON.stringify(LIST)} }; },
   open_file: async (kind) => { calls.push(['file', kind]); return { ok: true, path: 'C:/log/base.rtcm3', text: '', error: '' }; } };
 SRC.poller = () => ({ start() {}, stop() {}, async tick() {} });
-window.corr = { state: 'closed', kind: null, name: '', bytes: 0, sent: 0, rate: 0, age: null, sent_age: null, error: '' };
-window.poll = (change = {}, now = 9e5) => APP.poller.onStatus({ ok: true, state: 'closed', opens: 0, now, rec: { on: false, path: '', bytes: 0 }, corr: Object.assign(corr, change), error: '' });
+window.corr = { state: 'closed', kind: null, name: '', bytes: 0, sent: 0, rate: 0, age: null, sent_age: null, rtcm: null, error: '' };
+window.poll = (change = {}, now = 9e5) => APP.poller.onStatus({ ok: true, state: 'open', opens: 1, port: 'COM3', baud: 115200, dropped: 0, now, rec: { on: false, path: '', bytes: 0 }, corr: Object.assign(corr, change), error: '' });
 APP.boot({ source: src, api }).then(() => { APP.act('layout', 'corr'); src.feed('ok', 2); });`;
 let ui, p;
 before(async () => { ui = await open({ size: [1366, 768], boot: boot({}) }); p = ui.page; await p.locator('#p-corr').waitFor(); await sleep(150); });
@@ -133,12 +133,15 @@ test('4行の表：どこで止まっているか．データが来ていない�
   await ev(() => { poll(); src.lines([], 3000); });
   A.deepEqual(await rows(), [['位置待ち', ''], ['—', 'O'], ['—', 'O'], ['—', 'O']]); // 基板が黙っても同じ
   // 枠の最大（6＋1023バイト）を超えて届いても，1つも読めない：通信速度の間違い，RTCMではない形式
-  await ev(() => poll({ rate: 600, bytes: 1029, age: 0.1, sent: 1029, sent_age: 0.1 }));
+  await ev(() => poll({ rate: 600, bytes: 1029, age: 0.1 }));
   await mon({ bytes: 1029 });
   A.deepEqual((await rows())[1], ['—', '']);
+  await ev(() => poll({ bytes: 1030, rtcm: false, error: 'RTCMなし．通信速度，データの形式' }));
   await mon({ bytes: 1030 });
-  A.deepEqual((await rows()).slice(0, 3), [['受信中', ''], ['RTCMなし', 'W'], ['送信中', '']]);
+  A.deepEqual((await rows()).slice(0, 3), [['受信中', ''], ['RTCMなし', 'W'], ['—', '']]); // 基板へ送るものがない．基板が受け取らないのではない
+  A.equal(await line('error').textContent(), 'RTCMなし．通信速度，データの形式');
   // 流れていたものが，つながったまま止まる
+  await ev(() => poll({ rtcm: true, error: '', sent: 9000, sent_age: 6 }));
   await mon({ bytes: 9000, frames: 30, last: 9e5 - 6000 });
   await ev(() => poll({ rate: 0, bytes: 9000, age: 6 }));
   A.deepEqual((await rows()).slice(0, 3), [['受信待ち', ''], ['正常', 'O'], ['送信中', 'O']]);
@@ -149,6 +152,20 @@ test('4行の表：どこで止まっているか．データが来ていない�
   const { gga, ...back } = kept;
   await mon(back);
   await ev(() => { poll({ state: 'open', rate: 612.4, bytes: 48300, age: 0.42, sent: 48210, sent_age: 9 }); src.feed('rtk', 2); });
+});
+test('基板につないでいないとき：ログやデモの位置は配信局へ行かず，その解に補正は効いていない', async () => {
+  const own = await open({ size: [1366, 768], boot: boot({ layout: 'corr', corr: { host: 'ntrip.example.jp', mount: 'TEST', gga: 10 } }).replace("hand('serial', 'COM3')", "hand('demo')") });
+  try {
+    const page = own.page, state = async (id) => (await line(id, page).locator('td').allTextContents())[1];
+    await page.evaluate(() => { APP.mon.station = { id: 43, lat: 35.3, lon: 136.2 }; src.feed('rtk', 2); });
+    await drawn();
+    A.deepEqual([await state('fix'), await state('caster')], ['RTK Float', '未接続']); // 補正データをつないでいなければ，デモの解をそのまま
+    A.notEqual(await state('distance'), '—');
+    await page.evaluate(() => { poll({ state: 'open', kind: 'ntrip', bytes: 0, rate: 0 }); src.feed('rtk', 1); });
+    await drawn();
+    A.deepEqual([await state('caster'), await state('fix'), await state('distance')], ['位置待ち', '—', '—']);
+    A.deepEqual(own.errors, []);
+  } finally { await own.close(); }
 });
 test('つなぎ直している間（切断）は，欄を変えられない．「切断」を押すと，変えられる', async () => {
   const host = line('host').locator('input');

@@ -298,6 +298,72 @@ class SaveTest(StoreCase):
 class TwoToolsTest(StoreCase):
     """2つ起動したとき．"""
 
+    START = {'version': 1, 'port': None, 'base': None, 'hints': True, 'layout': 'std', 'layouts': {}, 'corr': {'kind': 'ntrip', 'host': '', 'mount': '', 'gga': 0}}
+
+    def both(self):
+        """画面2つの代わり．前に書けた設定を覚えていて，次に保存するときに渡す（web/shell.js の write）．"""
+
+        def screen():
+            state = {'told': self.START, 'store': Store(self.folder)}
+
+            def save(**change):
+                now = {**state['told'], **change}
+                self.assertEqual(state['store'].save(now, state['told']), OK)
+                state['told'] = now
+
+            state['store'].load()
+            return save
+
+        return screen(), screen()
+
+    def test_the_other_tools_changes_stay(self):
+        """片方が変えていない欄は，もう片方が書いた値のまま．はじめは，どちらも初期値を持っている．"""
+        one, two = self.both()
+        corr = {'kind': 'ntrip', 'host': 'caster.example', 'mount': 'AAA', 'gga': 5}
+        one(base=0.523, layout='corr', corr=corr, layouts={'corr': {'span': 60}})
+        two(hints=False)
+        self.assertEqual(Store(self.folder).load(), {**self.START, 'base': 0.523, 'layout': 'corr', 'corr': corr, 'layouts': {'corr': {'span': 60}}, 'hints': False})
+        two(layouts={'std': {'span': 300}}, corr={**self.START['corr'], 'gga': 30})  # 1段下も，変えたものだけ
+        one(base=0.6)
+        self.assertEqual(Store(self.folder).load(), {**self.START, 'base': 0.6, 'layout': 'corr', 'corr': {**corr, 'gga': 30}, 'layouts': {'corr': {'span': 60}, 'std': {'span': 300}}, 'hints': False})
+        one(layouts={})  # 配置を初期状態に戻す
+        two(base=0.4)  # 同じ欄は，あとの方
+        self.assertEqual(Store(self.folder).load(), {**self.START, 'base': 0.4, 'layout': 'corr', 'corr': {**corr, 'gga': 30}, 'layouts': {'std': {'span': 300}}, 'hints': False})
+
+    def test_port_is_one_thing(self):
+        one, two = self.both()
+        one(port={'device': 'COM3', 'id': 'A'})
+        two(port={'device': 'COM5', 'id': 'A'})
+        one(port={'device': 'COM3', 'id': 'B'})
+        self.assertEqual(Store(self.folder).load()['port'], {'device': 'COM3', 'id': 'B'})
+
+    def test_nothing_to_add_to(self):
+        """今のファイルがないか，壊れていれば，全部を書く．足りない欄は，自分の値で埋める．"""
+        self.folder.mkdir(parents=True)
+        for text, want in ((None, {}), ('{"base": 0.', {}), ('[1]', {}), ('{"base": 0.7, "extra": 1}', {'base': 0.7, 'extra': 1})):
+            with self.subTest(text=text):
+                self.file.unlink(missing_ok=True) if text is None else self.file.write_text(text, encoding='utf-8')
+                self.assertEqual(Store(self.folder).save({**self.START, 'hints': False}, self.START), OK)
+                self.assertEqual(json.loads(self.file.read_bytes()), {**self.START, 'hints': False, **want})
+
+    def test_the_file_cannot_be_read(self):
+        """今の中身を読めないときは，書かない．書くと，もう片方の変えた分が消える．"""
+        self.patch(store, 'PAUSE', 0.001)
+        Store(self.folder).save({**self.START, 'base': 0.5})
+        before = self.file.read_bytes()
+        with mock.patch.object(Path, 'read_bytes', side_effect=PermissionError(errno.EACCES, SECRET)):
+            result = Store(self.folder).save({**self.START, 'hints': False}, self.START)
+        self.assertEqual(result, {'ok': False, 'error': '設定を保存できません．権限なし'})
+        self.assertEqual((self.file.read_bytes(), self.names()), (before, ['settings.json']))
+
+    def test_secrets_of_the_file(self):
+        """手で書き足されたパスワードも，次に書くときに落とす．"""
+        self.folder.mkdir(parents=True)
+        self.file.write_text(json.dumps({'corr': {'host': f'wasa:{SECRET}@caster', 'password': SECRET, 'mount': 'A'}}), encoding='utf-8')
+        self.assertEqual(Store(self.folder).save({**self.START, 'hints': False}, self.START), OK)
+        self.assertNotIn(SECRET, self.file.read_text(encoding='utf-8'))
+        self.assertEqual(json.loads(self.file.read_bytes())['corr']['mount'], 'A')
+
     def writer(self, number, times):
         env = {**os.environ, 'PYTHONPATH': str(ROOT)}
         return subprocess.Popen([sys.executable, '-c', WRITER, self.folder, str(number), str(times)], env=env, stderr=subprocess.PIPE)

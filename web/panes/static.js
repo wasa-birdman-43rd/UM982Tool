@@ -29,6 +29,7 @@ function show(now = false) {
   });
   text(place[0], num(begun ? result.lat : null, 8));
   text(place[1], num(begun ? result.lon : null, 8));
+  text(place[2], begun && result.items[3].n ? (result.q == null ? '混在' : UM.QUAL[result.q]) : '—');
   text(mark, begun ? APP.fakeMark(from) : '');
   mark.hidden = !mark.textContent;
   for (const [b, off] of [[buttons[0], test.on || !APP.src], [buttons[1], !test.on], [buttons[2], !begun]]) if (b.disabled !== off) b.disabled = off;
@@ -47,9 +48,9 @@ APP.pane({
     dur = el('b');
     mark = el('span', { class: 'x', hidden: true, 'data-help': 'status.fake' });
     table = el('table', { id: 'static', class: 'fix' }, el('tr', null, COLS.map(([id, title, cls, w]) => el('th', { class: cls || null, style: w ? `width:${w}px` : null, 'data-help': `static.${id}` }, APP.folds(title)))));
-    place = ['緯度', '経度'].map(() => el('td', { class: 'r' }));
+    place = ['平均緯度', '平均経度', '解'].map(() => el('td', { class: 'r' }));
     body.append(el('div', { class: 'bar' }, buttons[0], buttons[1], el('span', { 'data-help': 'static.dur' }, '経過時間', dur), mark, el('i'), buttons[2]), table,
-      el('table', { class: 'fix' }, ['緯度', '経度'].map((name, i) => el('tr', { 'data-help': `static.${['lat', 'lon'][i]}` }, el('th', { style: 'width:84px' }, `平均${name}`), place[i], el('td', { style: 'width:122px' }, '°')))));
+      el('table', { class: 'fix' }, ['平均緯度', '平均経度', '解'].map((name, i) => el('tr', { 'data-help': `static.${['lat', 'lon', 'quality'][i]}` }, el('th', { style: 'width:84px' }, name), place[i], el('td', { style: 'width:122px' }, i < 2 ? '°' : ''))))); // 解の種類が途中で変わると，ばらつきはその分も含む
     wipe();
     APP.on('line', () => { if (test.on) { if (early) { early = false; test.start(APP.t); } waiting = false; test.add(APP.rx); from = APP.sourceName(); } }); // 名前は測ったときのもの．書き出すのは，切ったあとのことがある
     APP.on('status', () => { if (APP.link.state === 'closed') finish(APP.link.ended ? APP.rx.last : APP.t); }); // ログの終わりと，利用者の切断．結果は残す

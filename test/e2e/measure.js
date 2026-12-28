@@ -108,7 +108,8 @@ suite(() => {
     const { name, rows } = await csv(ui, 'static.csv');
     A.match(name, /^um982_static_\d{8}_\d{6}_sim\.csv$/);
     A.deepEqual(rows.slice(0, 2), [['受信元', '擬似UM982'], ['項目', '単位', '点数', '平均', 'σ', '最大の偏り', '欠落 [回]', '経過時間 [s]']]);
-    A.deepEqual(rows.slice(2).map((r) => r.slice(0, 2)), [['方位', '°'], ['ピッチ', '°'], ['基線長', 'm'], ['東西', 'm'], ['南北', 'm'], ['高さ', 'm'], ['緯度', '°'], ['経度', '°']]);
+    A.deepEqual(rows.slice(2).map((r) => r.slice(0, 2)), [['方位', '°'], ['ピッチ', '°'], ['基線長', 'm'], ['東西', 'm'], ['南北', 'm'], ['高さ', 'm'], ['緯度', '°'], ['経度', '°'], ['解（0なし 1単独 2DGNSS 4Fix 5Float）', '']]);
+    A.deepEqual([rows.at(-1)[3], await page.locator('#p-static [data-help="static.quality"] td').first().textContent()], ['4', 'RTK Fix']); // 始める前に，Fixになるのを待っている
     // 画面もCSVも，基板が出した行から別に計算した値と，表示の桁まで同じ
     const same = (v, row, title, digits, whole = true) => [mean, sd, most].every((f, i) => (whole || i ? f(v).toFixed(digits) === shown[title][i] && f(v).toFixed(4) === row[3 + i] : row[3] === ''))
       && row[2] === String(v.length) && row[6] === '0';

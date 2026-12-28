@@ -8,7 +8,7 @@ const FAKE = `
 window.calls = [];
 const ITEMS = [['hdg', '方位', '°', 144.25, 0.2134, 0.61], ['pitch', 'ピッチ', '°', -0.0001, 0.4, 1.2], ['len', '基線長', 'm', 0.50012, 0.00118, 0.0036], ['e', '東西', 'm', null, 0.31, 0.9], ['n', '南北', 'm', null, 0.42, 1.1], ['u', '高さ', 'm', 86.4321, 0.8, 2.5]];
 STATS.Static = class { constructor() { this.n = 0; } start(t) { this.on = true; this.n = 0; this.from = t; calls.push(['start', t]); } stop(t) { this.on = false; this.to = t; calls.push(['stop', t]); } add(rx) { this.n++; this.rx = rx; }
-  result(t) { calls.push(['result', t]); const to = this.on ? t : this.to; return { on: this.on, dur: (to - this.from) / 1000, lat: 35.29519651, lon: 136.2461007, items: ITEMS.map(([key, label, unit, mean, sd, max]) => ({ key, label, unit, n: this.n, mean, sd, max, miss: 2 })) }; } };
+  result(t) { calls.push(['result', t]); const to = this.on ? t : this.to; return { on: this.on, dur: (to - this.from) / 1000, lat: 35.29519651, lon: 136.2461007, q: window.kind === undefined ? 1 : window.kind, items: ITEMS.map(([key, label, unit, mean, sd, max]) => ({ key, label, unit, n: this.n, mean, sd, max, miss: 2 })) }; } };
 window.args = []; // CSVに渡したもの
 STATS.staticCsv = (r, ...more) => { args.push(more); return '\\ufeff静止' + r.dur; };
 window.given = []; // avgPos に渡した点
@@ -58,7 +58,19 @@ test('静止試験：メニューから出し，開始から停止までを表�
   A.ok(+count > 61 * 15 && +count <= lines, count); // 届いた行のたびに渡す
   A.deepEqual(got, [['項目', '平均', 'σ', '最大の偏り', '単位', '点数', '欠落'], ['方位', '144.250', '0.213', '0.610', '°', count, '2'], ['ピッチ', '0.000', '0.400', '1.200', '°', count, '2'], ['基線長', '0.5001', '0.0012', '0.0036', 'm', count, '2'],
     ['東西', '—', '0.3100', '0.9000', 'm', count, '2'], ['南北', '—', '0.4200', '1.1000', 'm', count, '2'], ['高さ', '86.4321', '0.8000', '2.5000', 'm', count, '2']]);
-  A.deepEqual(await table('#static + table'), [['平均緯度', '35.29519651', '°'], ['平均経度', '136.24610070', '°']]);
+  A.deepEqual(await table('#static + table'), [['平均緯度', '35.29519651', '°'], ['平均経度', '136.24610070', '°'], ['解', '単独測位', '']]);
+  const quality = () => p.locator('#p-static [data-help="static.quality"] td').first().textContent();
+  await ev(() => { window.kind = null; });
+  await press('static.start');
+  await ev(() => src.feed('ok', 1));
+  await until('混在', async () => (await quality()) === '混在'); // 測っている間に，解の種類が変わった
+  await ev(() => { window.kind = 4; });
+  await until('Fixだけ', async () => (await quality()) === 'RTK Fix');
+  await press('static.stop');
+  await ev(() => { delete window.kind; calls.length = 0; });
+  await press('static.start');
+  await ev(() => src.feed('ok', 61));
+  await press('static.stop');
   await press('static.csv');
   const [name, text] = await ev(() => saved.pop());
   A.match(name, /^um982_static_\d{8}_\d{6}_sim\.csv$/); // 偽の値は，名前でも分かる

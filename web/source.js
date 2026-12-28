@@ -33,7 +33,7 @@ function demo({ scn = 'ok', now = () => performance.now(), start } = {}) {
       timer = setInterval(source.tick, TICK);
       return { ok: true, error: '' };
     },
-    async stop() { clearInterval(timer); timer = null; waiting = []; },
+    async stop() { clearInterval(timer); timer = null; waiting = []; return { ok: true, error: '' }; },
     async send(text) {
       if (timer === null) return { ok: false, error: '未接続' };
       waiting.push(...machine.command(text));
@@ -165,6 +165,7 @@ function log(text, name, { now = () => performance.now() } = {}) {
       stopped = true;
       filling = state.playing = false;
       state.pos = next;
+      return { ok: true, error: '' };
     },
     async send() { return { ok: false, error: '再生中は送れません' }; },
     pause() { state.playing = false; },
