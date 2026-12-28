@@ -38,8 +38,11 @@ NO_RECORD = {'on': False, 'path': '', 'bytes': 0}
 
 
 def now_ms():
-    """単調に進む時計[ms]．行の到着時刻とnowは，どちらもこれで測る．"""
-    return time.monotonic() * 1000
+    """単調に進む時計[ms]．行の到着時刻とnowは，どちらもこれで測る．
+
+    time.monotonic() は，WindowsのPython 3.12では約16 ms刻み．10 Hzの間隔が94 msと109 msに見える．
+    """
+    return time.perf_counter() * 1000
 
 
 def _is_socket(name):

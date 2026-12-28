@@ -118,18 +118,15 @@ function step(t0, u0, t, u) {
 }
 /* 抜けた回数．timesは届いた時刻，clocksは受信機の時刻 */
 function gaps(times, clocks, from, to) {
-  const n = times.length, ms = new Float64Array(Math.max(0, n - 1)), came = [];
-  for (let i = 1; i < n; i++) {
-    ms[i - 1] = step(times[i - 1], clocks[i - 1], times[i], clocks[i]);
-    if (times[i] !== times[i - 1]) came.push(times[i] - times[i - 1]);
-  }
+  const n = times.length, ms = new Float64Array(Math.max(0, n - 1));
+  for (let i = 1; i < n; i++) ms[i - 1] = step(times[i - 1], clocks[i - 1], times[i], clocks[i]);
   const period = percentile(ms, 50), lost = (x, usual = period) => (x > 1.5 * usual ? Math.round(x / period) - 1 : 0);
   if (!period) return 0;
-  // 始めと終わりの無音は，届いた時刻で測る．まとまって届く間隔までは，抜けたとみない
-  const pause = Math.max(period, percentile(came, 50) || 0);
-  let s = lost(times[0] - from, pause) + lost(to - times[n - 1], pause);
-  for (const x of ms) s += lost(x);
-  return s;
+  // 始めと終わりの無音は，届いた時刻で測る．欠落がなくても，これだけあいたことがある長さまでは，抜けたとみない．
+  // 115200 bpsでは，衛星の行が続く間，次の行が0.2〜0.3秒遅れて届く
+  let s = 0, pause = period;
+  ms.forEach((x, i) => { const k = lost(x); if (k) s += k; else pause = Math.max(pause, times[i + 1] - times[i]); });
+  return s + lost(times[0] - from, pause) + lost(to - times[n - 1], pause);
 }
 /* 平均，σ，最大の偏り */
 function spread(v, circle) {
