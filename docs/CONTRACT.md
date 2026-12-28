@@ -70,7 +70,7 @@
 - 命令への返事は，先頭の文字を含む検査と含まない検査の，どちらかが合えば読む．ほかの文は1通りだけ．
 - 知らない衛星系のGSV，GSVHは，同じ名前が2回届いてから`live`と`series`に入れる．化けた行の検査が，偶然合うことがあるため．`msgs`には1回目から入る．
 - `$devicename,…`と，`UNILOGLIST`の`*XX`のない行は，エラーに数えない．`UNILOGLIST`に`*XX`があって合わなければ，エラー．
-- 範囲外の値（緯度90°超，分が60以上，仰角90°超，方位角360°超，受信強度99超など）は`null`．
+- 範囲外の値（緯度90°超，分が60以上，仰角90°超，方位角360°超，受信強度99超など）は`null`．ほかの数も，±10億を超えれば`null`．
 - `cfg`は，命令に`OK`が返ったら，その命令で変わる項目を消す（読み直すまで`—`）．`RESET`，`FRESET`，信号の組の`OK`と，`$devicename`で全部消す．`$devicename`では`ver`も`null`にする（別の基板かもしれない）．`CONFIG`と`MODE`の返事は，その行で決まる項目を消してから値を入れる（`FIXLENGTH`なら，基線長と許容差が消えたままになる）．
 - `UNILOGLIST`は，数の行と行数が合ってから`cfg`に入れる．載っていない出力は0．出力のポートが2つ以上あり，つないでいるポートが分からないときは，`COM1`〜`COM3`の全部で値が同じ項目だけを入れる．
 - `LOGLIST`の返事（`<LOGLIST COM1 …`，`<\t13`，`<\tGPRMC COM1 1`…）も，`UNILOGLIST`と同じに読む．1行目のポートを`port`に入れる．エラーに数えない．
@@ -79,7 +79,7 @@
 
 | 名前 | 中身 |
 |---|---|
-| `diagnose(rx, {now,state,since,base,corr,ended})` | 6行の配列．下の表．`state`，`since`，`ended`は`APP.link`のもの．`base`はツールバーの基線長[m]か`null`．`corr`は，受信元が`serial`のときだけ`APP.corr`，ほかは`null` |
+| `diagnose(rx, {now,state,since,base,corr,ended})` | 6行の配列．下の表．`state`，`since`，`ended`は`APP.link`のもの．`base`はツールバーの基線長[m]か`null`．`corr`は，受信元が`serial`のときだけ`APP.corr`に`gga`（位置の送信間隔[s]．送らないなら0）を足したもの，ほかは`null` |
 | `baseDiff(hdg, base)` | 基線長の差`{diff,over}`．`diff`は**受信機の計算値−ツールバーの値**[m]で，0.1 mmに丸めてある．`over`は3 cmを超えたか．解がないとき，`base`が`null`のときは`null`．方位の枠の黄色もこれで決める |
 | `lineTime(line)` | その日のUTCでのms（0以上86400000未満）．GGA，RMC，GSTと，Unicoreのヘッダ（うるう秒を引く）．時刻がない，`UNKNOWN`，検査が合わない行は`null` |
 | `hms(ms)` | `utc()`の値を`'14:18:49.3'`の形にする．一番近い0.1秒に丸め，`23:59:59.9`を超えない．`null`なら`'—'` |
@@ -92,11 +92,11 @@
 | `exportConfig(values)` | 設定ファイルの文字列．1行1命令．`#`の行は注釈．危険な命令は，信号の組のほかは出さない |
 | `importConfig(text)` | `{values,ignored:[読まなかった行]}`．値を返すだけで，何も送らない |
 | `OUTPUTS`，`BASIC`，`READ` | `[[命令名,説明,既定の周期s],…]`，「基本の出力を始める」で送る命令，「今の設定を読む」で送る命令 |
-| `fieldNames(name, f)` | 中身の列の名前．`f`と同じ長さ．分からない欄は「14番目」の形．出典がなく推測で付けた名前は，後ろに「（推測）」 |
+| `fieldNames(name, f)` | 中身の列の名前．`f`と同じ長さ．分からない欄は「14番目」の形 |
 | `QUAL`，`SYS`，`ST`，`TH`，`COLUMNS`，`STALE` | 解の種類の名前，衛星系の順と名前，状態の名前，しきい値（仮），CSVの列，3000 |
 | `nmea(b)`，`uni(b)`，`reply(text)` | 検査の値を付けた行を作る（試験と擬似データ用） |
 
-項目（`key`）：`OUT.GPGGA`のような`OUT.命令名`（周期[s]，0は出さない），`HEADING.LENGTH`と`HEADING.TOL`（cm），`HEADING.OFFSET`と`HEADING.PITCH`（°），`MODE`（`'ROVER SURVEY'`），`SIGNALGROUP`（`'3 6'`），`COM1`〜`COM3`（読むだけ）．
+項目（`key`）：`OUT.GPGGA`のような`OUT.命令名`（周期[s]，0は出さない），`HEADING.LENGTH`と`HEADING.TOL`（cm．許容差は0.1から．0は基板が断るはず），`HEADING.OFFSET`と`HEADING.PITCH`（°），`MODE`（`'ROVER SURVEY'`），`SIGNALGROUP`（`'3 6'`），`COM1`〜`COM3`（読むだけ）．
 
 ### 診断の6行
 
@@ -109,7 +109,7 @@
 | `fix` 測位 | `q=0` | GGAが古い | `単独測位` |
 | `sub` 副アンテナ | 主アンテナと同じ | 同じ | 同じ |
 | `heading` 方位 | 解なし | UNIHEADINGAが古い，基線長の差が3 cmを超える，σが1.0°を超える | `144.3°　σ 0.21°` |
-| `corr` 補正データ | `corr.state`が`lost` | `open`なのに解に使われていない（`corr.bytes`か`corr.rate`が0なら「受信待ち」，流れていれば「解に未使用」），`q`が2，4，5で古さが15秒を超える（古い） | `q`が2，4，5．値は古さ |
+| `corr` 補正データ | `corr.state`が`lost` | `open`なのに解に使われていない（`corr.bytes`か`corr.rate`が0なら「受信待ち」．そのうち，NTRIPで位置を送る設定なのに，まだ1バイトも届かず，測位もしていないなら「位置待ち」．流れていれば「解に未使用」），`q`が2，4，5で古さが15秒を超える（古い） | `q`が2，4，5．値は古さ |
 
 - 通信が`bad`のとき，つないでから最初の行を待つ間，`state`が`closed`（未接続）か`opening`（接続中）のときは，ほかの5行が`off`．
 - 受信が始まってから（3000 ms以上途切れたら，戻ってから）まだ1度も届いていない項目は，`off`の「受信待ち」．待つのは，主アンテナと副アンテナが4秒，測位と方位が3秒まで．衛星0機の行や，解のない行が届いたら，すぐ判定する．
@@ -168,7 +168,7 @@
 ## 5. source.js（`SRC`）　段階0ではデモだけ．ログとシリアルは結合の担当
 
 ```
-受信元 = { kind:'demo'|'log'|'serial', name, sim, start()→Promise<{ok,error}>, stop()→Promise<{ok,error}か，なし>, send(text)→Promise<{ok,error}>, onLines(lines, t) }
+受信元 = { kind:'demo'|'log'|'serial', name, sim, start()→Promise<{ok,error}>, stop()→Promise<{ok,error}>, send(text)→Promise<{ok,error}>, onLines(lines, t) }
 ```
 
 - 使う側が`onLines`に関数を入れてから`start()`を呼ぶ．行が0本でもおよそ50 msごとに呼び，時計を進める．到着時刻が違う行は，時刻ごとに分けて呼ぶ．`stop()`を呼んだあとは呼ばない．
@@ -285,7 +285,7 @@
 
 1. 接続：前の受信元を`await stop()`，`rx.reset()`，`APP.frozen`を戻す，`start()`．`start()`が失敗したら，返った`error`を`APP.link.error`に入れ，次に接続するまで残す（`poll()`の`state`が`closed`の間は，`poll()`の`error`で上書きしない）．F2は，`opening`の間も切断として働く．
 2. `opens`が変わったら，`rx.renew()`，`since`を今の`t`にし，`VERSIONA`を1回送る．デモは，始めたときに1回送る．
-3. `rx.ver`がなく，正しい行が届いている間は，3秒おきに`VERSIONA`を送り直す．1つの接続で10回まで．
+3. `rx.ver`がなく，正しい行が届いている間は，3秒おきに`VERSIONA`を送り直す．1つの接続で10回まで．基板が起動し直したら（`$devicename`），10回を数え直す．
 4. 記録を始めたときも`VERSIONA`を送る（ログに版が残り，再生でも偽データと分かる）．
 
 **利用者の操作なしに送ってよい命令は，`VERSIONA`だけ．**
@@ -422,9 +422,9 @@
 | `poll()` | 第8節の`poll()`に，`corr`（第9節の状態）と`rtcm`（写し．`[[到着時刻ms, base64],…]`）を足したもの |
 | `record(on)` | `{ok,path,bytes,error}` |
 | `corr_open(config)`，`corr_close()`，`corr_list(config)` | `{ok,error}`，`{ok,error}`，`{ok,error,list}` |
-| `load()`，`save(settings)` | 設定（なければ`{}`），`{ok,error}` |
+| `load()`，`save(settings)` | 設定（なければ`{}`，読めなければ`{error}`．第10節），`{ok,error}` |
 | `save_file(name, text)` | `{ok,path,text,error}`．保存先を選ぶ窓を出し，UTF-8で書く．やめたら`ok:false`，`error:''` |
-| `open_file(kind)` | 同じ．`kind`は`log`（latin-1で読む），`config`（UTF-8），`rtcm`（読まずに`path`だけ返す）．`log`と`config`は100 MBまで |
+| `open_file(kind)` | 同じ．`kind`は`log`（latin-1で読む），`config`（UTF-8），`rtcm`（読まずに`path`だけ返す）．`log`と`config`は100 MBまで．文字でないデータが多く，画面へ渡す文が5億文字を超えるものも断る（WebView2が受け取れないため） |
 
 **pywebviewは，呼び出しごとに別のスレッドで動かす．** 続けて呼んだものが，呼んだ順に動くとは限らない．
 
@@ -444,7 +444,7 @@
 | `close()`，`write(bytes)` | `{ok,error}` |
 | `poll()` | `{state,opens,port,baud,lines,t,now,dropped,error,rec}` |
 | `record(on, folder)` | `{ok,path,bytes,error}`．ファイル名は`um982_年月日_時分秒.log`．なければフォルダを作る |
-| `last_gga` | 最後に届いたGGAの行（`bytes`，改行なし）．まだないとき，届いてから`GGA_KEEP`（10秒）を過ぎたときは`None`．古い位置を配信局へ送り続けないため |
+| `last_gga` | 最後に届いたGGAの行（`bytes`，改行なし）．NMEAの検査の合う行だけ．まだないとき，届いてから`GGA_KEEP`（10秒）を過ぎたときは`None`．化けた位置と古い位置を，配信局へ送らないため |
 
 状態
 
@@ -452,7 +452,7 @@
 - `lost`は開いたあとに途切れた状態．1秒ごとに，前と同じ速度で開き直す．`close()`するまで続ける．速度の判定はやり直さない．
 - `opens`は開いた回数．`open()`でも開き直しでも1増える．減らない．
 - `lost`の間の`record(True)`は`ok:false`．記録中の`record(True)`は，今の記録をそのまま返す．
-- 開き直しは，同じ名前のポートを先に試す．`id`で別の名前へ移るのは，`id`にシリアル番号があるとき，または，途切れたあとに現れたポートで同じ`id`が1つだけのとき．シリアル番号のない変換ICは，同じ部品なら`id`が同じになり，隣の別の機器を開いてしまうため．つないでいる間に並んで見えていた，同じ`id`のポートには，どちらのときも移らない（番号が全部同じ変換ICがあるため）．移ったら`port`を新しい名前にする．ポートは自分の`ports()`で探す（試験で差し替える）．
+- 開き直しは，同じ名前のポートを先に試す．それが一覧から消えていれば，途切れたあとに現れたポートで，同じ`id`が1つだけのとき，そこへ移る．つないだときと，途切れたときに見えていた同じ`id`のポートには，シリアル番号があっても移らない（番号のない変換ICと，番号が全部同じ変換ICがあり，隣の別の機器を開いてしまうため）．一覧が取れない間は，前の名前だけを開く．移ったら`port`を新しい名前にする．ポートは自分の`ports()`で探す（試験で差し替える）．
 
 受信
 
@@ -461,7 +461,7 @@
 - `close()`と`open()`は，取られていない前の行を捨てる．
 - `maxlines`（既定20000）を超えたら古い方から捨て，`dropped`に**`open()`してからの累計**を入れる．自動の開き直しでは0に戻さない．
 - 開いた直後と，つなぎ直した直後の最初の行は，`$`か`#`で始まらなければ捨てる．改行が来ないまま20000バイトたまったら，そこで1行にする．
-- 記録は，捨てた断片も含めて受信したままのバイト列．`rec`は`{on,path,bytes}`．途切れても同じファイルに続ける．`close()`で終わる．`open`でなければ`record(True)`は`ok:false`．書けなくなったら，記録を止めて`error`に入れる．
+- 記録は，捨てた断片も含めて受信したままのバイト列．`rec`は`{on,path,bytes}`．途切れても同じファイルに続ける．90 MBを超えたら，次の行から新しいファイルに分ける（`open_file`が100 MBまでのため）．`path`は今のファイル，`bytes`は始めてからの合計．`close()`で終わる．`open`でなければ`record(True)`は`ok:false`．書けなくなったら，記録を止めて`error`に入れる．
 
 送信と，開き方
 
@@ -475,7 +475,7 @@
 ## 9. ntrip.py（`Corr`）　担当D
 
 ```
-Corr(sink, gga)      sink(bytes)→{ok,error}　gga()→bytes か None
+Corr(sink, gga)      sink(枠)→{ok,error}　gga()→bytes か None
 config = {kind:'ntrip', host, port, mount, user, password, gga}      ggaは送る間隔[s]．0なら送らない
        | {kind:'serial', device, baud}
        | {kind:'file', path, rate, loop}                            rateは流す速さ[B/s]
@@ -484,7 +484,7 @@ config = {kind:'ntrip', host, port, mount, user, password, gga}      ggaは送�
 | 関数 | 返すもの |
 |---|---|
 | `open(config)`，`close()` | `{ok,error}`．`open`は待たずに戻る．設定の間違いは，返り値と`poll()`の`error`の両方に入れる |
-| `list(config)` | `{ok,error,list:[{mount,name,format,nav,lat,lon}]}`．`lat`，`lon`は数か`None`．10秒で打ち切る |
+| `list(config)` | `{ok,error,list:[{mount,name,format,nav,lat,lon}]}`．`lat`，`lon`は数か`None`．10秒で打ち切る．途中で切れたら，届いた行までを返し，`ok`は真のまま，`error`は「一覧の途中で切断」か「一覧の途中で打ち切り」 |
 | `poll()` | `(状態, [(到着時刻ms, bytes),…])`．2つ目は前の`poll()`からの写しで，時計は`link.now_ms()`と同じ．たまって1 MBを超えたら古い方から捨てる |
 
 状態は`{state,kind,name,bytes,sent,rate,age,sent_age,error}`．`name`はマウントポイントかポートかファイル名，`bytes`は受け取った量，`sent`は基板へ書けた量，`rate`は直近5秒の平均[B/s]．`age`は最後に受け取ってから，`sent_age`は最後に基板へ書けてからの秒で，まだなければ`None`．
@@ -496,20 +496,21 @@ config = {kind:'ntrip', host, port, mount, user, password, gga}      ggaは送�
 | `open` | つながった．まだ何も届いていなくても |
 | `lost` | 切れた，または最初の接続に失敗した．つなぎ直しを試している間も，つながるまで`lost`のまま．2台目のシリアルが開けないときも同じ |
 
-- 受け取ったら，画面を待たずに`sink`へ渡す．**RTCMの枠の途中で切って渡さない．** 命令がそこへ割り込むと，枠も命令も壊れるため．見るのは`0xD3`と長さの欄（上位6ビットが0）だけで，番号とCRCは読まない．枠でないものはそのまま流し，0.2秒続きが来なければ，途中でも流す．
+- 受け取ったら，画面を待たずに`sink`へ渡す．**渡すのは，そろったRTCMの枠だけ．** ほかの文字は，基板が命令として実行するため（`FRESET`と書かれたファイルなど）．枠の途中で命令が割り込むと，枠も命令も壊れるので，枠は切らずに渡す．見るのは`0xD3`と長さの欄（上位6ビットが0）だけで，番号とCRCは読まない．枠でないものと，そろわなかった枠は捨て，`poll()`の写しにだけ残す．続きの来ない枠は，シリアルでは0.2秒，NTRIPでは切れたとき，ファイルでは終わりで捨てる．
 - `sink`が失敗しても受信は続け，`error`に入れる．次に成功したら消す．
-- 基板へ書けずにたまるのは32 KBまで．超えたら，古い枠から捨てて`error`に入れる（古い補正は役に立たないため）．ファイルは，捨てずに待つ．
-- 切れたら，1，2，4，8，15秒と間を空けてつなぎ直す．**認証の失敗と，マウントポイントがないときは繰り返さない．** ただし，`open()`のあとに1バイトでも受け取っていれば続ける（基準局が一時的に落ちただけのときに，補正が切れたままにならないため．`state`は`lost`，`error`は理由）．
+- 基板へ書けずにたまるのは32 KBまで．超えたら，古い枠から捨てる．3秒より長く待った枠も捨てる（古い補正は役に立たないため）．捨てたことは，最後に捨ててから5秒，`error`に入れる．ファイルは，捨てずに待つ．
+- `open`で，1029バイトを超えて届いたのに枠が1つもなければ，`error`は「RTCMなし．…」．ファイルを流し終えて枠が1つもなければ，`closed`で「○○にRTCMなし」．
+- 切れたら，1，2，4，8，15秒と間を空けてつなぎ直す．NTRIPは，10秒続けて流れたら，間を1秒に戻す（少し流れては切られることを，1秒ごとに繰り返さないため）．**認証の失敗と，マウントポイントがないときは繰り返さない．** ただし，`open()`のあとに1バイトでも受け取っていれば続ける（基準局が一時的に落ちただけのときに，補正が切れたままにならないため．`state`は`lost`，`error`は理由）．
 - 接続してから最初の返事まで`ANSWER`（10秒），つながったあと1バイトも来ないまま`SILENCE`（30秒．NTRIPだけ）で，切れたとみなす．どちらもクラスの値で，試験では縮める．`gga`が0より大きく，その接続でまだ位置を送れず，1バイトも来ていない間は，`SILENCE`で切らない（`state`は`open`，`error`は`''`）．無音は，最初に位置を送ったときから数える．
 - `gga()`が`None`の間は，1秒ごとに見る．取れたらすぐ送り，あとは間隔どおり．基準点を作る配信局は，GGAが来るまで流さないため．
-- 位置が空か，解の種類が0のGGAは，配信局へ送らず，まだないものとして扱う．この判定は`ntrip.py`に置く．Python側で受信文字列の欄を読むのは，ここだけ．
+- 位置が空か，解の種類が0のGGAは，配信局へ送らず，まだないものとして扱う．この判定は`ntrip.py`に置く．Python側で受信文字列の中身を読むのは，ここと，`link.py`の`last_gga`の検査だけ．
 - 配信局はNTRIP 1（`ICY 200 OK`）と2（`HTTP/1.1`，`chunked`）の両方に対応する．TLSには対応しない．
-- 返事の種類が書かれていなくても，本体が`SOURCETABLE`，`STR;`，`CAS;`，`NET;`のどれかで始まれば，配信局の一覧とみなし，基板へ流さない（マウントポイントがないとき，として扱う）．
+- 返事の種類が書かれていなくても，本体が`SOURCETABLE`，`STR;`，`CAS;`，`NET;`のどれかで始まれば，配信局の一覧とみなし，基板へ流さない（マウントポイントがないとき，として扱う）．`200`でも，本体がHTML，XML，JSONなら「配信局ではない応答」，`ERROR`で始まる文なら，その理由として扱う．
 - `host`は，文字，数字，`.`，`-`，`_`だけ．前の`http://`と`ntrip://`は取る．コロンのあるもの（ポート番号，IPv6の番号，`名前:パスワード@`）は「書式が不正」とし，**入力した文字を`error`に写さない．** 配信局が返した文も写さない．
 
 ## 10. store.py（`Store`）　結合の担当
 
-`Store(folder)`の`load()`は設定の`dict`，`save(settings)`は`{ok,error}`．名前に`pass`か`pw`を含む欄は，どの深さでも保存しない．`host`の欄に`@`か`:`があれば，空にして保存する（`名前:パスワード@アドレス`と書く人がいるため．つながらない形なので，失うものはない）．別の名前で書いてから置き換える．壊れたファイルは`settings.broken.json`に移し，`{}`を返す．前の設定を読めなかったときは，返す`dict`に`error`（画面にそのまま出せる日本語）を足してよい．画面は起動のときに知らせる．
+`Store(folder)`の`load()`は設定の`dict`，`save(settings)`は`{ok,error}`．名前に`pass`か`pw`を含む欄は，どの深さでも保存しない．`host`の欄は，文字，数字，`.`，`-`，`_`だけ（前の`http://`と`ntrip://`は可）でなければ，空にして保存する．`user`の欄に`:`があれば，空にして保存する（`名前:パスワード@アドレス`や`名前:パスワード`と書く人がいるため．どちらも，つながらない形なので，失うものはない）．別の名前で書いてから置き換える．壊れたファイルは`settings.broken.json`に移し，`{error}`だけを返す．読めないとき（ほかのソフトが使用中など）も`{error}`だけを返し，次に`load()`で読めるまで，`save()`を断る（画面は空の設定で始まっていて，書くと，前の設定が全部消えるため）．`error`は，画面が起動のときに知らせる．
 
 ```
 { version:1, port:{device,id}, baud:'auto'|整数, base:m|null, hints:true, layout:'std', layouts:{…}, corr:{passwordを除いたconfig} }
@@ -517,6 +518,7 @@ config = {kind:'ntrip', host, port, mount, user, password, gga}      ggaは送�
 
 - `layouts`の中身はEが決める．欄の名前に`pass`と`pw`を使わない（保存されないため）．
 - `APP.save()`は設定が変わるたびに呼び，500 ms以内にまとめて1回書く．失敗したら知らせる．同じ理由が続く間は1回だけ．閉じるときの保存だけに頼らない．
+- 補正データの「配信局」と「ユーザー名」は，打っている途中では保存せず，欄を離れたときに保存する（打ちかけの`名前:パスワード`は，まだ「:」がなく，見分けられないため）．
 - 抜き差しで`poll()`の`port`が替わったら，選んでいるポートと`port`の設定も，新しい名前にして保存する．
 - 起動時のポート：名前と`id`の両方が合うもの．なければ，同じ`id`が1つだけならそれ．ほかは選ばない．
 
@@ -541,7 +543,7 @@ config = {kind:'ntrip', host, port, mount, user, password, gga}      ggaは送�
 |---|---|
 | 知っている命令 | `$command,送ったままの命令,response: OK*XX` |
 | 知らない命令 | `$command,送ったままの命令,response: PARSING FAILD NO MATCHING FUNC  大文字にした命令*XX`（空白2つ）．`GPGGA`のように周期のない出力の命令も，これ |
-| `VERSIONA`，`VERSION` | `OK`のあと`#VERSIONA,…;UM982,SIM-ESP32,-,-,-,2026/12/27*CRC`（`VERSION`なら`#VERSION`） |
+| `VERSIONA`，`VERSION` | `OK`のあと`#VERSIONA,…;"UM982","SIM-ESP32","-","-","-","2026/12/27"*CRC`（`VERSION`なら`#VERSION`） |
 | `MODE` | `OK`のあと`#MODE,…;MODE ROVER SURVEY,*XX`（2桁） |
 | `CONFIG` | `OK`のあと`$CONFIG,項目,CONFIG 項目 値*XX`を並べる．`COM1`〜`COM3`，`SIGNALGROUP`，`HEADING`2行（`LENGTH 50 2`か`FIXLENGTH`と，`OFFSET 0 0`）．終わりの印はない |
 | `UNILOGLIST` | `OK`のあと，`#UNILOGLIST,…;`（検査なし），数，`GPGGA COM1 0.2`の形の行 |

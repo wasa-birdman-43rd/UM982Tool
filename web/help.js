@@ -10,7 +10,7 @@ const NEXT = '次の接続から効き，次の起動でも残る．つないで
 const CORR_NEXT = '補正データの次の接続から効き，次の起動でも残る．補正データをつないでいる間は変えられない．';
 const SEND = '「送る」ですぐ効く．「基板に保存」をしないと，電源を切ったときに消える．';
 const SATS = '10機以上，平均35 dB-Hz以上（仮）';
-const AGC = 'ふだんは60前後．つながっていないか，線が切れていると110くらい（資料の要約）';
+const AGC = 'ふだんは60前後．未接続か断線で110くらい（資料の要約）';
 const QUALITY = '単独測位は衛星だけ，DGNSSとRTKは基準局の補正データも使う．RTK Fixが最も細かく，Floatはその手前．';
 
 const CONNECT = { title: '接続，切断（`F2`）', what: '選んだポートの基板につなぐ．つないでいる間に押すと切る．つなぐと，前につないでいた物の値とグラフは消える．', src: '`VERSIONA`（版を聞くだけ）' };
@@ -427,7 +427,7 @@ const HELP = {
   'config.HEADING_TOL': { title: '基線長の許容差 [cm]', what: '基線長に認める，ずれの幅（0より大きい値）．基線長と組で送る．目安は，実機で決める．', change: SEND, src: '`CONFIG HEADING LENGTH`' },
   'config.HEADING_OFFSET': { title: '方位の補正 [°]', what: '取り付け角のずれを足して直す．−180〜180°．ピッチの補正と組で送る．', change: SEND, src: '`CONFIG HEADING OFFSET`' },
   'config.HEADING_PITCH': { title: 'ピッチの補正 [°]', what: '取り付けた傾きのずれを足して直す．−90〜90°で，方位の補正と組で送る．正負の向きは，実機で確かめていない．', change: SEND, src: '`CONFIG HEADING OFFSET`' },
-  'config.MODE': { title: 'モード', what: '移動局は，自分の位置を測る側で，ふだんはこちら．基準局は，補正データのもとになる側で，その位置は再起動のたびに計算し直す．', change: SEND, src: '`MODE ROVER`，`MODE BASE`' },
+  'config.MODE': { title: 'モード', what: '移動局は，位置を測る側（ふだんはこちら）．基準局は，補正データのもとになる側で，位置は再起動のたびに計算し直す．', change: SEND, src: '`MODE ROVER`，`MODE BASE`' },
   'config.SIGNALGROUP': { title: '信号の組', what: '使う電波の組．1つ目が主，2つ目が副．`3 6`の20 Hzは，Build10979以降の一部の出力だけ．', change: '確認のあと，信号の組だけを基板が自動で保存し，再起動する．ほかの設定は，先に保存する．', src: '`CONFIG SIGNALGROUP`' },
   'config.COM1': speed('COM1'),
   'config.COM2': speed('COM2'),

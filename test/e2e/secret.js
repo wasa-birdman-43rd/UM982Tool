@@ -99,6 +99,9 @@ suite(() => {
 
     // 起動し直すと，パスワードだけが空
     await fill(ui, { host: c.host });
+    await sleep(700);
+    A.equal(ui.settings().corr.host, ''); // 打っている途中の文字は，保存しない
+    await line(ui, 'host').locator('input').press('Tab');
     await ui.until('設定の保存', ui.settings, (s) => s.corr.host === c.host);
     await ui.restart();
     listen();

@@ -132,17 +132,22 @@ test('メッセージの中身：狭い枠では，「_」のあとで折る．�
   const got = await p.evaluate(async () => {
     APP.act('layout', 'conf');
     APP.pick = 'UNIHEADINGA';
-    src.feed('ok', 1);
-    await new Promise((r) => setTimeout(r, 300));
     const lines = (n) => { // 見えている行ごとの字
       const out = [], w = document.createTreeWalker(n, NodeFilter.SHOW_TEXT), g = document.createRange();
       while (w.nextNode()) for (let i = 0; i < w.currentNode.length; i++) { g.setStart(w.currentNode, i); g.setEnd(w.currentNode, i + 1); const y = Math.round(g.getBoundingClientRect().top); if (!out.length || out.at(-1)[0] !== y) out.push([y, '']); out.at(-1)[1] += w.currentNode.data[i]; }
       return out.map((x) => x[1]);
     };
-    const cells = [...document.querySelectorAll('#fields td:nth-child(3)')].filter((c) => c.textContent.includes('_'));
-    return cells.map((c) => [c.textContent, ...lines(c)]);
+    const out = [];
+    for (const s of ['noslave', 'ok']) {
+      src.feed(s, 1);
+      await new Promise((r) => setTimeout(r, 300));
+      const cells = [...document.querySelectorAll('#fields td:nth-child(3)')].filter((c) => c.textContent.includes('_'));
+      out.push(...cells.map((c) => [c.textContent, ...lines(c)]));
+    }
+    return out;
   });
-  A.deepEqual(got, [['SOL_COMPUTED', 'SOL_', 'COMPUTED'], ['NARROW_INT', 'NARROW_', 'INT']]);
+  // 受信機が出す一番長い INSUFFICIENT_OBS は折れる．入るものは折らない（名前から「（推測）」を外して，値の欄が広くなった）
+  A.deepEqual(got, [['INSUFFICIENT_OBS', 'INSUFFICIENT_', 'OBS'], ['SOL_COMPUTED', 'SOL_COMPUTED'], ['NARROW_INT', 'NARROW_INT']]);
 });
 test('小さい方位計：針が，どの向きでも方位の字に重ならない', async () => {
   for (const [w, h] of [[911, 512], [1280, 720], [1366, 768], [1440, 860]]) {
