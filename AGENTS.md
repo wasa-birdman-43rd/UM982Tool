@@ -22,10 +22,11 @@ UM982（2アンテナGNSS受信機）の基板をPCでデバッグするツー�
   - `shell.js`：メニュー，ツールバー，枠の配置．`plot.js`：グラフの部品．`panes/`：枠の中身．1つの枠に1ファイル
 - `app/`：Pythonの側．`main.py`は窓と起動，`api.py`は画面から呼ぶ関数，`link.py`はシリアル通信と記録，`ntrip.py`は補正データの受信，`store.py`は設定の保存
 - `firmware/`：擬似UM982．本体の`fake_um982.h`は，ESPとPCの両方で使う
-- `packaging/`：exeの組み立てと，部品の版．`.github/workflows/check.yml`：Actionsの仕事
+- `packaging/`：exeの組み立て，部品の版，版の番号の道具（`version.py`．番号の置き場所は`app/__init__.py`だけ），リリースの道具（`release.py`）と説明のひな形（`release.md`）
+- `.github/workflows/`：Actionsの仕事．`check.yml`は試験と，配るものの組み立て．`release.yml`は，人が番号を入れて動かし，リリースの下書きを作る
 - `tools/`：`check.py`は合格判定，`shots.py`は画面の撮影，`manual.js`は`docs/MANUAL.md`の書き出し
 - `test/`：`python tools/check.py`で実行する．Windowsでは`--windows`を付ける．`contract/`は約束，`ui/`は画面，`e2e/`は通し，`host/`は擬似UM982，`windows/`はexeの試験
-- `docs/ui/`：見た目の見本
+- `docs/ui/`：見た目の見本．`docs/images/`：READMEの画像．`python tools/shots.py --readme`で撮り直す
 
 ## 守ること
 
