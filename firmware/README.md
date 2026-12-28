@@ -51,7 +51,7 @@ python -m esptool --port COM3 write-flash 0x0 fake_um982-esp32.bin
 次の2つを用意します．
 
 - Arduino IDE 2と，ボードマネージャの「esp32」（Espressif Systems）**3.3.13**．Actionsでコンパイルしているのと同じ版
-- このリポジトリの写し．GitHubの「Code」の「Download ZIP」で受け取って展開するか，`git clone`する．`main`に入るまでは，先にブランチを`v1`に替える
+- このリポジトリの写し．GitHubの「Code」の「Download ZIP」で受け取って展開するか，`git clone`する
 
 「esp32」が一覧に出ないときは，Arduino IDEの「基本設定」の「追加のボードマネージャのURL」に，次を入れます．
 
@@ -69,7 +69,7 @@ https://espressif.github.io/arduino-esp32/package_esp32_index.json
 
 ## 使い方
 
-1. UM982Toolのツールバーでポートを選び，`F2`でつなぎます．通信速度は「自動」のままで構いません（はじめは115200です）．
+1. UM-centerのツールバーでポートを選び，`F2`でつなぎます．通信速度は「自動」のままで構いません（はじめは115200です）．
 2. ステータスバーに`UM982 SIM-ESP32`，右の端に「擬似UM982」と出れば，書き込めています．
 3. 頼まれるまで何も出さないので，診断の「通信」が「受信なし」になります．`F5`を押すと，出力が始まります．
 
@@ -108,7 +108,7 @@ build/host/sim_host --tcp 0
 
 1行目は，コンパイルと本体の試験です．2行目で`READY socket://127.0.0.1:番号`と出て，つながるのを待ちます．止めるのは`Ctrl+C`です．状態や速さを決める引数は，`test/host/sim_host.cpp`の先頭にあります．
 
-UM982Toolのポートの一覧には，COMポートだけが出るので，このアドレスは画面からは選べません．使い道は次の2つです．
+UM-centerのポートの一覧には，COMポートだけが出るので，このアドレスは画面からは選べません．使い道は次の2つです．
 
 - 命令への返事を見る．別のターミナルで次を打ち，`VERSIONA`や`GPGGA 1`と打って`Enter`を押す．終わるのは`Ctrl+]`．
 
