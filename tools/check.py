@@ -205,7 +205,8 @@ def step_node():
     tests = [path for path in tests if path not in screen]
     if not tests:
         return []
-    result = run('node --test', ['node', '--test', '--test-reporter=spec', *tests])
+    # CPUが2つだと，ファイルを1つずつ動かすので，ふつうに終わっても5分ほどかかる（ActionsのLinux）
+    result = run('node --test', ['node', '--test', '--test-reporter=spec', *tests], timeout=600)
     if screen:
         result.apart = f'\n動かしていないファイル {len(screen)}本．{SCREEN}\n  ' + '，'.join(map(name_of, screen))
     return [result]
