@@ -161,7 +161,8 @@ class Board:
                     if got.startswith(want):
                         break
 
-    def drop(self, seconds):
+    def drop(self, seconds, before_back=lambda: None):
+        """抜いて，挿す．before_back()は，擬似端末で，挿し直したものを一覧に出す前に呼ぶ．"""
         if self.relay:
             self.relay.drop(seconds)
             return
@@ -173,7 +174,9 @@ class Board:
         keep = []
         while not os.path.exists(old):  # 空いた番号をふさぐ．挿し直すと，いつも名前が変わるように
             keep += os.openpty()
-        self.device = self._ready()
+        device = self._ready()
+        before_back()
+        self.device = device
         for end in keep:
             os.close(end)
 
@@ -200,31 +203,36 @@ class Feeder:
         ends = os.openpty()
         tty.setraw(ends[1])
         os.set_blocking(ends[0], False)
+        os.write(ends[0], b'\0')  # 開く側が捨てる1バイト．_run で見る
         os.symlink(os.ttyname(ends[1]), self.device)
-        self._line = ends
+        self._opened, self._line = False, ends
 
     def unplug(self):
         """流した分を相手が全部読んでから抜く．sentと，届いたものを比べられるように．"""
         os.unlink(self.device)
         with self._lock:
-            while int.from_bytes(fcntl.ioctl(self._line[1], termios.FIONREAD, bytes(4)), sys.byteorder):
+            while self._opened and self._left():
                 time.sleep(0.01)
             for end in self._line:
                 os.close(end)
             self._line = ()
 
+    def _left(self):
+        """相手がまだ読んでいない量[バイト]．"""
+        return int.from_bytes(fcntl.ioctl(self._line[1], termios.FIONREAD, bytes(4)), sys.byteorder)
+
     def _run(self):
-        count, ready = 0, False
+        count = 0
         while True:
             with self._lock:
-                # 開く側は，速度を決めてから，たまっていた分を捨てる．そのあとに流し始めるように，1回待つ
-                now = bool(self._line) and termios.tcgetattr(self._line[1])[4] == self._speed
-                if now and ready:
-                    data = b''.join(epoch(count))
-                    os.write(self._line[0], data)
-                    self.sent += data
-                    count += 1
-                ready = now
+                if self._line and termios.tcgetattr(self._line[1])[4] == self._speed:
+                    # 開く側は，速度を決めてから，たまっていた分を捨てる．捨てたのを見てから流し始める．その間に番が遅れても，先頭を失わない
+                    self._opened = self._opened or not self._left()
+                    if self._opened:
+                        data = b''.join(epoch(count))
+                        os.write(self._line[0], data)
+                        self.sent += data
+                        count += 1
             time.sleep(self._period)
 
 
@@ -368,6 +376,7 @@ class Rig(Partners):
 
     def __init__(self, folder):
         super().__init__(folder)
+        self.looked = threading.Event()  # Linkが，つなぎ直すために一覧を見た
         self.quits = 0
         self.restart()
 
@@ -376,7 +385,7 @@ class Rig(Partners):
         if hasattr(self, 'link'):
             self._close()
         self.link = Link()
-        self.link.ports = self.listing
+        self.link.ports = self._look
         self.corr = Corr(self.link.write, lambda link=self.link: link.last_gga)
         self.window = Window(self._folder, self._ended)
         self.api = Api(self.link, self.corr, Store(), self.window)
@@ -389,6 +398,19 @@ class Rig(Partners):
         """本物では，窓が閉じると app/main.py が同じ順に閉じて，プロセスを終える．"""
         self.quits += 1
         self._close()
+
+    def drop(self, number, seconds):
+        """擬似端末は，挿し直すと名前が変わる．Linkは，切れたあと，はじめに見た一覧にあるものを，隣の基板とみなす．それより前に一覧に出さない．"""
+        board, session = self._boards[number], self.link._session
+        using = session and session._name == board.device
+        self.looked.clear()
+        board.drop(seconds, lambda: using and self.looked.wait(20))
+
+    def _look(self):
+        found = self.listing()
+        if threading.current_thread().name == 'link':
+            self.looked.set()
+        return found
 
     # ---- 窓 ----
 

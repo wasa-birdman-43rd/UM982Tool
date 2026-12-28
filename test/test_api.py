@@ -144,7 +144,10 @@ class ConnectedTest(ApiCase):
         self.api.open(board.url, 115200)
         board.accept().send(f'{GGA}\r\n')
         with mock.patch.object(self.corr, 'poll', side_effect=RuntimeError(SECRET)):
-            time.sleep(0.3)
+            end = time.monotonic() + 20
+            while self.link.last_gga is None:  # 届くまで待つ．poll()は呼ばない
+                self.assertLess(time.monotonic(), end, '時間切れ')
+                time.sleep(0.01)
             self.refused(self.api.poll())
         self.assertEqual(self.poll(lambda now: now['lines'])['lines'], [GGA])
 

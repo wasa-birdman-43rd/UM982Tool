@@ -308,11 +308,13 @@ class _Session:
                     continue  # 変換ICが対応していない速度
             port.reset_input_buffer()
             started, asked, rest = time.monotonic(), False, b''
-            while time.monotonic() - started < TRY:
+            end = started + TRY
+            while not asked or time.monotonic() < end:
                 if self._stop.is_set():
                     return None
                 if not asked and time.monotonic() - started >= ASK:
                     asked = True
+                    end = max(end, time.monotonic() + TRY - ASK - WAIT)  # PCが混んで，聞くのが遅れたとき．ふだんは変わらない
                     try:
                         port.write(b'\r\nVERSIONA\r\n')  # 前の速度で送った文字が，基板に残っていることがある
                     except serial.SerialTimeoutException:

@@ -30,8 +30,9 @@ from unittest import mock
 try:
     import fcntl
     import termios
+    import tty
 except ImportError:
-    fcntl = termios = None  # Windowsにはない
+    fcntl = termios = tty = None  # Windowsにはない
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import serial  # noqa: E402
@@ -39,7 +40,7 @@ from serial.urlhandler import protocol_socket  # noqa: E402
 
 import app.link as link_module  # noqa: E402
 from app.link import BAUDS, MAX_LINE, Link, _Splitter  # noqa: E402
-from test.contract.test_link import GGA, HDG, Board  # noqa: E402
+from test.contract.test_link import GGA, GPS, HDG, Board  # noqa: E402
 from test.contract.test_link import LinkCase as Contract  # noqa: E402
 from test.needs import WINDOWS, needs_pty  # noqa: E402
 
@@ -63,6 +64,15 @@ class LinkCase(Contract):
         patch = mock.patch.object(protocol_socket, 'time', mock.Mock())  # pyserialは，ソケットを閉じるたびに0.3秒眠る
         patch.start()
         self.addCleanup(patch.stop)
+        self.tries, find = 0, link_module._Session._find  # 開き直しを始めた回数
+
+        def counted(session, known):
+            self.tries += 1
+            return find(session, known)
+
+        patch = mock.patch.object(link_module._Session, '_find', counted)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def set(self, name, value):
         patch = mock.patch.object(link_module, name, value)
@@ -71,6 +81,33 @@ class LinkCase(Contract):
 
     def state(self, link, state):
         return self.until(link, lambda _, now: now['state'] == state)
+
+    def wait(self, done, seconds=20):
+        """done()が真になるまで待つ．poll()は呼ばない（呼ぶと，届いた行が取り出される）．"""
+        end = time.monotonic() + seconds
+        while not done():
+            self.assertLess(time.monotonic(), end, '時間切れ')
+            time.sleep(0.005)
+
+    def arrived(self, link, line):
+        """その行が届くまで待つ．"""
+        queue = link._session._queue
+        self.wait(lambda: queue and queue[-1][2] == line)
+
+    def trying(self, times=1):
+        """切れたあと，開き直しをこれからtimes回始めるまで待つ．つまり，これから始まるtimes−1回は，終わりまで試している．
+
+        1回でも始めていれば，はじめの一覧は見終わっている．その前に挿したものは，前からいた隣の基板とみなされ，そこへは移らない．
+        だから，切れたと出ても，これを待ってから挿す．人が抜いて挿す間より，ずっと短い．
+        """
+        goal = self.tries + times
+        self.wait(lambda: self.tries >= goal)
+
+    def reading(self):
+        """次に読み始めたら立つ印．"""
+        inside, real = threading.Event(), link_module._read
+        self.set('_read', lambda port: inside.set() or real(port))
+        return inside
 
     def background(self, work):
         """別のスレッドで動かす．結果は，返す関数を呼ぶと取れる．"""
@@ -220,7 +257,7 @@ class SocketTest(LinkCase):
         board, link = self.connect(maxlines=5)
         for number in range(1, 4):
             board.send(''.join(f'${number}{letter}\r\n' for letter in 'abc'))
-            time.sleep(0.2)
+            self.arrived(link, f'${number}c')
             if number < 3:
                 board.close()
                 board = Board(board.port)
@@ -236,7 +273,7 @@ class SocketTest(LinkCase):
     def test_open_starts_over(self):
         board, link = self.connect(maxlines=1)
         board.send('$1\r\n$2\r\n')
-        time.sleep(0.2)
+        self.arrived(link, '$2')
         other = Board()
         self.addCleanup(other.close)
         self.assertTrue(link.open(other.url, 115200)['ok'])  # 閉じずに，続けて開く
@@ -250,7 +287,7 @@ class SocketTest(LinkCase):
     def test_close_and_reopen(self):
         board, link = self.connect()
         board.send(GGA + '\r\n')
-        time.sleep(0.2)
+        self.arrived(link, GGA)
         self.assertEqual(link.close(), OK)
         self.assertEqual(link_threads(), [])
         state = link.poll()
@@ -308,10 +345,9 @@ class SocketTest(LinkCase):
             board.send(line + '\r\n')
         self.until(link, lambda lines, _: len(lines) == 4)
         self.assertIsNone(link.last_gga)
-        gps = GGA.replace('$GNGGA', '$GPGGA').replace('*50', '*4E')  # 検査は50に，NとPの違いの1Eを重ねた値
-        board.send(gps + '\n')
+        board.send(GPS + '\n')
         self.until(link, lambda lines, _: lines)
-        self.assertEqual(link.last_gga, gps.encode())
+        self.assertEqual(link.last_gga, GPS.encode())
 
     def test_a_garbled_gga_does_not_go_to_the_caster(self):
         """化けた位置や，2行がくっついた行を配信局へ送らない．その前の正しい行を残す．"""
@@ -335,6 +371,7 @@ class SocketTest(LinkCase):
 
     def test_stuck_while_opening(self):
         """OSの中で止まっていても，close()は1秒以内に戻る．あとから開いたポートは，自分で閉じる．"""
+        self.set('LEAVE', 0.2)  # 元の値で1秒に収まることは，NumbersTestで見る
         gate, real = threading.Event(), link_module._open_port
 
         def stuck(name, baud):
@@ -359,6 +396,7 @@ class SocketTest(LinkCase):
         self.assertEqual((link.poll()['state'], link.poll()['opens']), ('closed', 0))
 
     def test_stuck_while_reopening(self):
+        self.set('LEAVE', 0.2)
         board, link = self.connect()
         gate, inside = threading.Event(), threading.Event()
 
@@ -409,10 +447,10 @@ class RecordTest(LinkCase):
     def test_slow_disk_does_not_turn_the_clock_back(self):
         """書くのに手間取っている間にpoll()が来ても，次の行の時刻が，前に返したnowより戻らない．"""
         board, link = self.connect()
-        gate = threading.Event()
-        self.record_to(link, lambda data: gate.wait(5) and len(data))
+        gate, inside = threading.Event(), threading.Event()
+        self.record_to(link, lambda data: inside.set() or gate.wait(20) and len(data))
         board.send('$1\r\n')
-        time.sleep(0.1)
+        self.assertTrue(inside.wait(20))
         now = link.poll()['now']
         gate.set()
         _, times, _ = self.until(link, lambda lines, _: lines)
@@ -603,11 +641,13 @@ class ThreadsTest(LinkCase):
             for worker in workers:
                 worker.start()
             time.sleep(1.5)
+            self.wait(lambda: len(sent) > 5)
             stop.set()
             for worker in [*workers, server]:
-                worker.join(5)
+                worker.join(20)
                 self.assertFalse(worker.is_alive())
-            polls.append(link.poll())
+            while not polls or polls[-1]['lines']:  # 1回に返るのは，1つの接続の行だけ
+                polls.append(link.poll())
             self.assertEqual(link.close(), OK)
         board.close()
 
@@ -671,6 +711,8 @@ class LongTest(LinkCase):
                 while count < goal:
                     self.assertLess(time.monotonic(), end, '時間切れ')
                     state = link.poll()
+                    if state['lines']:  # 届いている間は待つ．混んだ機械では，読み終わるまでの長さが決まらない
+                        end = time.monotonic() + 15
                     count += len(state['lines'])
                     tick += 1
                     time.sleep(0.002)
@@ -686,9 +728,9 @@ class LongTest(LinkCase):
     def test_an_hour_without_poll(self):
         """画面が1時間取りに来なくても，新しい2万行だけが残り，捨てた数が合う．"""
         board, link = self.connect()
-        self.feed(board, self.HOUR)()
+        self.feed(board, self.HOUR)(60)
         board.send('$last\r\n')
-        time.sleep(0.5)
+        self.arrived(link, '$last')
         state = link.poll()
         total = self.HOUR * 3 + 1
         self.assertEqual((len(state['lines']), state['lines'][-1]), (20000, '$last'))
@@ -722,12 +764,14 @@ class Pty:
 
     def __init__(self, baud=115200, talk=b'', every=0.05, answer=True, noise=b''):
         self.master, slave = new_pty()
+        tty.setraw(slave)  # はじめは，届いた文字をそのまま送り返す．開いて速度が変わったあとで，命令として聞こえてしまう
         self.name = os.ttyname(slave)
         self.slave = slave
         self.speed = getattr(termios, f'B{baud}')
         self.talk, self.every, self.answer, self.noise = talk, every, answer, noise
         self.heard = b''  # 正しい速度で届いたもの
         self.speeds = []  # 見えた速度の順
+        self.turns = 0  # 何巡したか．1巡で，届いたものを読み，答える
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._work, daemon=True)
         self._thread.start()
@@ -754,36 +798,79 @@ class Pty:
                     os.write(self.master, self.talk if match else self.noise)
             except BlockingIOError:
                 pass  # まだ誰も読んでいない
+            self.turns += 1
 
     def send(self, text):
         os.write(self.master, text.encode('latin-1'))
 
     def unplug(self):
+        """抜く．子の側は，片付けまで開けておく．閉じると番号が空き，同時に動くほかの試験の擬似端末が，同じ名前になることがある．"""
         if not self._stop.is_set():
             self._stop.set()
             self._thread.join()
             os.close(self.master)
-            os.close(self.slave)
+
+    def close(self):
+        self.unplug()
+        os.close(self.slave)
+
+
+class Clock:
+    """link.pyの時計の代わり．読み取りで待った分だけ進む．基板が1巡するまでは進めない．
+
+    混んだ機械で，どちらかの番がなかなか来なくても，速度の判定の結果と，かかる長さが変わらない．スレッドごとに別に進む．
+    """
+
+    def __init__(self, case, boards):
+        self.judged = {}  # ポートの名前 → 速度の判定にかかった長さ[秒]
+        self._mine = threading.local()
+        self._boards, self._read = {board.name: board for board in boards}, link_module._read
+        case.set('time', types.SimpleNamespace(monotonic=self._now, perf_counter=time.perf_counter, sleep=self._sleep))
+        case.set('_read', self._wait)
+        judge = link_module._Session._judge
+
+        def judging(session, port):
+            try:
+                return judge(session, port)
+            finally:
+                self.judged[port.port] = self._now()
+
+        patch = mock.patch.object(link_module._Session, '_judge', judging)
+        patch.start()
+        case.addCleanup(patch.stop)
+
+    def _now(self):
+        return getattr(self._mine, 'now', 0.0)
+
+    def _sleep(self, seconds):
+        time.sleep(seconds)
+        self._mine.now = self._now() + seconds
+
+    def _wait(self, port):
+        if port.port not in self._boards:
+            return self._read(port)
+        board = self._boards[port.port]
+        turns, began, now = board.turns, time.monotonic(), self._now()
+        data = self._read(port)
+        seconds = min(time.monotonic() - began, link_module.WAIT)
+        while not data and board.turns < turns + 2 and board._thread.is_alive():  # 途中からの1巡は数えない
+            time.sleep(0.002)
+        self._mine.now = now + seconds
+        return data
 
 
 @needs_pty
 class PtyCase(LinkCase):
     def board(self, *args, **options):
         board = Pty(*args, **options)
-        self.addCleanup(board.unplug)
+        self.addCleanup(board.close)
         return board
 
     def pull(self, link, board):
-        """抜いて，切れたと出るまで待つ．"""
+        """抜いて，切れたと出て，隣の基板を覚えるまで待つ．返すのは，切れたと出たときのpoll()．"""
         board.unplug()
         state = self.state(link, 'lost')[2]
-        end = time.monotonic() + 0.5
-        while os.path.exists(board.name) and time.monotonic() < end:
-            time.sleep(0.005)
-        master, slave = os.openpty()  # 空いた番号を，同時に動くほかの試験に使われる前にふさぐ
-        self.addCleanup(os.close, master)
-        self.addCleanup(os.close, slave)
-        fcntl.flock(slave, fcntl.LOCK_EX)
+        self.trying()
         return state
 
     def open(self, board, baud=115200):
@@ -803,34 +890,27 @@ class PtyTest(PtyCase):
         board = self.board(230400)
         link = self.open(board, 230400)
         board.send(GGA + '\r\n' + HDG + '\r')
+        self.arrived(link, GGA)
         time.sleep(0.2)
         board.send('\n')
         lines, times, _ = self.until(link, lambda lines, _: len(lines) == 2)
         self.assertEqual(lines, [GGA, HDG])
         self.assertGreaterEqual(times[1] - times[0], 150)  # 行の到着は，行が終わったとき
         self.assertEqual(link.write(bytes(range(256)) * 20), OK)
-        time.sleep(0.2)
+        self.wait(lambda: len(board.heard) >= 256 * 20)
         self.assertEqual(board.heard, bytes(range(256)) * 20)
         self.assertEqual(link.close(), OK)
         self.assertEqual(link_threads(), [])
 
     def test_unplug_and_new_number(self):
         """シリアル番号があれば，別の名前で戻っても追う．"""
-        other, board, plugged, looked = self.board(), self.board(230400), [], threading.Event()
+        other, board, plugged = self.board(), self.board(230400), []
         link = self.link()
-
-        def ports():
-            found = [{'device': b.name, 'name': '', 'id': number} for b, number in plugged]
-            looked.set()
-            return found
-
-        link.ports = ports
+        link.ports = lambda: [{'device': b.name, 'name': '', 'id': number} for b, number in plugged]
         plugged[:] = [(other, '10C4:EA60:XX99'), (board, '10C4:EA60:AB12')]
         self.assertTrue(link.open(board.name, 230400)['ok'])
         plugged.clear()
-        looked.clear()
         state = self.pull(link, board)
-        self.assertTrue(looked.wait(5))  # 切れたあと，はじめに一覧を見るまでに挿したものは，前からいた隣の基板とみなされる
         self.assertEqual((state['port'], state['error']), (board.name, f'{board.name}が切れました．再接続待ち'))
         back = self.board(230400)
         plugged[:] = [(other, '10C4:EA60:XX99'), (back, '10C4:EA60:AB12')]
@@ -858,7 +938,7 @@ class PlugTest(PtyCase):
         return boards, link, shown
 
     def stays_lost(self, link):
-        time.sleep(0.35)  # 開き直しを3回試す長さ
+        self.trying(4)  # 今の一覧で，3回は試し終わる
         self.assertEqual(link.poll()['state'], 'lost')
 
     def test_same_serial_number_on_two_boards(self):
@@ -907,9 +987,8 @@ class PlugTest(PtyCase):
                         shown[:] = [1]
                         left[:] = [True] * failures
                         self.pull(link, boards[0])
-                        time.sleep(0.1 * failures)
-                        self.stays_lost(link)
                         self.assertEqual(left, [])
+                        self.stays_lost(link)
                         link.close()
 
     def test_two_new_ones(self):
@@ -950,12 +1029,12 @@ class PlugTest(PtyCase):
         shown[:] = [0]
         self.assertTrue(link.open(boards[0].name, 115200)['ok'])
         boards[0].send(GGA + '\r\n')
-        time.sleep(0.1)
+        self.arrived(link, GGA)
         shown.clear()
         boards[0].unplug()
-        time.sleep(0.05)
+        self.trying()
         shown[:] = [1]
-        time.sleep(0.25)
+        self.wait(lambda: link.write(b'')['ok'])  # 開き直すまで，poll()を呼ばない
         first, second = link.poll(), link.poll()
         old, new = boards[0].name, boards[1].name
         self.assertEqual((first['port'], first['lines'], first['error']), (old, [GGA], f'{old}が切れました．再接続待ち'))
@@ -1019,14 +1098,21 @@ class TimeTest(PtyCase):
     FAST = {name: value / 3 for name, value in REAL.items()}
 
     def test_auto(self):
-        attempts, real = [], link_module._open_port
+        attempts, waits, real = [], [], link_module._open_port
 
         def opening(name, baud):
             if name.startswith('socket://'):
                 attempts.append(time.monotonic())
             return real(name, baud)
 
+        class Event(threading.Event):
+            def wait(self, timeout=None):
+                if threading.current_thread().name == 'link':  # 開き直しの間
+                    waits.append(timeout)
+                return super().wait(timeout)
+
         self.set('_open_port', opening)
+        self.set('threading', types.SimpleNamespace(**{**vars(threading), 'Event': Event}))
         self.connect()[0].close()  # 戻ってこない相手
         line = (GGA + '\r\n').encode()
         boards = {
@@ -1036,34 +1122,34 @@ class TimeTest(PtyCase):
             'slow': self.board(230400, talk=line, every=1 / 3, answer=False),  # 1秒に1回出すだけで，命令に答えない
         }
         links = {name: self.link() for name in boards}
+        clock, seen, read = Clock(self, boards.values()), [], link_module._read
 
-        def judge(name):
-            started = time.monotonic()
-            return links[name].open(boards[name].name, 'auto'), time.monotonic() - started
-
-        calls = {name: self.background(lambda name=name: judge(name)) for name in boards}
-        seen = []
-        while (state := links['silent'].poll())['state'] == 'opening' or not seen:
-            if state['baud'] not in [None, *seen]:
+        def reading(port):
+            if port.port == boards['silent'].name and (state := links['silent'].poll())['baud'] not in seen:
+                self.assertEqual(state['state'], 'opening')
                 seen.append(state['baud'])
-            time.sleep(0.02)
-        results = {name: call(13) for name, call in calls.items()}
+            return read(port)
+
+        self.set('_read', reading)
+        calls = {name: self.background(lambda name=name: links[name].open(boards[name].name, 'auto')) for name in boards}
+        results = {name: call(60) for name, call in calls.items()}
+        judged = {name: clock.judged[board.name] for name, board in boards.items()}
 
         self.assertEqual(seen, list(BAUDS))
         for name in ('silent', 'noisy'):
-            result, seconds = results[name]
             error = f'{boards[name].name}から応答なし．通信速度，ケーブル，電源'
-            self.assertEqual(result, {'ok': False, 'baud': None, 'error': error})
-            self.assertLess(seconds, 1.2 / 3 * len(BAUDS) + 0.3)
+            self.assertEqual(results[name], {'ok': False, 'baud': None, 'error': error})
+            self.assertLess(judged[name], 1.2 / 3 * len(BAUDS) + 0.3)
             self.assertEqual(links[name].poll()['state'], 'closed')
         self.assertEqual(boards['silent'].heard, b'\r\nVERSIONA\r\n')  # 1つの速度に1回だけ
-        self.assertEqual(results['talking'][0]['baud'], 460800)
-        self.assertLess(results['talking'][1], 1.2 / 3 + 0.3)
+        self.assertEqual(results['talking']['baud'], 460800)
+        self.assertLess(judged['talking'], 1.2 / 3 + 0.3)
         self.assertEqual(boards['talking'].heard, b'')  # 正しい行を出している基板には聞かない
-        self.assertEqual(results['slow'][0]['baud'], 230400)
-        waits = [b - a for a, b in zip(attempts, attempts[1:])]
-        self.assertGreater(len(waits), 6)
-        self.assertTrue(all(1 / 3 <= wait < 0.6 for wait in waits), waits)  # 1秒ごとに開き直す
+        self.assertEqual(results['slow']['baud'], 230400)
+        self.wait(lambda: len(attempts) > 7)
+        self.assertEqual(set(waits), {link_module.RETRY})  # 1秒ごとに開き直す
+        gaps = [b - a for a, b in zip(attempts, attempts[1:])]
+        self.assertGreater(min(gaps), 1 / 3 - 0.02, gaps)
 
 
 class AutoTest(PtyCase):
@@ -1073,9 +1159,11 @@ class AutoTest(PtyCase):
         """どの速度の基板でも，順番に試して見つける．"""
         self.set('TRY', 0.2)
         self.set('ASK', 0.08)
+        boards = [self.board(baud, noise=self.NOISE) for baud in BAUDS]
+        Clock(self, boards)
 
         def find(number, baud):
-            board, link = self.board(baud, noise=self.NOISE), self.link()
+            board, link = boards[number], self.link()
             self.assertEqual(link.open(board.name, 'auto'), {'ok': True, 'baud': baud, 'error': ''})
             expected = [getattr(termios, f'B{b}') for b in BAUDS[: number + 1]]
             self.assertEqual(board.speeds[-number - 1 :], expected)
@@ -1086,7 +1174,7 @@ class AutoTest(PtyCase):
             return True
 
         calls = [self.background(lambda n=n, b=b: find(n, b)) for n, b in enumerate(BAUDS)]
-        self.assertTrue(all(call() for call in calls))
+        self.assertTrue(all(call(60) for call in calls))
 
     def test_binary_output(self):
         """合う速度でも，行にならないもの（RTCMなど）だけを出している基板には，聞いて確かめる．"""
@@ -1116,7 +1204,7 @@ class AutoTest(PtyCase):
 
     def test_limit(self):
         """変換ICの返事が遅くても，全体の上限で打ち切る．"""
-        self.set('AUTO_LIMIT', 0.5)
+        self.set('AUTO_LIMIT', 0.2)
         board = self.board(answer=False)
         started = time.monotonic()
         result = self.link().open(board.name, 'auto')
@@ -1125,9 +1213,10 @@ class AutoTest(PtyCase):
 
     def test_unplugged_while_judging(self):
         board, link = self.board(answer=False), self.link()
+        judging = self.reading()
         opening = self.background(lambda: link.open(board.name, 'auto'))
-        self.state(link, 'opening')
-        time.sleep(0.2)
+        self.assertTrue(judging.wait(20))
+        self.assertEqual(link.poll()['state'], 'opening')
         board.unplug()
         self.assertEqual(opening(), {'ok': False, 'baud': None, 'error': f'{board.name}が切れました'})
         self.assertEqual(link.poll()['state'], 'closed')
@@ -1178,6 +1267,7 @@ class Windows:
     def __init__(self):
         self.devices = {}  # 名前 → 状態
         self.calls = []
+        self.waits = []  # 待つように頼まれた (種類，長さ[秒])
         self._last = threading.local()
         self._handles = {}
 
@@ -1196,10 +1286,10 @@ class Windows:
         case.addCleanup(patch.stop)
 
     def plug(self, name, **options):
-        device = types.SimpleNamespace(
+        device = types.SimpleNamespace(**{**dict(
             rx=bytearray(), tx=bytearray(), gone=False, busy=0, stuck=False, paced=False, writing=False, torn=False, speeds=set(BAUDS), wake=threading.Condition(),
-            lost=22, dcb=[], limits=None, answer=None, baud=None, ended=False, **options,
-        )
+            lost=22, dcb=[], limits=None, answer=None, baud=None, ended=False,
+        ), **options})  # fmt: skip
         self.devices[name] = device
         return device
 
@@ -1213,6 +1303,10 @@ class Windows:
         with device.wake:
             device.rx += data
             device.wake.notify_all()
+
+    def wait(self, device, kind, done, seconds):
+        self.waits.append((kind, seconds))
+        device.wake.wait_for(done, seconds)
 
     def error(self, code=None):
         """ctypes.WinError()．"""
@@ -1320,7 +1414,7 @@ class Windows:
             if device.stuck:
                 device.writing = True
                 with device.wake:
-                    device.wake.wait_for(lambda: device.gone, limits.WriteTotalTimeoutConstant / 1000)
+                    self.wait(device, 'write', lambda: device.gone, limits.WriteTotalTimeoutConstant / 1000)
                 if device.gone:
                     time.sleep(0.05)  # ドライバーの後始末
                 device.writing = False
@@ -1338,7 +1432,7 @@ class Windows:
             self._last.code = 0
             return 1
         with device.wake:
-            device.wake.wait_for(lambda: device.gone or len(device.rx) >= size, limits.ReadTotalTimeoutConstant / 1000)
+            self.wait(device, 'read', lambda: device.gone or len(device.rx) >= size, limits.ReadTotalTimeoutConstant / 1000)
             if device.gone:
                 return self.fail(self.ERROR_OPERATION_ABORTED)  # 読んでいる途中で抜けた．このとき例外は出ない
             part = bytes(device.rx[:size])
@@ -1418,14 +1512,26 @@ class WindowsTest(LinkCase):
         self.assertIn('応答なし', self.link().open('COM3', 'auto')['error'])
 
     def test_stuck_while_judging(self):
-        """送れないポート（相手のない仮想ポートなど）でも，1つの速度に1.2秒より長くかけない．3分の1の長さで測る．"""
+        """送れないポート（相手のない仮想ポートなど）でも，1つの速度に1.2秒より長くかけない．本当には待たず，待つように頼んだ長さを数える．"""
         for name in ('WAIT', 'WRITE_WAIT', 'TRY', 'ASK'):
-            self.set(name, REAL[name] / 3)
+            self.set(name, REAL[name])
         self.set('BAUDS', BAUDS[:2])
+        self.win.wait = lambda device, kind, done, seconds: self.win.waits.append((kind, seconds))
+        self.set('time', types.SimpleNamespace(monotonic=lambda: sum(seconds for _, seconds in self.win.waits), sleep=time.sleep))
         self.win.plug('COM3', number='A1').stuck = True
-        started = time.monotonic()
         self.assertEqual(self.link().open('COM3', 'auto')['error'], 'COM3から応答なし．通信速度，ケーブル，電源')
-        self.assertLess(time.monotonic() - started, 1.2 / 3 * 2 + 0.1)
+        self.assertEqual([kind for kind, _ in self.win.waits].count('write'), 2)
+        self.assertLess(sum(seconds for _, seconds in self.win.waits), 1.2 * 2 + 0.1)
+
+    def test_late_turn_while_judging(self):
+        """PCが混んで，読む側の番が，1つの速度にかける長さより遅れて来ても，聞かないうちに次の速度へ移らない．聞いたら，返事を待つ．"""
+        self.set('TRY', 0.06)
+        self.set('ASK', 0.01)
+        device = self.win.plug('COM3', number='A1')
+        device.answer = lambda device, data: b'$x*00\r\n' if device.baud == 460800 and b'VERSIONA' in data else b''
+        real = link_module._read
+        self.set('_read', lambda port: (real(port), time.sleep(0.08))[0])
+        self.assertEqual(self.link().open('COM3', 'auto')['baud'], 460800)
 
     def test_reasons(self):
         """31番もPythonではPermissionErrorになる．使用中とは言わない．"""
@@ -1453,17 +1559,18 @@ class WindowsTest(LinkCase):
         self.win.unplug('COM3')
         _, _, state = self.state(link, 'lost')
         self.assertEqual(state['error'], 'COM3が切れました．再接続待ち')
-        time.sleep(0.1)
+        self.trying()
         self.assertTrue(device.ended)  # 閉じておかないと，挿し直したときに番号が変わる
-        self.win.plug('COM3', number='A1').busy = 5  # 挿した直後は，まだ開けないことがある
+        self.win.plug('COM3', number='A1', busy=5)  # 挿した直後は，まだ開けないことがある
         self.win.plug('COM4', number='A1')  # 前の名前が見えている間は，ほかの名前へ移らない
-        time.sleep(0.3)
+        self.trying(4)
         self.assertEqual(link.poll()['state'], 'lost')
         self.win.unplug('COM4')
         self.win.devices['COM3'].busy = 0
         self.assertEqual(self.state(link, 'open')[2]['opens'], 2)
         self.win.unplug('COM3')
         self.state(link, 'lost')
+        self.trying()
         self.win.plug('COM15', number='A1')
         self.assertEqual(self.state(link, 'open')[2]['port'], 'COM15')
 
@@ -1479,9 +1586,10 @@ class WindowsTest(LinkCase):
             self.until(link, lambda lines, _: lines)
             self.win.unplug('COM3')
             self.state(link, 'lost')
+            self.trying()
             with mock.patch.object(link_module.list_ports, 'comports', side_effect=OSError('SetupDi')):  # 抜き差しの最中は，一覧も失敗する
-                time.sleep(0.25)
-            time.sleep(0.25)
+                self.trying(3)
+            self.trying(3)
             self.assertEqual(link.poll()['state'], 'lost')
             device = self.win.plug('COM12', number='5&2A3B4C5D&0&1')
             state = self.state(link, 'open')[2]
@@ -1498,8 +1606,8 @@ class WindowsTest(LinkCase):
         for code in (5, 22, 31, 433, 995, 1167):  # 5：ClearCommError failed (PermissionError(13, 'アクセスが拒否されました。', None, 5))
             device.lost = code
             self.assertTrue(link.open('COM3', 115200)['ok'])
-            with mock.patch.object(link_module, '_read', side_effect=lambda port: time.sleep(0.05) or b''):  # 読む側が気づく前に送る
-                time.sleep(0.05)
+            with mock.patch.object(link_module, '_read', side_effect=lambda port: time.sleep(0.05) or b'') as read:  # 読む側が気づく前に送る
+                self.wait(lambda: read.called)
                 self.win.unplug('COM3')
                 self.assertEqual(link.write(b'MODE'), {'ok': False, 'error': 'COM3へ送れません．ケーブル'}, code)
             self.assertEqual(self.state(link, 'lost')[2]['error'], 'COM3が切れました．再接続待ち', code)
@@ -1509,9 +1617,10 @@ class WindowsTest(LinkCase):
     def test_unplug_while_judging(self):
         self.win.plug('COM3', number='A1')
         link = self.link()
+        judging = self.reading()
         opening = self.background(lambda: link.open('COM3', 'auto'))
-        self.state(link, 'opening')
-        time.sleep(0.1)
+        self.assertTrue(judging.wait(20))
+        self.assertEqual(link.poll()['state'], 'opening')
         self.win.unplug('COM3')
         self.assertEqual(opening(), {'ok': False, 'baud': None, 'error': 'COM3が切れました'})
         self.assertEqual(link.poll()['state'], 'closed')
@@ -1522,13 +1631,12 @@ class WindowsTest(LinkCase):
         link = self.link()
         self.assertTrue(link.open('COM3', 115200)['ok'])
         device.stuck = True
-        started = time.monotonic()
         self.assertEqual(link.write(b'x' * 5000), {'ok': False, 'error': 'COM3へ送れません．時間切れ'})
-        self.assertLess(time.monotonic() - started, 0.6)
+        self.assertEqual([seconds for kind, seconds in self.win.waits if kind == 'write'], [0.3])  # 時間切れは1回だけ
         self.win.send(device, (GGA + '\r\n').encode())  # 受信は止まらない
         self.until(link, lambda lines, _: lines)
         writing = self.background(lambda: link.write(b'x'))
-        time.sleep(0.05)
+        self.wait(lambda: device.writing)
         self.win.unplug('COM3')  # 書いている途中で抜けると，pyserialは例外を出さず，短い長さを返す
         self.assertFalse(writing()['ok'])
         self.state(link, 'lost')
@@ -1563,14 +1671,13 @@ class OtherFailureTest(LinkCase):
         ):
             board, link = self.connect()
             with mock.patch.object(link_module, '_read', side_effect=error):
-                self.state(link, 'lost')
-                self.assertRegex(link.poll()['error'], '切れました')
+                self.assertRegex(self.state(link, 'lost')[2]['error'], '切れました')
             self.state(link, 'open')
             link.close()
 
     def test_read_that_never_returns(self):
         """抜けた変換ICのドライバーが読み取りを返さなくても，close()は戻り，閉じられなかったと知らせる．"""
-        self.set('CLOSE_WAIT', 0.2)
+        self.set('CLOSE_WAIT', 0.05)
         board, link = self.connect()
         gate, inside = threading.Event(), threading.Event()
 
