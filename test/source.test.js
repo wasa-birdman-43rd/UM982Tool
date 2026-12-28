@@ -9,6 +9,7 @@ const FILE = path.join(__dirname, '../web/source.js');
 const SRC = require(FILE);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const cpu = () => { const { user, system } = process.cpuUsage(); return (user + system) / 1000; }; // このプロセスが計算に使った時間[ms]．混んだPCで順番を待たされた時間は入らない
 const gga = (utc, alt = 61.8) => U.nmea(`GNGGA,${utc},4004.73879510,N,11614.19821957,E,1,28,0.7,${alt},M,-8.4923,M,,`);
 const RMC = (utc) => U.nmea(`GNRMC,${utc},A,4004.73,N,11614.19,E,0.01,,271226,,,A,V`);
 const GSV = U.nmea('GPGSV,1,1,01,05,45,120,40,1');
@@ -121,12 +122,12 @@ test('1行だけのファイル：流して終わり，あとは時計だけ', a
 test('UM982と関係のないファイル：最後まで流れ，偽の値が出ない', async () => {
   const png = fs.readFileSync(path.join(__dirname, '../docs/ui/mock.png'), 'latin1'), text = fs.readFileSync(path.join(__dirname, '../docs/UI.md'), 'latin1');
   for (const x of [png, text, 'x'.repeat(3e6), '$'.repeat(40000) + '\n' + '#,*'.repeat(9000), '\0'.repeat(1000)]) {
-    const h = await hand(x), rx = new U.Rx(), from = performance.now();
+    const h = await hand(x), rx = new U.Rx(), from = cpu();
     A.equal(h.s.sim, false);
     h.go(h.s.state.total * 5 + 200, 1000);
     h.seen.forEach(([l, t]) => rx.feed(l, t));
     A.deepEqual([h.s.state.ended, rx.last, rx.gga, rx.hdg, (await h.s.rows()).length], [true, null, null, null, 0]);
-    A.ok(performance.now() - from < 5000);
+    A.ok(cpu() - from < 5000);
     await h.s.stop();
   }
 });
@@ -180,16 +181,16 @@ test('1，2，5，10倍：20 Hzで，行の時刻と流れる速さが合い，�
   }
 });
 test('本物のタイマーで10倍：重い受け手でも，流れる速さは10倍のまま', async () => {
-  const s = keep(SRC.log(flight(60).join('\n'), 'a.log')), rx = new U.Rx();
-  let t = null, first = null;
-  s.onLines = (lines, x) => { first ??= x; t = x; for (const l of lines) rx.feed(l, x); for (const end = performance.now() + (lines.length ? 2 : 0); performance.now() < end; ); };
+  const s = keep(SRC.log(flight(600).join('\n'), 'a.log')), rx = new U.Rx(); // 測っている間に終わらない長さ
+  let t = null, first = null, caught = false;
+  s.onLines = (lines, x) => { first ??= x; t = x; caught = !lines.length; for (const l of lines) rx.feed(l, x); for (const end = performance.now() + (lines.length ? 2 : 0); performance.now() < end; ); };
   const early = performance.now();
   await s.start();
   const late = performance.now();
   s.speed = 10;
   await sleep(1500);
   const least = performance.now() - late;
-  s.tick();
+  do s.tick(); while (!caught); // 混んだPCで呼ばれる間があくと，1回（2000行まで）では追いつかない
   const most = performance.now() - early;
   await s.stop();
   first -= 5; // 1行目は時刻のない返事なので，始めてから5 ms後
@@ -273,8 +274,8 @@ test('位置を移した画面は，そこまで流したときと同じ（3万�
 test('長い記録：グラフの600秒，版，設定がそろう．tは戻らない．止まる時間が短い', async () => {
   const lines = flight(1800), text = lines.join('\r\n');
   A.ok(lines.length > 150000);
-  let gap = 0, last = performance.now();
-  const timer = setInterval(() => { const n = performance.now(); gap = Math.max(gap, n - last); last = n; }, 1);
+  let gap = 0, last = cpu();
+  const timer = setInterval(() => { const n = cpu(); gap = Math.max(gap, n - last); last = n; }, 1);
   const s = keep(SRC.log(text, 'a.log', { now: () => Math.floor(performance.now()) })), all = new U.Rx(), marks = {}; // 端数があると，ちょうど600秒前の点が丸めで抜ける
   let rx, prev = -Infinity;
   await sleep(5); gap = 0;
@@ -500,12 +501,13 @@ test('poller：返事が遅い間も，時計は進む．遅れて届いた返�
   io.start();
   try {
     await sleep(80);
+    const from = performance.now();
     await b.answer({ ...idle, now: 5000 });
     A.deepEqual(calls, [[0, 5000]]);
     await sleep(1100); // 返事が来ない
     A.equal(b.waiting.length, 1); // 重ねて問い合わせない
-    const slow = calls.at(-1)[1];
-    A.ok(slow > 5800 && slow < 6300, String(slow));
+    const slow = calls.at(-1)[1], passed = performance.now() - from; // passedは，ふつうは約1100 ms
+    A.ok(slow > 5800 && slow <= 5000 + passed, `${slow} ${passed}`);
     A.deepEqual(status.at(-1), ['open', slow]);
     A.ok(calls.every((c, i) => !i || c[1] >= calls[i - 1][1]));
     await b.answer({ ...idle, now: 5060, lines: ['a'], t: [5050] }); // 返事を作ったあとに，届くのが遅れた
@@ -554,9 +556,9 @@ test('poller：start()を2回呼んでも1つ．stop()のあと，また始め�
 });
 /* 段階5で見つけた：0x0Dが続くファイルで，長さの2乗の時間がかかっていた（5万個で約1.2秒，10万個で約4.4秒） */
 test('ログ：改行のないCRが続いても，大きさに比例した時間で開く', () => {
-  const text = `${gga('140000.00')}\r\n${'\r'.repeat(1e5)}x\r\n${'\r'.repeat(1e5)}${gga('140001.00')}\r\r\n\r\r\n${gga('140002.00')}\r`, t0 = performance.now(), s = SRC.log(text, 'a');
+  const text = `${gga('140000.00')}\r\n${'\r'.repeat(1e5)}x\r\n${'\r'.repeat(1e5)}${gga('140001.00')}\r\r\n\r\r\n${gga('140002.00')}\r`, t0 = cpu(), s = SRC.log(text, 'a');
   A.equal(s.state.total, 4); // 空の行は数えない
-  A.ok(performance.now() - t0 < 1000, `${Math.round(performance.now() - t0)} ms`);
+  A.ok(cpu() - t0 < 1000, `${Math.round(cpu() - t0)} ms`);
 });
 test('poller：PCの返事が途切れている間は，補正データの古さも進め，3秒で速さを0にする', async () => {
   let ms = 0;

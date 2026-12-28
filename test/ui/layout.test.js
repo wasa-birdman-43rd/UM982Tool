@@ -167,11 +167,11 @@ test('登録されていない枠があっても動き，あとから登録し�
     window.n = 0;
     APP.pane({ id: 'static', title: '静止試験', mount(el) { el.textContent = 'x'; }, draw() { n++; } });
     APP.pane({ id: 'rtcm', title: 'RTCM', mount() {}, draw() { throw new Error('わざと'); } });
-    const wait = () => new Promise((r) => setTimeout(r, 350)), out = [];
+    const wait = () => new Promise((r) => setTimeout(r, 350)), out = [], twice = async () => { const at = n; for (let i = 0; i < 20 && n < at + 2; i++) await wait(); return n - at; }; // 1回の350 msで済む．混んだPCでは，その間に1回しか描けないことがある
     APP.act('layout', 'std'); await wait(); out.push(n); // 見えていないので描かない
-    APP.act('show', 'static'); await wait(); out.push(n);
+    APP.act('show', 'static'); out.push(await twice());
     APP.act('show', 'rtcm'); await wait();
-    const at = n; await wait(); out.push(n - at);
+    out.push(await twice());
     return out;
   });
   A.equal(drawn[0], 0);

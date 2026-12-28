@@ -130,8 +130,8 @@ suite(() => {
     await c.button('send').click();
     await ui.until('確認', ui.asking, UM.danger('CONFIG SIGNALGROUP 4 5').text);
     A.deepEqual(quiet(await board.commands()), sent);
+    const began = Date.now(); // 送る前に見る．送ったあとだと，混んだPCで時計を見るのが遅れて，短く出る
     await ui.answer('送る');
-    const began = Date.now();
     await ui.until('信号の組の返事', c.list, [['CONFIG SIGNALGROUP 4 5', '送信中']]);
     await ui.until('信号の組', c.said, '設定　OK');
     A.ok(Date.now() - began > 2000, `再起動（2秒）を待っていない ${Date.now() - began} ms`);

@@ -269,21 +269,19 @@ test('静止試験：計算に時間がかかるときは，間隔をあける�
   await link();
   await ev(() => { src.feed('ok', 1); src.lines([]); });
   await until('押せる', () => p.locator('[data-help="static.start"]').isEnabled()); // 下は画面の中で押す．描き直す前だと，押せないボタンを押して空振りする
-  const n = await ev(async () => {
-    const real = STATS.Static.prototype.result;
-    let n = 0;
-    STATS.Static.prototype.result = function (t) { n++; for (const end = performance.now() + 100; performance.now() < end;); return real.call(this, t); };
-    document.querySelector('[data-help="static.start"]').click();
+  const [cost, gap, stop] = await ev(async () => {
+    const real = STATS.Static.prototype.result, runs = []; // 計算ごとの [始め，終わり]
+    STATS.Static.prototype.result = function (t) { const at = performance.now(); while (performance.now() < at + 100); const r = real.call(this, t); runs.push([at, performance.now()]); return r; };
+    document.querySelector('[data-help="static.start"]').click(); // 1回目．押したときは，すぐ計算する
     src.feed('ok', 5);
-    n = 0;
-    await new Promise((r) => setTimeout(r, 3500)); // 100 msかかるので，2秒に1回まで
-    const many = n;
+    for (let i = 0; i < 300 && runs.length < 2; i++) await new Promise((r) => setTimeout(r, 100)); // ふつうは100 msかかるので，2秒あける．混んだPCでは，どちらも延びる
+    const many = runs.length;
     document.querySelector('[data-help="static.stop"]').click(); // 停止は待たない
     STATS.Static.prototype.result = real;
-    return [many, n - many];
+    return [runs[0][1] - runs[0][0], many === 2 && runs[1][0] - runs[0][1], runs.length - many];
   });
-  A.ok(n[0] >= 1 && n[0] <= 2, String(n));
-  A.equal(n[1], 1);
+  A.ok(cost >= 100 && gap >= 20 * cost && gap <= 35 * cost, `かかった時間 ${cost}　間隔 ${gap}`);
+  A.equal(stop, 1);
   A.deepEqual(await still(), ['0:00:05', '50', '0', '25', '0']);
 });
 /* ---- 送った命令と，確認 ---- */

@@ -24,9 +24,11 @@ suite(() => {
       await sleep(1000);
       const now = await exe.page.evaluate(() => APP.rec.path), copy = path.join(exe.root, '記録の写し.log');
       A.equal(path.dirname(now), path.join(exe.documents, 'UM982Tool'));
+      const grown = (least) => exe.until('記録が延びる', async () => fs.readFileSync(now).length, (n) => n > least); // 決まった時間だけ待つと，混んだPCでは，まだ届いていないことがある
+      await grown(5000);
       const first = fs.readFileSync(now);
       fs.copyFileSync(now, copy); // エクスプローラーでの写しと同じ
-      await sleep(500);
+      await grown(first.length + 5000);
       const second = fs.readFileSync(now), copied = fs.readFileSync(copy);
       A.ok(first.length > 5000 && second.length > first.length + 5000, `記録中に読めた長さ ${first.length}，${second.length}`);
       A.ok(second.subarray(0, first.length).equals(first) && second.subarray(0, copied.length).equals(copied) && copied.length >= first.length);

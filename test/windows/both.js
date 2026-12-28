@@ -52,6 +52,7 @@ suite(() => {
         const both = await Promise.all(pair.map((exe) => exe.until('記録', rec(exe), ([on, place]) => on && !places.includes(place))));
         places.push(...both.map(([, place]) => place));
         await sleep(1500);
+        for (const place of places.slice(-2)) await one.until('記録が延びる', async () => fs.readFileSync(place).length, (n) => n > 3000); // same() が見る長さ．混んだPCでは，1.5秒で届かないことがある
         if (i === 2) break; // 3回目は，そのまま続ける
         await Promise.all(pair.map((exe) => exe.press('F3')));
         await Promise.all(pair.map((exe) => exe.until('記録の終わり', async () => (await rec(exe)())[0], false)));

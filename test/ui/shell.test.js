@@ -83,9 +83,9 @@ test('一時停止：描画だけ止まり，受信は続く．偽データの�
   await sleep(150);
   const [v, from] = [await hdg.textContent(), await n()], row = await p.locator('#raw div').last().textContent();
   await sleep(600);
+  await until('受信が続いている', async () => (await n()) > from + 5); // ふつうは0.6秒で，方位とGGAだけでも9行
   A.equal(await hdg.textContent(), v);
   A.equal(await p.locator('#raw div').last().textContent(), row);
-  A.ok((await n()) > from + 5, '受信が続いている'); // 0.6秒で，方位とGGAだけでも9行
   A.equal(await status('fake').textContent(), '偽データ');
   A.equal(await status('fake').isVisible(), true);
   // 止めたまま枠を広げても，止めた時点の値のまま
