@@ -49,7 +49,6 @@
      exe.root  exe.appdata  exe.temp  exe.documents  exe.logs（ドキュメント\UM982Tool）
      exe.win(名前, …)  _win.py の関数．processes() commands()（起動の命令） windows(every) children(hwnd) front() minimize() restore() maximize() activate() close()
                       press('Ctrl+L') write('文字') click(x,y) pixel(x,y) picture(場所, screen)．hwndを省くと，ツールの窓
-                      cover() uncover()  画面の全部を覆うふつうの窓を，ツールの窓のすぐ上に出す，消す．exposure()  最小化しているか，どれだけ見えているか，一番前の窓の題
      exe.quit()       ×で閉じる．プロセスが終わるまでのmsを返す．15秒で終わらなければ失敗
      exe.kill()       強制終了
      exe.start()      同じ設定でもう一度起動する．画面が出るまでのmsを返す．前回のポートが擬似UM982なら，一覧に足してから画面を1回読み直す（起動の直後は，まだ足せていないため）
@@ -57,6 +56,7 @@
      exe.reload()     画面だけを読み直す．Pythonの側は動いたまま．設定とポートの一覧は，読み直される
      exe.over         終わったら解決するPromise．「終了」のメニューのように，exeが自分で終わるとき
      Exe.open({ beside: exe })   2つ目を起動する．設定の置き場所と一時フォルダは，1つ目と同じもの．終わったら close() する
+     exe.win('cover')  exe.win('uncover')  画面の全部を覆うふつうの窓を，ツールの窓のすぐ上に出す．消して，ツールの窓を前に出す．exe.win('exposure')  最小化しているか，どれだけ見えているか，一番前の窓の題
      exe.rig('clock')  exe.rig('ticks')  exe.rig('serial_ports')   台の時計，Pythonの時計の刻み，Windowsの表にあるポートの名前
      exe.detach()  exe.attach()   外から動かす口を，exeを動かしたまま切る，つなぎ直す
      exe.focus(偽)    ほかの窓が前にあっても，画面を「見えていて，フォーカスがある」ことにするのをやめる．ふだんは真（場面を同時に動かすため）

@@ -41,8 +41,8 @@ async function away(exe, name, hide, back, hidden) {
   }
   const to = Date.now();
   if (WINDOWS) await exe.win(back);
+  const shown = WINDOWS ? await exe.win('exposure') : {}; // すぐ見る．あとから，ほかの場面の窓が前に出ることがある
   await sleep(2000);
-  const shown = WINDOWS ? await exe.win('exposure') : {};
   await exe.attach();
 
   // 測ったもの．落ちても読めるように，先に全部残す

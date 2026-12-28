@@ -359,6 +359,50 @@ if os.name == 'nt':
             hwnd = user32.GetForegroundWindow()
             return self._window(hwnd) if hwnd else None
 
+        def cover(self, hwnd=None):
+            """画面の全部を覆うふつうの窓を，その窓のすぐ上に1つ出す．入力は取らない．uncover() まで残る．
+
+            一番上には出さない．同時に動いている，ほかの試験の窓を隠さないため．
+            """
+            target, ready = hwnd or self._main(), threading.Event()
+
+            def show():
+                left, top, width, height = (user32.GetSystemMetrics(n) for n in (76, 77, 78, 79))  # 全部の画面を合わせた場所
+                # 見える枠なしの窓．0x100（SS_NOTIFY）がないと，この部品の上の点は，下の窓のものとみなされる
+                hwnd = user32.CreateWindowExW(0, 'Static', '隠す窓', 0x80000100, left - 20, top - 20, width + 40, height + 40, None, None, None, None)
+                above = user32.GetWindow(target, 3)
+                while above and not user32.IsWindowVisible(above):
+                    above = user32.GetWindow(above, 3)  # 1つ上の窓．なければ None で，cover は一番上になる
+                user32.SetWindowPos(hwnd, above, 0, 0, 0, 0, 0x53)  # 出す．大きさ，場所，入力先は変えない
+                ready.set()
+                message = w.MSG()
+                while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
+                    user32.DispatchMessageW(ctypes.byref(message))
+                user32.DestroyWindow(hwnd)
+
+            self._cover = threading.Thread(target=show, daemon=True)
+            self._cover.start()
+            ready.wait(5)
+
+        def uncover(self, hwnd=None):
+            """隠す窓を消し，その窓を，ほかの窓の前に出す．入力先は変えない．"""
+            if self._cover:
+                user32.PostThreadMessageW(self._cover.native_id, 0x0012, 0, 0)  # WM_QUIT
+                self._cover.join(5)
+                self._cover = None
+            for place in (-1, -2):  # 一度いつも前にしてから戻す．前にない側から，ほかの窓より前に出すため
+                user32.SetWindowPos(hwnd or self._main(), place, 0, 0, 0, 0, 0x13)
+
+        def exposure(self, hwnd=None):
+            """窓がどれだけ見えているか．{minimized, seen: 見えている点の割合，front: 一番前の窓の題}．10×10の点で見る．"""
+            hwnd = hwnd or self._main()
+            one, front = self._window(hwnd), self.front()
+            (left, top, width, height), seen = one['rect'], 0
+            for i in range(100):
+                at = w.POINT(left + width * (2 * (i % 10) + 1) // 20, top + height * (2 * (i // 10) + 1) // 20)
+                seen += user32.GetAncestor(user32.WindowFromPoint(at), 2) == hwnd
+            return {'minimized': one['minimized'], 'seen': 0 if one['minimized'] else seen / 100, 'front': front and front['title']}
+
         def _main(self):
             for one in self.windows():
                 if one['title'] == TITLE and one['class'] != '#32770':  # #32770は，知らせの窓と，保存と開く窓
@@ -390,49 +434,6 @@ if os.name == 'nt':
             user32.SetForegroundWindow(hwnd)
             user32.AttachThreadInput(here, there, False)
             return user32.GetForegroundWindow() == hwnd
-
-        # ---- ほかの窓で隠す ----
-
-        def cover(self, hwnd=None):
-            """画面の全部を覆うふつうの窓を，その窓のすぐ上に1つ出す．入力は取らない．uncover() まで残る．
-
-            一番上には出さない．同時に動いている，ほかの試験の窓を隠さないため．
-            """
-            target, ready = hwnd or self._main(), threading.Event()
-
-            def show():
-                left, top, width, height = (user32.GetSystemMetrics(n) for n in (76, 77, 78, 79))  # 全部の画面を合わせた場所
-                # 見える枠なしの窓．0x100（SS_NOTIFY）がないと，この部品の上の点は，下の窓のものとみなされる
-                hwnd = user32.CreateWindowExW(0, 'Static', '隠す窓', 0x80000100, left - 20, top - 20, width + 40, height + 40, None, None, None, None)
-                above = user32.GetWindow(target, 3)
-                while above and not user32.IsWindowVisible(above):
-                    above = user32.GetWindow(above, 3)  # 1つ上の窓．なければ None で，cover は一番上になる
-                user32.SetWindowPos(hwnd, above, 0, 0, 0, 0, 0x53)  # 出す．大きさ，場所，入力先は変えない
-                ready.set()
-                message = w.MSG()
-                while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
-                    user32.DispatchMessageW(ctypes.byref(message))
-                user32.DestroyWindow(hwnd)
-
-            self._cover = threading.Thread(target=show, daemon=True)
-            self._cover.start()
-            ready.wait(5)
-
-        def uncover(self):
-            if self._cover:
-                user32.PostThreadMessageW(self._cover.native_id, 0x0012, 0, 0)  # WM_QUIT
-                self._cover.join(5)
-                self._cover = None
-
-        def exposure(self, hwnd=None):
-            """窓がどれだけ見えているか．{minimized, seen: 見えている点の割合，front: 一番前の窓の題}．10×10の点で見る．"""
-            hwnd = hwnd or self._main()
-            one, front = self._window(hwnd), self.front()
-            (left, top, width, height), seen = one['rect'], 0
-            for i in range(100):
-                at = w.POINT(left + width * (2 * (i % 10) + 1) // 20, top + height * (2 * (i // 10) + 1) // 20)
-                seen += user32.GetAncestor(user32.WindowFromPoint(at), 2) == hwnd
-            return {'minimized': one['minimized'], 'seen': 0 if one['minimized'] else seen / 100, 'front': front and front['title']}
 
         # ---- キーとマウス．キーは，一番前の窓に届く ----
 

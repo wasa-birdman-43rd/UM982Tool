@@ -166,8 +166,9 @@ class Ui {
   async board(options = {}) {
     const { number } = await this.rig('board', options), ask = (name, ...args) => this.rig(name, number, ...args);
     const board = {
-      device: () => ask('device'), drop: (seconds) => ask('drop', seconds), heard: () => ask('heard'), said: () => ask('said'), when: () => ask('when'),
+      device: () => ask('device'), drop: (seconds) => ask('drop', seconds), heard: () => ask('heard'), said: () => ask('said'),
       commands: async () => (await ask('heard')).split(/[\r\n]+/).filter(Boolean),
+      when: () => ask('when'),
     };
     this.boards.push(board);
     return board;

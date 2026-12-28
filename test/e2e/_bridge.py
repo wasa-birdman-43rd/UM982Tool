@@ -287,12 +287,12 @@ class Partners:
     def heard(self, number):
         return self._boards[number].relay.heard.decode('latin-1')
 
-    def said(self, number):
-        return self._boards[number].relay.said.decode('latin-1')
-
     def when(self, number):
         """基板が出した塊の [時刻[ms], バイト数]．はじめから全部．"""
         return self._boards[number].relay.when
+
+    def said(self, number):
+        return self._boards[number].relay.said.decode('latin-1')
 
     def ports(self, extra):
         """一覧に足すポート．[{device,name,id}]"""
