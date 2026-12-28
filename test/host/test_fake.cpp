@@ -216,8 +216,8 @@ static void testReplies() {
   CHECK(l.size() == 2);
   EQUAL(join(r.ask("badResponse")), "$command,badResponse,response: PARSING FAILD NO MATCHING FUNC  BADRESPONSE*40|");
   EQUAL(join(r.ask("VERSIONA")), okay("VERSIONA") + "|" +
-        "#VERSIONA,89,GPS,FINE,2451,18078000,0,0,18,11;UM982,SIM-ESP32,-,-,-,2026/12/27*" +
-        crc32("VERSIONA,89,GPS,FINE,2451,18078000,0,0,18,11;UM982,SIM-ESP32,-,-,-,2026/12/27") + "|");
+        "#VERSIONA,89,GPS,FINE,2451,18078000,0,0,18,11;\"UM982\",\"SIM-ESP32\",\"-\",\"-\",\"-\",\"2026/12/27\"*" + // 引用符が付く（コマンドの資料の7.3.1の例）
+        crc32("VERSIONA,89,GPS,FINE,2451,18078000,0,0,18,11;\"UM982\",\"SIM-ESP32\",\"-\",\"-\",\"-\",\"2026/12/27\"") + "|");
   l = r.ask("version");
   EQUAL(l.at(0), okay("version"));
   CHECK(valid(l.at(1)) && l[1].compare(0, 9, "#VERSION,") == 0, l[1]);

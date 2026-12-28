@@ -308,9 +308,30 @@ class SocketTest(LinkCase):
             board.send(line + '\r\n')
         self.until(link, lambda lines, _: len(lines) == 4)
         self.assertIsNone(link.last_gga)
-        board.send(GGA.replace('$GNGGA', '$GPGGA') + '\n')
+        gps = GGA.replace('$GNGGA', '$GPGGA').replace('*50', '*4E')  # 検査は50に，NとPの違いの1Eを重ねた値
+        board.send(gps + '\n')
         self.until(link, lambda lines, _: lines)
-        self.assertEqual(link.last_gga, GGA.replace('$GNGGA', '$GPGGA').encode())
+        self.assertEqual(link.last_gga, gps.encode())
+
+    def test_a_garbled_gga_does_not_go_to_the_caster(self):
+        """化けた位置や，2行がくっついた行を配信局へ送らない．その前の正しい行を残す．"""
+        board, link = self.connect()
+        right = '$GNGGA,055234.00,3517.71200000,N,13614.76600000,E,1,27,0.6,86.4000,M,37.1000,M,,*49'  # 検査は，届いた行を調べた側が別に計算した値
+        board.send(right + '\r\n')
+        self.until(link, lambda lines, _: lines)
+        for bad in (
+            right.replace('3517.7', '3917.7'),  # 1文字の化けで，緯度が4°ずれる
+            right[:30] + right,  # 途中で切れた行に，次の行がくっついた
+            right + right,
+            right.replace('*49', '*48'), right.replace('*49', '*4900BEEF'),
+        ):  # fmt: skip
+            with self.subTest(bad):
+                board.send(bad + '\r\n')
+                self.assertEqual(self.until(link, lambda lines, _: lines)[0], [bad])  # 画面へは，そのまま渡す
+                self.assertEqual(link.last_gga, right.encode())
+        board.send(GGA + '\r\n')
+        self.until(link, lambda lines, _: lines)
+        self.assertEqual(link.last_gga, GGA.encode())
 
     def test_stuck_while_opening(self):
         """OSの中で止まっていても，close()は1秒以内に戻る．あとから開いたポートは，自分で閉じる．"""
@@ -419,6 +440,39 @@ class RecordTest(LinkCase):
         self.assertEqual(link.record(False), {'ok': True, 'path': path, 'bytes': len(sent), 'error': ''})
         self.assertEqual(Path(path).read_bytes(), sent)
         self.assertEqual(link.poll()['rec'], {'on': False, 'path': '', 'bytes': 0})
+
+    def test_long_record_is_split(self):
+        """このツールで開ける大きさ（100 MB）を超える前に，行の切れ目で次のファイルに分ける．続けて読めば，届いたまま．"""
+        self.set('SPLIT', 1000)
+        board, link = self.connect()
+        first = link.record(True, self.folder)['path']
+        sent, seen = b'', {first}
+        for part in ('$half', *(f'{GGA}\r\n{HDG}\r\n$cut' for _ in range(20))):
+            board.send(part)
+            sent += part.encode()
+            rec = self.until(link, lambda _, state, sent=sent: state['rec']['bytes'] == len(sent))[2]['rec']  # 大きさは，始めてからの合計
+            seen.add(rec['path'])
+        self.assertEqual(link.record(False), {'ok': True, 'path': rec['path'], 'bytes': len(sent), 'error': ''})
+        files = sorted(self.folder.iterdir())
+        self.assertEqual({str(file) for file in files}, seen)
+        self.assertGreater(len(files), 3)
+        parts = [file.read_bytes() for file in files]
+        self.assertEqual(b''.join(parts), sent)
+        for part in parts[:-1]:
+            self.assertTrue(part.endswith(b'\r\n') and 1000 <= len(part) < 1400, len(part))
+
+    def test_split_without_room(self):
+        """分けるときに新しいファイルを作れなければ，そこで記録を止めて，理由を出す．"""
+        self.set('SPLIT', 3)
+        board, link = self.connect()
+        path = link.record(True, self.folder)['path']
+        board.send('$1\r\n')
+        self.until(link, lambda _, state: state['rec']['bytes'] == 4)
+        with mock.patch.object(link_module, '_new_log', side_effect=OSError(errno.ENOSPC, 'x')):
+            board.send('$2\r\n$3\r\n')
+            state = self.until(link, lambda _, state: state['error'])[2]
+        self.assertEqual((state['rec']['on'], state['error']), (False, '記録を止めました．空き容量なし'))
+        self.assertEqual(Path(path).read_bytes(), b'$1\r\n$2\r\n')
 
     def test_no_overwriting(self):
         _, link = self.connect()
@@ -811,13 +865,44 @@ class PlugTest(PtyCase):
         self.assertEqual(self.state(link, 'open')[2]['port'], boards[2].name)
 
     def test_plugged_while_connected(self):
-        """つないでいる間に挿した隣の基板にも，移らない．"""
-        boards, link, shown = self.plug(['1A86:7523:'] * 2)
-        shown[:] = [0]
-        self.assertTrue(link.open(boards[0].name, 115200)['ok'])
-        shown[:] = [1]
-        self.pull(link, boards[0])
-        self.stays_lost(link)
+        """つないでいる間に挿した隣の基板にも，移らない．番号のない変換ICも，番号が全部0001の変換ICも．"""
+        for ident in ('1A86:7523:', '10C4:EA60:0001'):
+            with self.subTest(ident):
+                boards, link, shown = self.plug([ident] * 3)
+                shown[:] = [0]
+                self.assertTrue(link.open(boards[0].name, 115200)['ok'])
+                shown[:] = [0, 1]
+                time.sleep(0.05)
+                shown[:] = [1]
+                self.pull(link, boards[0])
+                self.stays_lost(link)
+                shown[:] = [1, 2]  # あとから現れたものは，挿し直した基板とみる
+                self.assertEqual(self.state(link, 'open')[2]['port'], boards[2].name)
+
+    def test_list_fails_when_pulled(self):
+        """抜けた瞬間だけ一覧が取れなくても，並んでいた隣の基板には移らない．"""
+        for ident in ('1A86:7523:', '10C4:EA60:0001'):
+            for failures in (1, 3):
+                with self.subTest(ident, failures=failures):
+                    boards, link, shown = self.plug([ident] * 2)
+                    shown[:], left = [0], []
+                    link.ports = lambda link=link: Link.ports(link)
+
+                    def comports(boards=boards, shown=shown, left=left, ident=ident):
+                        if left and left.pop():
+                            raise OSError('SetupDi')
+                        vid, pid, number = ident.split(':')
+                        return [types.SimpleNamespace(device=boards[i].name, description='', vid=int(vid, 16), pid=int(pid, 16), serial_number=number) for i in shown]
+
+                    with mock.patch.object(link_module.list_ports, 'comports', comports):
+                        self.assertTrue(link.open(boards[0].name, 115200)['ok'])
+                        shown[:] = [1]
+                        left[:] = [True] * failures
+                        self.pull(link, boards[0])
+                        time.sleep(0.1 * failures)
+                        self.stays_lost(link)
+                        self.assertEqual(left, [])
+                        link.close()
 
     def test_two_new_ones(self):
         """同じものが2つ同時に現れたら，どちらか分からないので開かない．"""
