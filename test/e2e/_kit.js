@@ -22,9 +22,10 @@
      b.said()      基板が出した文字列の，終わりの約2 MB
      b.when()      それを出した [時刻ms, バイト数] を，はじめから全部．台の時計（Pythonの time.perf_counter）
      b.drop(秒)    抜いて，その秒数のあと挿す
+     b.linked()    PCがつながっているか．pty では使えない
      ui.BASIC      「基本の出力」と同じ命令．first に渡すと，つないだときには，もう出力が流れている
    配信局  ui.caster({ mode, version, user, password, period, gga })  意味は test/caster.py
-     c.port  c.host  c.stop()  c.start()（同じ番号で待ち直す）  c.requests()  c.sent()（送ったバイト数）  c.data()（送ったバイト列．1文字＝1バイト）
+     c.port  c.host  c.stop()  c.start()（同じ番号で待ち直す）  c.requests()  c.sent()（送ったバイト数）  c.data()（送ったバイト列．1文字＝1バイト）  c.linked()（つながっている相手がいるか）
    2台目のシリアル  ui.feeder({ baud:115200, period:1 })  RTCMを流す擬似端末．相手がbaudで開いている間だけ流す
      f.device  f.data()  f.unplug()  f.plug()（同じ名前で挿し直す）
    操作
@@ -166,7 +167,7 @@ class Ui {
   async board(options = {}) {
     const { number } = await this.rig('board', options), ask = (name, ...args) => this.rig(name, number, ...args);
     const board = {
-      device: () => ask('device'), drop: (seconds) => ask('drop', seconds), heard: () => ask('heard'), said: () => ask('said'),
+      device: () => ask('device'), drop: (seconds) => ask('drop', seconds), heard: () => ask('heard'), said: () => ask('said'), linked: () => ask('linked'),
       commands: async () => (await ask('heard')).split(/[\r\n]+/).filter(Boolean),
       when: () => ask('when'),
     };
@@ -175,7 +176,7 @@ class Ui {
   }
   async caster(options = {}) {
     const { number, port } = await this.rig('caster', options), ask = (name) => () => this.rig(name, number);
-    return { host: '127.0.0.1', port, stop: ask('caster_stop'), start: ask('caster_start'), requests: ask('requests'), sent: ask('caster_sent'), data: ask('caster_data') };
+    return { host: '127.0.0.1', port, stop: ask('caster_stop'), start: ask('caster_start'), requests: ask('requests'), sent: ask('caster_sent'), data: ask('caster_data'), linked: ask('caster_linked') };
   }
   async feeder(options = {}) {
     const { number, device } = await this.rig('feeder', options);

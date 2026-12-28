@@ -49,8 +49,10 @@
      exe.root  exe.appdata  exe.temp  exe.documents  exe.logs（ドキュメント\UM982Tool）
      exe.win(名前, …)  _win.py の関数．processes() commands()（起動の命令） windows(every) children(hwnd) front() minimize() restore() maximize() activate() close()
                       press('Ctrl+L') write('文字') click(x,y) pixel(x,y) picture(場所, screen)．hwndを省くと，ツールの窓
+                      stop(pid) 1つだけ強制終了  end_task() タスクの終了と同じ合図．保存と開く窓は _dialog.js，閉じたあとに残るものは _after.js
      exe.quit()       ×で閉じる．プロセスが終わるまでのmsを返す．15秒で終わらなければ失敗
      exe.kill()       強制終了
+     exe.ended()      口を切り，プロセスが終わるのを待つ．quit()とkill()のほかの方法で終わらせたときに呼ぶ
      exe.start()      同じ設定でもう一度起動する．画面が出るまでのmsを返す．前回のポートが擬似UM982なら，一覧に足してから画面を1回読み直す（起動の直後は，まだ足せていないため）
      exe.restart()    quit() と start()．先に終わっていれば，start() だけ
      exe.reload()     画面だけを読み直す．Pythonの側は動いたまま．設定とポートの一覧は，読み直される
@@ -235,15 +237,17 @@ class Exe extends Ui {
   async quit() {
     const began = Date.now();
     if (WINDOWS) await this.win('close'); else await this.page.evaluate(() => { APP.api.quit(); }).catch(() => {}); // 返事の前に窓が閉じることがある．終わったかは，下で見る
+    await this.ended();
+    return Date.now() - began;
+  }
+  async ended() {
     await this.detach().catch(() => {}); // exeが先に終わっていることがある
     const over = await Promise.race([this.over, later(LEAVE)]);
     if (!over) throw new Error(`閉じても，${LEAVE / 1000}秒で終わらない　${inspect((await this.win('processes')).map((p) => [p.pid, p.name]))}`);
-    return Date.now() - began;
   }
   async kill() {
     await this.win('kill');
-    await this.over;
-    await this.detach().catch(() => {});
+    await this.ended();
   }
   async restart() {
     if (!await Promise.race([this.over, false])) await this.quit();
@@ -264,6 +268,7 @@ class Exe extends Ui {
   async pids() { return (await this.win('processes')).map((p) => p.pid); }
   async memory() { return (await this.win('processes')).reduce((sum, p) => sum + p.private, 0); }
   get settingsFile() { return WINDOWS ? path.join(this.appdata, 'UM982Tool/settings.json') : super.settingsFile; }
+  settings() { try { return super.settings(); } catch { return null; } } // exeが置き換えている途中は，読めないことがある
   note(title, value) {
     const line = JSON.stringify({ file: FILE, title, value: typeof value === 'string' ? value : inspect(value, { breakLength: Infinity, depth: 6 }) });
     if (process.env.UM982_NOTES) fs.appendFileSync(process.env.UM982_NOTES, `${line}\n`); else console.log(`${title}：${JSON.parse(line).value}`);
