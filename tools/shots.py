@@ -8,7 +8,7 @@
     python tools/shots.py --list           名前の一覧
 
 撮るものの表と，画面を動かすところは tools/shots.js．
-撮れなかったときは，置き場所に failed-名前.png と .txt（そのときの画面と値）を残す．Windowsでは動かない（擬似UM982が，LinuxとmacOS用のため）．
+撮れなかったときは，置き場所に failed-名前.png と .txt（そのときの画面と値）を残す．Windowsでは試していない．クラウドとLinuxで使う．
 """
 
 import argparse

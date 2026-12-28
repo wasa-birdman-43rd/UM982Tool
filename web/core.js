@@ -279,7 +279,7 @@ function importConfig(text) {
 const DANGER = [ // 名前，形，再起動するか，何が起きるか
   ['FRESET', /^\$?FRESET\b/, true, '保存した設定と衛星の情報をすべて消し，再起動する．通信速度は115200に戻る'],
   ['RESET', /^\$?RESET\b/, true, '再起動する．保存していない設定が消える'],
-  ['SAVECONFIG', /^\$?SAVECONFIG\b/, false, '今の設定を基板に保存する．前に保存した内容は上書きされる'],
+  ['SAVECONFIG', /^\$?SAVECONFIG\b/, false, '今の設定の全部を基板に保存する．前に保存した内容は上書きされる'],
   ['CONFIG SIGNALGROUP', /^\$?CONFIG SIGNALGROUP\b/, true, '信号の組を変える．基板は信号の組だけを自動で保存し，再起動する．保存していないほかの設定は消える'],
 ];
 function danger(cmd) {

@@ -6,7 +6,7 @@ ESP32かESP32-S3の基板を，UM982のふりをする偽物にします．実�
 
 ## 用意するもの
 
-- USB-シリアル変換ICが載った，ESP32かESP32-S3の基板（DevKitなど）
+- USB-シリアル変換ICが載った，ESP32かESP32-S3の基板（DevKitなど）．**書き込むと，今入っているプログラムは消えます．ほかで使っている基板には書き込みません**
 - Arduino IDE 2と，ボードマネージャの「esp32」（Espressif Systems）**3.3.13**．Actionsでコンパイルしているのと同じ版
 - このリポジトリの写し．GitHubの「Code」の「Download ZIP」で受け取って展開するか，`git clone`する．`main`に入るまでは，先にブランチを`v1`に替える
 

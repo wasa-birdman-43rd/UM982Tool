@@ -25,6 +25,14 @@ const PARTS = {
   config: { pane: '枠とボタン', item: '列の見出し', GPGGA: '出力', HEADING_LENGTH: '方位', MODE: '動作', COM1: '通信', commands: '送る命令と返事' },
 };
 
+/* 画面に出ている字が，題の中にないもの．画面の字で探しても見つかるように，題の下に添える．合っているかは test/help.test.js が，画面と比べて見る */
+const SCREEN = {
+  'menu.record': '記録開始',
+  'nav.agcMain': '増幅度 主', 'nav.agcSub': '増幅度 副', 'corr.password': 'パスワード（保存しない）',
+  'twopoint.startA': '点A　開始', 'twopoint.stopA': '点A　停止', 'twopoint.startB': '点B　開始', 'twopoint.stopB': '点B　停止',
+  'config.save': 'ファイルに保存', 'config.GPRMC': '速度，日付', 'config.UNIHEADINGA': '方位，ピッチ', 'config.GPGSV': '衛星（主）', 'config.GPGSVH': '衛星（副）',
+};
+
 const chapter = (id) => Array.isArray(HELP[id].text);
 const CHAPTERS = Object.keys(HELP).filter(chapter).map((id) => HELP[id]);
 
@@ -43,7 +51,7 @@ const chapterText = (h) => h.text.map((s, i, all) => (i ? (step(s) && step(all[i
 /* 目安，変えると，元は，あるものだけを書く */
 function row(id) {
   const h = HELP[id], rest = [['目安', h.guide], ['変えると', h.change], ['元', h.src]].filter(([, s]) => s);
-  return `| ${cell(text(h.title))} | ${cell(...[h.what, ...rest.map(([name, s]) => `${name}：${s}`)].map(text))} |`;
+  return `| ${cell(...[h.title, ...(SCREEN[id] ? [`画面では「${SCREEN[id]}」`] : [])].map(text))} | ${cell(...[h.what, ...rest.map(([name, s]) => `${name}：${s}`)].map(text))} |`;
 }
 const table = (ids) => ['| 項目 | 説明 |', '|---|---|', ...ids.map(row)].join('\n');
 
@@ -86,12 +94,12 @@ function make() {
     ].join('\n'),
     ...CHAPTERS.flatMap((h) => [`## ${h.title}`, chapterText(h)]),
     `## ${ITEMS}`,
-    '画面でカーソルを乗せたときに出る説明と同じもの．「目安」は良し悪しの境目，「変えると」は変えたときに起きること，「元」は使っている出力か，送る命令．',
+    '画面でカーソルを乗せたときに出る説明と同じもの．「目安」は良し悪しの境目，「変えると」は変えたときに起きること，「元」は使っている出力か，送る命令．画面に出ている名前が違うものには，「画面では」と添えた．',
     ...items.flatMap(({ title, ids, parts }) => [`### ${title}`, ...(parts ? parts.flatMap((p) => [`#### ${p.title}`, table(p.ids)]) : [table(ids)])]),
   ].join('\n\n')}\n`;
 }
 
-module.exports = { make };
+module.exports = { make, SCREEN };
 
 if (require.main === module) {
   const made = make();

@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { open } = require('./ui/_page.js');
-const { make } = require('../tools/manual.js');
+const { make, SCREEN } = require('../tools/manual.js');
 const HELP = require('../web/help.js');
 const UM = require('../web/core.js');
 
@@ -15,13 +15,13 @@ const ROOT = path.join(__dirname, '..'), MD = fs.readFileSync(path.join(ROOT, 'd
 /* ---- 読み取り．作る側（tools/manual.js）とは別に書く ---- */
 /* 画面に出る字．バッククォート，リンク，記号の前の \ を外す */
 const plain = (s) => s.split(/(`[^`]*`)/).map((x) => (x[0] === '`' ? x.slice(1, -1).replaceAll('\\|', '|') : x.replace(/\[([^\]]*)\]\(#[^)]*\)/g, '$1').replace(/\\([!-/:-@[-`{-~])/g, '$1'))).join('');
-/* 見出しごとの [{level, title, text:[段落], rows:[[項目, 説明の行, …]]}] */
+/* 見出しごとの [{level, title, text:[段落], rows:[[項目, 説明の行, …]], shown:[項目に添えた，画面の名前]}] */
 function sections(lines) {
   const out = [];
   for (const s of lines) {
     const head = /^(#+) (.*)$/.exec(s), now = out.at(-1);
-    if (head) out.push({ level: head[1].length, title: head[2], text: [], rows: [] });
-    else if (s[0] === '|') { const [name, about] = s.split(/(?<!\\)\|/).slice(1, -1).map((x) => x.trim()); now.rows.push([plain(name), ...about.split(/(?<!\\)<br>/).map(plain)]); }
+    if (head) out.push({ level: head[1].length, title: head[2], text: [], rows: [], shown: [] });
+    else if (s[0] === '|') { const [name, about] = s.split(/(?<!\\)\|/).slice(1, -1).map((x) => x.trim()); const [title, ...more] = name.split('<br>').map(plain); now.rows.push([title, ...about.split(/(?<!\\)<br>/).map(plain)]); now.shown.push(...more); }
     else if (s) now.text.push(plain(s));
   }
   for (const s of out) s.rows = s.rows.slice(2); // 列の見出しと，その下の線
@@ -52,6 +52,11 @@ test('画面の「使い方」と，章と項目の文，並び，名前が同�
     const got = [];
     for (const s of ALL.slice(ITEMS + 1)) if (s.level === 3) got.push({ title: s.title, rows: [...s.rows] }); else got.at(-1).rows.push(...s.rows);
     A.deepEqual(got, want);
+    /* 画面の名前が題と違うものに，その名前を添えている．枠の中の名前は，test/help.test.js が画面と比べる */
+    A.deepEqual(ALL.flatMap((s) => s.shown).sort(), Object.values(SCREEN).map((s) => `画面では「${s}」`).sort());
+    await ui.page.keyboard.press('Escape');
+    await ui.page.locator('#menu > *').first().click();
+    A.equal(await ui.page.locator('.pop [data-help="menu.record"] span').textContent(), SCREEN['menu.record']);
     /* 分けた表の名前のうち，画面にあるもの */
     const parts = (title) => ALL.filter((s) => s.level === 4 && s.title.startsWith(`${title}：`)).map((s) => s.title.slice(title.length + 1));
     A.deepEqual(parts('メニュー').slice(0, -1), menus.map((s) => s.replace(/\([A-Z]\)$/, ''))); // 後ろの (F) などは，Altと押すキー

@@ -149,7 +149,7 @@ test('基線長：範囲外は，赤い地だけでなく文字でも出し，�
 test('確認：既定は「やめる」．EnterでもEscでも送らない', async () => {
   const tx = () => p.evaluate(() => APP.rx.raw.filter((r) => r.kind === 'tx').map((r) => r.text));
   const ask = async (name) => { await steady(); await p.locator('#menu span').nth(2).click(); await p.click(`.pop >> text=${name}`); await p.locator('#ask').waitFor(); };
-  for (const [name, text] of [['初期化', '保存した設定と衛星の情報をすべて消し，再起動する．通信速度は115200に戻る'], ['再起動', '再起動する．保存していない設定が消える'], ['基板に保存', '今の設定を基板に保存する．前に保存した内容は上書きされる']]) {
+  for (const [name, text] of [['初期化', '保存した設定と衛星の情報をすべて消し，再起動する．通信速度は115200に戻る'], ['再起動', '再起動する．保存していない設定が消える'], ['基板に保存', '今の設定の全部を基板に保存する．前に保存した内容は上書きされる']]) {
     await ask(name);
     A.equal(await p.locator('#ask p').textContent(), text);
     A.equal(await p.locator('#ask p').evaluate((n) => { const r = document.createRange(); r.selectNodeContents(n); return new Set([...r.getClientRects()].map((b) => b.top)).size; }), 1, `${name}：1行`); // docs/UI.md

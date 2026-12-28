@@ -7,6 +7,7 @@ const { open } = require('./ui/_page.js');
 const { ruler, manual } = require('./ui/_look.js');
 const HELP = require('../web/help.js');
 const UM = require('../web/core.js');
+const { SCREEN } = require('../tools/manual.js');
 
 const read = (name) => fs.readFileSync(path.join(__dirname, '..', name), 'utf8');
 const isChapter = (id) => !!HELP[id].text;
@@ -182,6 +183,9 @@ test('番号は，画面に出ている名前と単位のものに付いてい�
   }
   A.deepEqual(bad, []);
   A.deepEqual(Object.keys(NAMES).filter((id) => !got.has(id)), [], '画面で見ていない名前');
+  // 題の中にない名前は，docs/MANUAL.md で，題の下に添える
+  const lack = Object.fromEntries([...got.values()].map(([id, name]) => [id, part(name)[0]]).filter(([id, shown]) => !HELP[id].title.replaceAll('`', '').includes(shown)));
+  A.deepEqual({ ...lack, 'menu.record': SCREEN['menu.record'] }, SCREEN); // メニューの字は，test/manual.test.js で見る
   for (const [pane, n] of Object.entries({ heading: 9, nav: 14, config: 26, corr: 24, static: 15, twopoint: 23, series: 11, scatter: 7, rtcm: 6 })) A.ok([...got.keys()].filter((id) => id.startsWith(`${pane}.`)).length >= n, `${pane} ${[...got.keys()].filter((id) => id.startsWith(`${pane}.`)).length}`);
 });
 /* 表の外の部品．[場所, 番号, 題]．番号が隣のものと入れ替わっても，ここで分かる */
@@ -325,6 +329,17 @@ test('使い方の文が，動きと合っている', () => {
   A.deepEqual(['GPGGA', 'UNIHEADINGA', 'GPGST'].map((n) => UM.BASIC.find((x) => x.startsWith(`${n} `))), ['GPGGA 0.2', 'UNIHEADINGA 0.1', 'GPGST 1']);
   A.equal(UM.BASIC.length, 8);
   has('menu.basic', /位置は5 Hz，方位は10 Hz，ほかは1 Hzで，前に変えた周期もこの値になる/);
+  // 「基板に保存」には，F5で変えた周期も，送った命令も，全部入る．前の内容は残らない．だから，先に元の設定を残す
+  const board = new UM.Demo(), start = () => { board.command('RESET'); for (let i = 0; i < 60; i++) board.step(0.05); return [board.per.GPGGA, board.per.UNIHEADINGA, board.per.GPGST]; };
+  for (const c of ['GPGGA 1', 'UNIHEADINGA 0.05', 'UNLOG GPGST', 'SAVECONFIG', ...UM.BASIC]) board.command(c);
+  A.deepEqual(start(), [1, 0.05, 0]); // 保存しなければ，元に戻る
+  for (const c of [...UM.BASIC, 'CONFIG HEADING LENGTH 80 2', 'SAVECONFIG']) board.command(c);
+  A.deepEqual(start(), [0.2, 0.1, 1]);
+  for (const id of ['manual.config', 'manual.danger']) has(id, /今の設定の全部[^\n]*`F5`で始めた出力と周期も，コンソールから送った設定も入る/, /「読む」[^]*「ファイルに保存」[^\n]*残/);
+  has('menu.store', /今の設定の全部（`F5`で変えた周期も）/);
+  has('manual.start', /`F5`を押したり，設定を変えたりする前に，元の設定を残す[^\n]*「読む」，「ファイルに保存」の順[^]*診断の「通信」が「受信なし」なら，`F5`/);
+  // 位置が出ないとき，補正データを断られたときの行がある
+  has('manual.trouble', /「主アンテナ」が「衛星なし」，「測位」が「測位なし」（赤）：まず`F5`を押す/, /「認証の失敗」と出た[^\n]*自動ではつなぎ直さない/); // 動きは test/e2e/corr.js
   // F5は，前から出ているほかの出力を止めない
   A.equal(UM.BASIC.some((x) => x.startsWith('UNLOG')), false);
   has('manual.trouble', /「メッセージ」に，使わない出力[^\n]*`UNLOG AGRICA`[^\n]*`F5`は，前から出ている出力を止めない/);
