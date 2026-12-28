@@ -381,6 +381,31 @@ test('分かれた直後に記録を止めても，新しいファイルに版�
   await ev(() => poll());
   await pass(110);
 });
+test('記録を止める待ちの間は，次の「記録」を受け付けない．すぐあとに始めた記録を，止めてしまわないように', async () => {
+  const run = async (name, n, ver) => { for (let i = 0; i < n; i++) { await ev(([name, v]) => poll([v ? ver('SIM-ESP32') : gga()], 50, { rec: { on: !!name, path: name && `C:/log/${name}.log`, bytes: 1 } }), [name, ver]); await pass(50); await settle(); } };
+  const did = () => ev(() => calls);
+  await ev(() => { calls.length = 0; api.record = async (on) => { calls.push('record ' + on); return { ok: true, path: 'C:/log/e.log', bytes: 0, error: '' }; }; });
+  await p.keyboard.press('F3');
+  await p.waitForFunction(() => calls.length);
+  await run('e1', 3); // 版の行は，まだ届かない
+  await p.keyboard.press('F3');
+  await run('e1', 12);
+  A.deepEqual([await did(), await p.locator('[data-help="tool.record"]').isDisabled()], [['record true'], true]);
+  await p.keyboard.press('F3'); // 待っている間に，もう1度
+  await run('e1', 3);
+  A.equal(await text('say'), '記録　停止中');
+  await run('e1', 12);
+  A.deepEqual(await did(), ['record true', 'record false']);
+  await run('', 3);
+  await p.keyboard.press('F3'); // すぐ，次の記録を始める
+  await run('e2', 40);
+  A.deepEqual(await did(), ['record true', 'record false', 'record true']);
+  await run('e2', 1, true);
+  await p.keyboard.press('F3');
+  await run('e2', 5);
+  A.deepEqual((await did()).slice(3), ['record false']);
+  await run('', 3);
+});
 test('今の設定を読む：つないでいるポートが分かるまで，出力の「今の値」を出さない', async () => {
   const now = () => p.locator('#config [data-help="config.GPGGA"] td').nth(1).textContent(), steps = async (n) => { for (let i = 0; i < n; i++) { await pass(50); await settle(); } };
   await ev(() => { APP.act('layout', 'conf'); });
@@ -394,9 +419,10 @@ test('今の設定を読む：つないでいるポートが分かるまで，�
     for (let i = 0; i < 40 && (await ev(() => last().sent.at(-1))) !== 'LOGLIST'; i++) await steps(1);
     await steps(4);
     A.deepEqual([await ev(() => last().sent.at(-1)), await now()], ['LOGLIST', '—']);
+    A.deepEqual([await ev(() => APP.can('configSave')), await p.locator('[data-help="config.save"]').isDisabled()], [false, true]); // 値のそろわないファイルを作らせない
     await ev(([text, lines]) => poll([UM.reply(`$command,LOGLIST,response: ${text}`), ...lines]), [before, answer]);
-    await steps(25);
-    A.equal(await now(), want);
+    await steps(4); // 断られたら，そこで待つのをやめる
+    A.deepEqual([await now(), await p.locator('[data-help="config.save"]').isDisabled()], [want, false]);
   }
   await ev(() => { window.board = null; APP.act('layout', 'std'); });
 });

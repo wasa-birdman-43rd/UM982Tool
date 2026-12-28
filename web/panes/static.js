@@ -3,7 +3,7 @@
 'use strict';
 const { el, text, num } = APP;
 const COLS = [['item', '項目', '', 52], ['mean', '平均', 'r', null], ['sd', 'σ', 'r', 56], ['max', '最大の|偏り', 'r', 72], ['unit', '単位', '', 36], ['count', '点数', 'r', 46], ['miss', '欠落', 'r', 40]];
-/* earlyは，最初の行から測る．waitingは，押してから1行も届いていない．costは，前の計算にかかった時間．t0は，測り始めた時刻（APP.t） */
+/* earlyは，最初の行から測る．waitingは，押してから1行も届いていない．costは，前の計算にかかった時間．t0は，最初の行を測った時刻（APP.t） */
 let test, t0 = 0, from = '', begun = false, early = false, waiting = false, seen = 0, at = -Infinity, cost = 0, result = null, table, dur, mark, buttons, rows = [], place = [];
 
 const time = (s) => `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(Math.floor(s) % 60).padStart(2, '0')}`;
@@ -52,10 +52,10 @@ APP.pane({
     body.append(el('div', { class: 'bar' }, buttons[0], buttons[1], el('span', { 'data-help': 'static.dur' }, '経過時間', dur), mark, el('i'), buttons[2]), table,
       el('table', { class: 'fix' }, ['平均緯度', '平均経度', '解'].map((name, i) => el('tr', { 'data-help': `static.${['lat', 'lon', 'quality'][i]}` }, el('th', { style: 'width:84px' }, name), place[i], el('td', { style: 'width:122px' }, i < 2 ? '°' : ''))))); // 解の種類が途中で変わると，ばらつきはその分も含む
     wipe();
-    APP.on('line', () => { if (test.on) { if (early) { early = false; test.start(t0 = APP.t); } waiting = false; test.add(APP.rx); from = APP.sourceName(); } }); // 名前は測ったときのもの．書き出すのは，切ったあとのことがある
+    APP.on('line', () => { if (test.on) { if (waiting) t0 = APP.t; if (early) { early = false; test.start(APP.t); } waiting = false; test.add(APP.rx); from = APP.sourceName(); } }); // 名前は測ったときのもの．書き出すのは，切ったあとのことがある
     APP.on('status', () => { if (APP.link.state === 'closed') finish(APP.link.ended ? APP.rx.last : APP.t); }); // ログの終わりと，利用者の切断．結果は残す
     APP.on('reset', (at) => { if (test.on && waiting && !at) early = true; else finish(APP.t); }); // 時計が変わる前に終える．まだ何も測っていなければ，移した先の最初の行から．途中へ移したときは，画面のために前の行も流れるので，始めない
-    APP.on('source', (late) => { if (begun && late && t0 >= APP.link.since) from = APP.sourceName(); else wipe(); }); // つないだあとに測り始めた分は，今の基板のもの
+    APP.on('source', (late) => { if (begun && late && t0 >= APP.link.since) from = APP.sourceName(); else wipe(); }); // つないだあとに届いた行だけなら，今の基板のもの．押したのは，「接続中」や「切断中」でもよい
   },
   draw() { show(); },
 });

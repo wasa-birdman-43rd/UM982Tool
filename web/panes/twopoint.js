@@ -7,11 +7,11 @@ const POINT = [ // 番号，項目，単位，表示
   ['se', '東西 σ', 'm', (p) => num(p.se, 4)], ['sn', '南北 σ', 'm', (p) => num(p.sn, 4)], ['su', '高さ σ', 'm', (p) => num(p.su, 4)],
 ];
 const DIFF = [['e', '東西', 'm', 4], ['n', '南北', 'm', 4], ['u', '高さ', 'm', 4], ['h', '水平距離', 'm', 4], ['d', '距離', 'm', 4], ['az', '方位', '°', 3], ['sh', '水平 σ', 'm', 4]];
-const points = [{ pos: [], on: false, avg: null, from: '', t0: 0 }, { pos: [], on: false, avg: null, from: '', t0: 0 }]; // 点Aと点B．fromは，測ったときの受信元の名前．t0は，測り始めた時刻（APP.t）
+const points = [{ pos: [], on: false, avg: null, from: '' }, { pos: [], on: false, avg: null, from: '' }]; // 点Aと点B．fromは，測ったときの受信元の名前
 const cells = {};
 let last = null, diff = null, at = -Infinity, cost = 0, csv, mark;
 
-function start(p) { p.pos = []; p.avg = null; p.on = true; p.t0 = APP.t; last = APP.rx.gga; show(true); } // 押す前に届いた値は入れない
+function start(p) { p.pos = []; p.avg = null; p.on = true; last = APP.rx.gga; show(true); } // 押す前に届いた値は入れない
 function stop(p) { p.on = false; show(true); }
 /* 受信が終わった．つなぎ直しを待つ間（途切れ）は続ける */
 function finish(list = points.filter((p) => p.on)) {
@@ -73,7 +73,7 @@ APP.pane({
     APP.on('line', take);
     APP.on('status', () => { if (APP.link.state === 'closed') finish(); }); // ログの終わりと，利用者の切断
     APP.on('reset', (at) => { last = null; finish(points.filter((p) => p.on && (at || p.pos.length))); }); // ログの位置を移しても，測り終えた点は残す．終わったログで「開始」を押してから再生したときは，そのまま測る
-    APP.on('source', (late) => { for (const p of points) if (late && p.t0 >= APP.link.since) p.from = APP.sourceName(); else { p.pos = []; p.on = false; } show(true); }); // つないだあとに測り始めた点は，今の基板のもの
+    APP.on('source', (late) => { for (const p of points) if (late && (!p.pos.length || p.pos[0].t >= APP.link.since)) p.from = APP.sourceName(); else { p.pos = []; p.on = false; } show(true); }); // つないだあとに届いた点だけなら，今の基板のもの．まだ1つもなければ，測り続ける
   },
   draw() { show(); },
 });

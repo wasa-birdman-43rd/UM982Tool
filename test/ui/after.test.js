@@ -172,10 +172,59 @@ test('つないだ直後に始めた測定は，あとから前と違う種類�
   await until('捨てた', async () => (await still())[0] === '—');
   A.deepEqual([await cell('count'), await cell('count', 2)], ['—', '—']);
 });
+test('つないでいる間に，擬似UM982と本物の配線だけを替えたら，版の行が届いた時点で，静止試験と2点の差を捨てる', async () => {
+  await both();
+  await ev(() => { window.board = false; });
+  for (const [i, [from, to, stop]] of [['SIM-ESP32', 'R4.10Build11833', true], ['SIM-ESP32', 'R4.10Build11833', false], ['R4.10Build11833', 'SIM-ESP32', true]].entries()) {
+    await link();
+    await ev(([fw, n]) => { tell({ opens: n }); src.feed('ok', 1); src.lines([version(fw)]); }, [from, 10 + i]);
+    await press('static.start');
+    await press('twopoint.startA');
+    await ev(() => src.feed('ok', 5));
+    if (stop) { await press('static.stop'); await press('twopoint.stopA'); }
+    await until('測った', async () => (await still())[1] !== '0' && (await cell('count')) !== '—');
+    await ev((fw) => src.lines([version(fw)]), to); // 接続は切れていない
+    await until('捨てた', async () => (await still())[0] === '—');
+    A.deepEqual([await cell('count'), await p.locator('[data-help="twopoint.stopA"]').isDisabled()], ['—', true]);
+    await cut();
+  }
+});
+test('「接続中」と「切断中」に押した測定は，前と違う種類の基板につながっても続く．つながったときの最初の行から測る', async () => {
+  await both();
+  await ev(() => { window.board = false; });
+  await link();
+  await ev(() => { tell({ opens: 20 }); src.feed('ok', 1); src.lines([version('R4.10Build11833')]); }); // 前は本物
+  await cut();
+  await ev(() => { const make = SRC.serial; SRC.serial = (...a) => { SRC.serial = make; const s = make(...a), { start } = s; s.start = () => new Promise((done) => { window.opened = () => start().then(done); }); return s; }; APP.act('connect'); });
+  await until('接続中', () => ev(() => APP.link.state === 'opening'));
+  /* つながったあとの最初の poll()．行は，それを聞いた時刻より前に届いている．版の行は，測り始めて5秒後か，一番はじめ */
+  const arrive = (opens, fw, early) => ev(([n, v, early]) => { tell({ opens: n, now: src.t + 50, t: [src.t + 20] }); if (early) src.lines([version(v)], 20); src.lines([gga(1)], 20); src.feed('ok', 5); src.lines(early ? [] : [version(v)]); src.feed('ok', 5); }, [opens, fw, early]);
+  const going = async (id) => [await p.locator('[data-help="static.stop"]').isDisabled(), await p.locator(`[data-help="twopoint.stop${id}"]`).isDisabled()];
+  await press('static.start');
+  await press('twopoint.startA');
+  await ev(() => opened());
+  await arrive(21, 'SIM-ESP32');
+  await until('擬似', async () => (await fake()) === '擬似UM982');
+  A.deepEqual(await going('A'), [false, false]);
+  await press('static.stop');
+  await press('twopoint.stopA');
+  A.deepEqual([(await still())[1], (await still())[3], await cell('count')], ['100', '51', '51']);
+  await ev(() => { tell({ state: 'lost', opens: 21 }); src.lines([], 1000); });
+  await press('static.start');
+  await press('twopoint.startB');
+  await arrive(22, 'R4.10Build11833', true);
+  await until('本物', async () => (await fake()) === '');
+  A.deepEqual(await going('B'), [false, false]);
+  await press('static.stop');
+  await press('twopoint.stopB');
+  A.deepEqual([(await still())[1], (await still())[3], await cell('count'), await cell('count', 2)], ['100', '51', '—', '51']); // 点Aは，前の基板のもの
+  await cut();
+});
 test('静止試験：計算に時間がかかるときは，間隔をあける．かかった時間の20倍', async () => {
   await both();
   await link();
   await ev(() => { src.feed('ok', 1); src.lines([]); });
+  await until('押せる', () => p.locator('[data-help="static.start"]').isEnabled()); // 下は画面の中で押す．描き直す前だと，押せないボタンを押して空振りする
   const n = await ev(async () => {
     const real = STATS.Static.prototype.result;
     let n = 0;
