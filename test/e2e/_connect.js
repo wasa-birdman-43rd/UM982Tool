@@ -99,8 +99,9 @@ module.exports = {
 
     await ui.type('SIM OK');
     await ui.until('文字化けのあと', ui.states, OK, 15); // 直近300行から消えるまで
-    await ui.type('SIM CUT');
-    const began = Date.now();
+    await ui.page.locator('#cmd input').fill('SIM CUT');
+    const began = Date.now(); // 送る前に見る．送ったあとだと，混んだPCで時計を見るのが遅れて，短く出る
+    await ui.page.locator('#cmd input').press('Enter');
     await ui.until('無音', link, ['異常', '受信なし']);
     A.ok(Date.now() - began > 2900, `3秒より早い ${Date.now() - began} ms`);
     A.equal((await ui.heading()).方位, '—');

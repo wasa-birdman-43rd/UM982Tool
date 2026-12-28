@@ -477,6 +477,7 @@ const ACTS = {
     if (!on) {
       stopping = true;
       await until(() => polls > seen + 1, 200); // 押してから聞いた結果まで待つ．たった今，次のファイルに分かれたかもしれない
+      if (canSend() && bare !== null && receiving() && performance.now() - askedAt >= 500) hello(); // frame() が聞き直すのは3秒おき．順番を待つと，次の1秒に間に合わない
       await until(() => bare === null || !receiving(), 1000); // 版の行が入る前に終えない
     }
     const r = await call('record', on);

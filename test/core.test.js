@@ -242,8 +242,9 @@ test('長すぎる行：読まずに1件．コンソールに残すのは16384�
   A.equal(r.feed(EXAMPLES[1][0],2),'GNGGA');
 });
 test('意地の悪い行でも，時間がかからない',()=>{
+  const cpu=()=>{const {user,system}=process.cpuUsage();return (user+system)/1000}; // 計算に使った時間[ms]．混んだPCで順番を待たされた時間は入らない
   for(const unit of ['$','#','*','$*','#a*','$command,',',response:','$command,a,response:','#UNILOGLIST,','#MODE,;*','$GNGGA,',' ','\x00','<'])for(const tail of ['','x','*00',',response: OK*00']){
-    const line=(unit.repeat(16384/unit.length|0)).slice(0,16384-tail.length)+tail,t0=performance.now(),r=feed(line),ms=performance.now()-t0;
+    const line=(unit.repeat(16384/unit.length|0)).slice(0,16384-tail.length)+tail,t0=cpu(),r=feed(line),ms=cpu()-t0;
     A.ok(ms<1000,`${JSON.stringify(unit)} ${ms|0} ms`); // 手元では，どれも20 ms以下
     A.equal(r.last,null);
   }

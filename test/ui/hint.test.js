@@ -8,8 +8,17 @@ const HINTS = {
   'status.fake': { title: '偽データ', what: '擬似の受信機の値．' }, 'nav.jam': { title: '妨害電波', what: '判定．' }, 'menu.basic': { title: '基本の出力', what: '命令を送る．' }, 'console.pane': { title: 'コンソール', what: '受信文字列．' },
 };
 let ui, p;
-before(async () => { ui = await open({ size: [1366, 768], boot: 'window.src = hand(); APP.boot({ source: src }).then(() => src.feed("ok", 5));', hints: HINTS }); p = ui.page; });
+/* 画面の中で動く．カーソルが動いた時刻と，ヒントが出た時刻を残す */
+function clock() {
+  let x, y;
+  window.moved = window.shown = 0;
+  addEventListener('pointermove', (e) => { if (e.clientX !== x || e.clientY !== y) { [x, y] = [e.clientX, e.clientY]; moved = performance.now(); } }, true);
+  new MutationObserver((list) => { if (list.some((m) => [...m.addedNodes].some((n) => n.id === 'tip'))) shown = performance.now(); }).observe(document, { childList: true, subtree: true });
+}
+before(async () => { ui = await open({ size: [1366, 768], boot: 'window.src = hand(); APP.boot({ source: src }).then(() => src.feed("ok", 5));', hints: HINTS, init: clock }); p = ui.page; });
 after(() => ui.close());
+/* 動かしてから0.5秒待って出る．試験の側で「0.2秒では，まだ出ていない」と見ると，混んだPCで見るのが遅れて，正しく出たあとを見る */
+const waited = async (what) => { await p.locator('#tip').waitFor(); const ms = await p.evaluate(() => shown - moved); A.ok(ms >= 490, `${what}：0.5秒待つ ${ms}`); };
 const steady = async () => { await p.keyboard.press('Escape'); await p.evaluate(() => document.activeElement.blur()); };
 
 test('項目のヘルプ：0.5秒，離れる，押す，Esc，Tab，文がない番号，端', async () => {
@@ -17,9 +26,7 @@ test('項目のヘルプ：0.5秒，離れる，押す，Esc，Tab，文がな�
   await steady();
   await p.mouse.move(700, 5);
   await over('#base');
-  await sleep(300);
-  A.equal(await tip.count(), 0);
-  await tip.waitFor();
+  await waited('項目');
   A.equal(await tip.innerText().then((s) => s.replace(/\s+/g, ' ').trim()), '基線長 [cm] 巻尺で測った値． 目安 ±3 cmまで（仮） 変えると すぐ効く 元 UNIHEADINGA');
   A.equal(await tip.locator('code').textContent(), 'UNIHEADINGA');
   const css = await tip.evaluate((n) => { const c = getComputedStyle(n); return [c.backgroundColor, c.borderTopColor, c.borderTopWidth, c.fontSize, c.borderRadius, c.boxShadow, n.offsetWidth <= 300]; });
@@ -133,9 +140,7 @@ test('図の上では，押す，Esc，ホイールで消えたあとも，中�
     await sleep(600);
     A.equal(await p.locator('#tip').count(), 0, `${name}：動かさなければ出ない`);
     await at('#p-series canvas', 110, 20);
-    await sleep(200);
-    A.equal(await p.locator('#tip').count(), 0, `${name}：0.5秒待つ`);
-    await p.locator('#tip').waitFor();
+    await waited(name);
   }
   await p.mouse.move(700, 5);
 });

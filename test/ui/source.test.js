@@ -381,6 +381,27 @@ test('分かれた直後に記録を止めても，新しいファイルに版�
   await ev(() => poll());
   await pass(110);
 });
+/* 混んだPCの通し試験で見つけた：聞き直すのは3秒おきで，止めるときに待つのは1秒まで．順番が来る前に，版の行のないまま終えていた */
+test('黙っているうちに始めた記録を，話し始めてすぐ止めても，版の行が入ってから終える', async () => {
+  const rec = (line) => ev((line) => poll(line ? [line === 'ver' ? ver('SIM-ESP32') : gga()] : [], 50, { rec: { on: true, path: 'C:/log/g1.log', bytes: 1 } }), line);
+  await ev(() => { calls.length = 0; api.record = async (on) => { calls.push('record ' + on); return { ok: true, path: 'C:/log/g1.log', bytes: 0, error: '' }; }; });
+  for (let i = 0; i < 70; i++) { await ev(() => poll()); await pass(50); } // 3.5秒，黙っている
+  await ev(() => { last().sent.length = 0; });
+  await p.keyboard.press('F3');
+  await p.waitForFunction(() => calls.length);
+  for (let i = 0; i < 20; i++) { await rec(); await pass(50); } // 1秒．聞いても届かない
+  A.deepEqual(await ev(() => [calls.splice(0), last().sent.splice(0)]), [['record true'], ['VERSIONA']]);
+  await rec('gga'); // 話し始めた
+  await p.keyboard.press('F3');
+  for (let i = 0; i < 8; i++) { await rec('gga'); await pass(50); await settle(); }
+  A.deepEqual(await ev(() => [calls, last().sent]), [[], ['VERSIONA']]);
+  await rec('ver');
+  await pass(50);
+  await settle();
+  A.deepEqual(await ev(() => calls), ['record false']);
+  await ev(() => poll());
+  await pass(110);
+});
 test('記録を止める待ちの間は，次の「記録」を受け付けない．すぐあとに始めた記録を，止めてしまわないように', async () => {
   const run = async (name, n, ver) => { for (let i = 0; i < n; i++) { await ev(([name, v]) => poll([v ? ver('SIM-ESP32') : gga()], 50, { rec: { on: !!name, path: name && `C:/log/${name}.log`, bytes: 1 } }), [name, ver]); await pass(50); await settle(); } };
   const did = () => ev(() => calls);
@@ -415,6 +436,7 @@ test('記録を止め終わった直後に押した「記録」は，次の poll
   await run('C:/log/f1.log');
   await p.keyboard.press('F3');
   for (let i = 0; i < 10 && (await did()).length < 2; i++) await run('C:/log/f1.log');
+  await pass(110); // 描き直すだけ．poll() は，まだ届かない
   A.deepEqual([await did(), await text('say'), await text('rec')], [['record true', 'record false'], '保存　C:/log/f.log', '']);
   await p.keyboard.press('F3'); // 止めたあとの poll() は，まだ1度も届いていない
   await settle();

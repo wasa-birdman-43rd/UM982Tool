@@ -34,15 +34,21 @@ test('demo：形と，50 msごとの呼び出し', async () => {
     A.equal(U.diagnose(rx, { now: calls.at(-1).t, state: 'open' }).map((x) => x.st).join(' '), 'ok ok ok ok ok off');
   } finally { await s.stop(); }
 });
+/* 300 ms待つ．混んだPCでは，その間に自分のタイマーが2回動かないことがあるので，2回になるまで繰り返す．返すのは，50 msごとのタイマーが動ける回数の上限 */
+async function turns(count) {
+  const from = performance.now();
+  do await new Promise((r) => setTimeout(r, 300)); while (count() < 2 && performance.now() - from < 10000);
+  return (performance.now() - from) / 50 + 2;
+}
 test('demo：start()のあとは自分で進み，stop()で止まる', async () => {
   const s = SRC.demo(), calls = watch(s);
   await s.start();
-  await new Promise((r) => setTimeout(r, 300));
+  const most = await turns(() => calls.length);
   const stopped = s.stop();
   A.ok(stopped instanceof Promise);
   await stopped;
   const n = calls.length;
-  A.ok(n >= 2 && n <= 8, String(n));
+  A.ok(n >= 2 && n <= most, `${n} ${most}`);
   await new Promise((r) => setTimeout(r, 120));
   A.equal(calls.length, n);
 });
@@ -238,10 +244,10 @@ test('poller：start()のあとは自分で呼び続け，stop()で止まる', a
   let n = 0;
   io.onStatus = () => n++;
   io.start();
-  await new Promise((r) => setTimeout(r, 300));
+  const most = await turns(() => n);
   io.stop();
   const last = n;
-  A.ok(last >= 2 && last <= 8, String(last));
+  A.ok(last >= 2 && last <= most, `${last} ${most}`);
   await new Promise((r) => setTimeout(r, 120));
   A.ok(n <= last + 1);
 });

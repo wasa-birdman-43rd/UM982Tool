@@ -428,7 +428,8 @@ test('静止試験：1時間，20 Hz．1秒ごとに呼べる速さと，メモ�
   }
   const used = heap() - before;
   let ms = Infinity, r;
-  for (let i = 0; i < 3; i++) { const t0 = performance.now(); r = s.result(N * 50); ms = Math.min(ms, performance.now() - t0); }
+  const cpu = () => { const { user, system } = process.cpuUsage(); return (user + system) / 1000; }; // 計算に使った時間[ms]．混んだPCで順番を待たされた時間は入らない
+  for (let i = 0; i < 3; i++) { const t0 = cpu(); r = s.result(N * 50); ms = Math.min(ms, cpu() - t0); }
   A.ok(used < 30, `${used} MB`); // 実測は約5 MB
   A.ok(ms < 500, `${ms} ms`); // 実測は約40 ms
   for (const x of r.items) A.deepEqual([x.n, x.miss], [N, 0]);

@@ -94,7 +94,7 @@ suite(() => {
       near(m, mean(wave[key]), 4 * noise / Math.sqrt(n) + 60 / n, `${name}の平均`);
       near(s, Math.hypot(sd(wave[key]), noise), 0.05, `${name}のσ`);
     }
-    near(mean(wave.hdg), 20, 0.5, 'ほぼ2周の平均'); // 止めるのが2秒遅れると，40°×2/180
+    near(mean(wave.hdg), 20, 40 * Math.abs(span - 180) / span + 60 / n, 'ほぼ2周の平均'); // 止めるのが2秒遅れると，40°×2/180．遅れは，PCの混み方で変わる
     near(+shown.基線長[0], TRUE.len, 4 * SIGMA.len / Math.sqrt(n) + 5e-5, '基線長の平均');
     near(+shown.基線長[1], SIGMA.len, 4 * SIGMA.len / Math.sqrt(2 * n) + 5e-5, '基線長のσ');
     // 位置の雑音はゆっくり動くので，独立な点は少ない．4σまで許す

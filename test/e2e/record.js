@@ -77,6 +77,7 @@ suite(() => {
     const board = await ui.board({ speed: 5, first: ui.BASIC });
     await ui.connect(board);
     await ui.press('F3');
+    await ui.until('記録', async () => (await ui.status()).rec, (s) => /^記録 \d/.test(s)); // 記録の置き場所は，始まったときにできる
     const size = () => { const names = fs.readdirSync(ui.logs).sort(); return names.length < 3 ? 0 : fs.statSync(path.join(ui.logs, names.at(-1))).size; };
     await ui.until('3つ目の途中', size, (n) => n > 10000 && n < 25000, 20);
     await ui.press('F3');
@@ -190,6 +191,7 @@ suite(() => {
     await ui.connect(board);
     await ui.press('F3');
     await ui.until('記録', async () => (await ui.status()).rec, (s) => /^記録 \d/.test(s));
+    await ui.until('届いた分がある', () => ui.page.evaluate(() => APP.rec.bytes > 0), true); // 1行も届かないうちに切ると，ファイルは空
     await ui.press('F2'); // 止めずに切っても，ファイルは残り，置き場所が分かる
     const cut = await ui.until('切断したときの知らせ', says(ui), (s) => s.startsWith('保存　'));
     A.ok(fs.statSync(cut.slice(3)).size > 0);
