@@ -63,7 +63,7 @@ class Script:
                 line = self.server.accept()[0]
             except TimeoutError:
                 continue
-            self.times.append(time.monotonic())
+            self.times.append(time.perf_counter())
             self.lines.append(line)
             threading.Thread(target=self._serve, args=(line,), daemon=True).start()
         self.server.close()
