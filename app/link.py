@@ -1,10 +1,13 @@
 """シリアル通信．読む側は別のスレッドで動き，画面が重くても取りこぼさない．
 
 約束は docs/CONTRACT.md の第8節．受信文字列の中身は読まない（解析は web/core.js だけに置く）．
+例外は，配信局へ送る位置（GGAの行）の検査だけ．化けた位置を外へ出さないため．
 どの関数も，別々のスレッドから同時に呼ばれる．
 """
 
 import errno
+import functools
+import operator
 import os
 import re
 import select
@@ -20,6 +23,7 @@ from serial.tools import list_ports
 BAUDS = (115200, 460800, 230400, 921600, 57600, 38400, 19200, 9600)  # 自動判定で試す順
 MAX_LINES = 20000
 MAX_LINE = 20000  # 改行が来ないとき，ここで1行として区切る[バイト]
+SPLIT = 90_000_000  # 記録がこれを超えたら，次の行から新しいファイルに分ける[バイト]．開けるのは100 MBまで（api.py）
 
 # 待つ長さ[秒]
 WAIT = 0.1  # 1回の読み取り．close()は，これだけ待たされることがある
@@ -141,6 +145,16 @@ def _new_log(folder):
             when += timedelta(seconds=1)
 
 
+def _is_sound(line):
+    """1つだけの行で，NMEAの検査が合うか．WHOLEに合った行を渡す．化けた位置を配信局へ送らないためだけに使う．"""
+    body, _, value = line[1:].partition(b'*')
+    return b'$' not in body and len(value) == 2 and functools.reduce(operator.xor, body) == int(value, 16)
+
+
+class _Unlisted(list):
+    """ポートの一覧が取れなかったときの，空の一覧．「1つもない」と見分けるため．"""
+
+
 class _Splitter:
     """届いたバイト列を行に分ける．1つの接続に1つ．"""
 
@@ -202,6 +216,7 @@ class _Session:
 
         self._file_lock = threading.Lock()  # 記録
         self._file = None
+        self._size = 0  # 今のファイルに書いた量
         self._rec = NO_RECORD
         self._rec_error = ''
 
@@ -347,7 +362,7 @@ class _Session:
                     self._queue.popleft()
                     self._dropped += 1
                 self._queue.append((self._conn, t, line.decode('latin-1')))
-                if line[3:7] == b'GGA,' and WHOLE.fullmatch(line):
+                if line[3:7] == b'GGA,' and WHOLE.fullmatch(line) and _is_sound(line):
                     self.gga = (t, line)
 
     def _shut(self, port):
@@ -362,11 +377,16 @@ class _Session:
         """1秒ごとに開き直す．やめる合図が来たらNone．"""
         if self._stop.is_set():
             return None
-        known = self._twins
-        if self._ident.endswith(':'):  # シリアル番号なし．途切れたあとに現れたものだけを追う
-            known = known | self._same(self._link.ports())
-        while not self._stop.wait(RETRY):
-            name = self._find(known)
+        known = None  # 隣の基板．まだ分からなければNone
+        while True:
+            if known is None:
+                ports = self._link.ports()
+                if not isinstance(ports, _Unlisted):
+                    # つないだあとに挿した隣かもしれないので，途切れたときに見えているものも入れる．追うのは，あとから現れたものだけ
+                    known = self._twins | self._same(ports)
+            if self._stop.wait(RETRY):
+                return None
+            name = self._name if known is None else self._find(known)
             if name is None:
                 continue
             try:
@@ -375,7 +395,6 @@ class _Session:
                 continue
             self._name = name
             return port
-        return None
 
     def _same(self, ports):
         """同じidの，別の名前のポート．"""
@@ -454,6 +473,7 @@ class _Session:
                 except (OSError, TypeError, ValueError) as error:
                     reason = _file_error(error) if isinstance(error, OSError) else '記録先の指定なし'
                     return {'ok': False, 'path': '', 'bytes': 0, 'error': f'記録できません．{reason}'}
+                self._size = 0
                 self._rec = {'on': True, 'path': str(self._file.name), 'bytes': 0}
                 self._rec_error = ''
             return {'ok': True, 'path': self._rec['path'], 'bytes': self._rec['bytes'], 'error': ''}
@@ -476,15 +496,26 @@ class _Session:
         with self._file_lock:
             if self._file is None:
                 return
-            left = memoryview(data)
             try:
-                while left:
-                    done = self._file.write(left)
-                    left = left[done:]
-                    self._rec = {**self._rec, 'bytes': self._rec['bytes'] + done}
+                if self._size >= SPLIT and (end := data.find(b'\n') + 1):
+                    self._put(data[:end])
+                    data = data[end:]
+                    full, self._file = self._file, _new_log(Path(self._file.name).parent)
+                    full.close()
+                    self._size, self._rec = 0, {**self._rec, 'path': str(self._file.name)}
+                self._put(data)
             except OSError as error:
                 self._end_file()
                 self._rec_error = f'記録を止めました．{_file_error(error)}'
+
+    def _put(self, data):
+        """今のファイルに書く．少しずつしか書けなくても，全部書くまで続ける．"""
+        left = memoryview(data)
+        while left:
+            done = self._file.write(left)
+            left = left[done:]
+            self._size += done
+            self._rec = {**self._rec, 'bytes': self._rec['bytes'] + done}
 
 
 class Link:
@@ -504,7 +535,7 @@ class Link:
         try:
             found = list_ports.comports()
         except Exception:  # 抜き差しの最中は，Windowsの一覧が失敗することがある
-            return []
+            return _Unlisted()
         ports = []
         for info in found:
             name = '' if info.description in (None, 'n/a') else info.description

@@ -33,7 +33,7 @@ from contract.test_api import NAMES  # noqa: E402
 from contract.test_link import GGA, Board  # noqa: E402
 from webview.util import inject_pywebview, js_bridge_call, parse_file_type  # noqa: E402
 
-from app import main, store  # noqa: E402
+from app import api, main, store  # noqa: E402
 
 JAPANESE = r'[ぁ-んァ-ン一-龥]'
 SECRET = 'himitsu-9713'
@@ -161,6 +161,34 @@ class WindowTest(MainCase):
         self.assertEqual((page.scheme, page.fragment), ('file', 'app'))
         self.assertEqual(Path(url2pathname(page.path)), ROOT / 'web' / 'index.html')
         self.assertEqual(self.shown, [])
+
+    def test_file_that_grows_too_long(self):
+        """文字でないデータは，pywebviewが画面へ渡す文にすると，9倍ほどになる．文がWebView2の上限を超えるファイルは，黙って開けないので，断る．"""
+        picked, results = [], {}
+
+        def work(window):
+            for name, data in contents.items():
+                path = self.folder / f'{name}.log'
+                path.write_bytes(data)
+                picked[:] = [str(path)]
+                before = len(gui.scripts)
+                js_bridge_call(window, 'open_file', ['log'], '1')  # 本物のpywebviewの通り道
+                end = time.monotonic() + 5
+                while time.monotonic() < end and len(gui.scripts) == before:
+                    time.sleep(0.01)
+                results[name] = gui.scripts[-1]
+
+        self.assertLess(api.TEXT_LIMIT, 2**29 - 24 - 10000)  # WebView2（V8）の文字列の上限
+        self.patch(api, 'TEXT_LIMIT', 20000)
+        contents = {'乱数': bytes(range(256)) * 8, 'FF': b'\xff' * 3000, '引用符': b'"' * 3000, '円記号': b'\\' * 3000, "'": b"'" * 6000,
+                    '改行だけ': b'\n' * 5000, 'ログ': f'{GGA}\r\n'.encode() * 170, '途中から文字でない': f'{GGA}\r\n'.encode() * 100 + b'\x00' * 2000}  # fmt: skip
+        gui = Gui(work, picked)
+        self.assertEqual(self.run_main(gui), 0)
+        word = json.dumps('文字でないデータ')[1:-1].replace('\\', '')
+        refused = {name for name, script in results.items() if word in script.replace('\\', '')}
+        self.assertEqual(refused, {'FF', '引用符', '円記号', "'", '改行だけ', '途中から文字でない'})
+        for name, script in results.items():
+            self.assertLess(len(script), 20000 + 2000, name)  # 2000は，前後に付く文
 
     def test_only_the_api_goes_to_the_page(self):
         """本物のpywebviewが，画面へ出す関数の一覧．"""

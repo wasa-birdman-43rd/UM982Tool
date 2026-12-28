@@ -183,14 +183,14 @@ class CorrTest(CorrCase):
     def test_file(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / '補正.rtcm3'
-            data = bytes(range(256)) * 4
+            data = b'# memo\r\nFRESET\r\n' + REF * 40 + REF[:6]  # 1022バイト．枠でない文字と，途中で終わる枠
             path.write_bytes(data)
             started = time.monotonic()
             self.start({'kind': 'file', 'path': str(path), 'rate': 1024, 'loop': False})
             state, copy = self.until(lambda s: s['state'] == 'closed')  # 流し終えたら閉じる
             self.assertAlmostEqual(time.monotonic() - started, 1, delta=0.5)
-            self.assertEqual((state['name'], state['error'], state['bytes'], state['sent']), ('補正.rtcm3', '', len(data), len(data)))
-            self.assertEqual((copy, self.written), (data, data))
+            self.assertEqual((state['name'], state['error'], state['bytes'], state['sent']), ('補正.rtcm3', '', len(data), 1000))
+            self.assertEqual((copy, self.written), (data, REF * 40))  # 写しは全部．基板へは枠だけ
             result = self.corr.open({'kind': 'file', 'path': str(Path(folder) / 'nai'), 'rate': 1024, 'loop': False})
             state, _ = (result, None) if not result['ok'] else self.until(lambda s: s['error'])
             self.assertTrue(state['error'])
@@ -204,8 +204,12 @@ class CorrTest(CorrCase):
             with line:
                 line.sendall(b'\xd3\x00\x13abc')
                 before = now_ms()
-                state, copy = self.until(lambda s: s['sent'] == 6)  # 枠の続きが来なくても，待ち続けずに流す
-                self.assertEqual((state['kind'], state['name'], copy, self.written), ('serial', device, b'\xd3\x00\x13abc', b'\xd3\x00\x13abc'))
+                state, copy = self.until(lambda s: s['bytes'] == 6)
+                self.assertEqual((state['kind'], state['name'], copy), ('serial', device, b'\xd3\x00\x13abc'))
+                time.sleep(0.4)
+                line.sendall(REF)  # 0.2秒続きが来なかった枠は捨て，次の枠とつなげない
+                state, copy = self.until(lambda s: s['sent'] == 25)
+                self.assertEqual(self.written, REF)
                 line.sendall(b'x')
                 times = []
                 while not times:
@@ -220,18 +224,13 @@ class CorrTest(CorrCase):
             self.start({'kind': 'serial', 'device': f'socket://127.0.0.1:{server.getsockname()[1]}', 'baud': 115200})
             line = server.accept()[0]
             with line:
-                stream = b'ab' + REF * 4 + b'\xd3\xff' + REF  # 前のゴミ，長さの欄の異常
+                stream = b'ab' + REF * 4 + b'\xd3\xff' + REF  # 前のゴミ，長さの欄の異常．どちらも渡さない
                 for part in (stream[:12], stream[12:40], stream[40:47], stream[47:80], stream[80:]):
                     line.sendall(part)
                     time.sleep(0.05)
-                self.until(lambda s: s['sent'] == len(stream))
-            self.assertEqual(self.written, stream)
-            ends, at = [], 0
-            for call in self.calls:
-                at += len(call)
-                ends.append(at)
-            inside = {i for start in (2, 27, 52, 77, 104) for i in range(start + 1, start + 25)}
-            self.assertFalse(inside & set(ends), ends)
+                self.until(lambda s: s['bytes'] == len(stream) and s['sent'] == 125)
+            self.assertEqual(self.written, REF * 5)
+            self.assertEqual([call for call in self.calls if len(call) % 25], [])
 
 
 if __name__ == '__main__':

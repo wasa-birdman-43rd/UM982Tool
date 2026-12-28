@@ -144,14 +144,43 @@ class LoadTest(StoreCase):
         self.patch(Path, 'read_bytes', side_effect=[PermissionError(errno.EACCES, SECRET), b'{"baud": 9600}'])
         self.assertEqual(Store(self.folder).load(), {'baud': 9600})
 
-    def test_cannot_read(self):
-        """読めないだけのファイルを，壊れたものとして移さない．"""
+    def test_other_errors_once(self):
+        """使用中のほかにも，待てば読める失敗がある（ネットワークのフォルダ，メモリ不足）．"""
         self.write(b'{"baud": 9600}')
         self.patch(store, 'PAUSE', 0.001)
-        for error in (PermissionError(errno.EACCES, SECRET), OSError(errno.EIO, SECRET)):
-            with mock.patch.object(Path, 'read_bytes', side_effect=error):
-                self.assertEqual(Store(self.folder).load(), {})
+        for number in (errno.EIO, errno.EBUSY, errno.ENOMEM):
+            with mock.patch.object(Path, 'read_bytes', side_effect=[OSError(number, SECRET)] * 3 + [b'{"baud": 9600}']):
+                self.assertEqual(Store(self.folder).load(), {'baud': 9600})
+
+    def test_cannot_read(self):
+        """読めないだけのファイルを，壊れたものとして移さない．読めないまま始めた設定で，上書きもしない．"""
+        self.write(b'{"baud": 9600}')
+        self.patch(store, 'PAUSE', 0.001)
+        used = PermissionError(errno.EACCES, SECRET)
+        used.winerror = 32
+        for error, word in ((used, 'ほかのソフトが使用中'), (OSError(errno.EIO, SECRET), 'ディスク')):
+            with self.subTest(word):
+                store_ = Store(self.folder)
+                with mock.patch.object(Path, 'read_bytes', side_effect=error):
+                    self.assertEqual(store_.load(), {})
+                for _ in range(2):  # もう読めるようになっていても，前の値を見ないまま作った設定では書かない
+                    result = store_.save({'port': 'COM3'})
+                    self.assertIs(result['ok'], False)
+                    self.assertRegex(result['error'], f'^設定を保存できません．前回の設定.*{word}.*再起動')
+                    self.assertNotIn(SECRET, result['error'])
+                self.assertEqual(self.file.read_bytes(), b'{"baud": 9600}')
+                self.assertEqual(store_.load(), {'baud': 9600})  # 読み直せたら，また書ける
+                self.assertEqual(store_.save({'baud': 9600, 'port': 'COM3'}), OK)
+                self.write(b'{"baud": 9600}')
         self.assertEqual(self.names(), ['settings.json'])
+
+    def test_missing_file_does_not_wait(self):
+        """はじめての起動では，待たずに始まり，そのまま書ける．"""
+        started = time.monotonic()
+        store_ = Store(self.folder)
+        self.assertEqual(store_.load(), {})
+        self.assertLess(time.monotonic() - started, 0.5)
+        self.assertEqual(store_.save({'a': 1}), OK)
 
     def test_cannot_set_aside(self):
         self.write(b'{')
@@ -189,7 +218,13 @@ class SaveTest(StoreCase):
                 for path in self.folder.iterdir():
                     self.assertNotIn(SECRET, path.read_text(encoding='utf-8'))
                 self.assertEqual(store_.load(), {'corr': {'host': '', 'user': 'wasa', 'x': [[{}]]}})
-        for host in ('caster.example', 'http://caster.example/', '', '192.0.2.1'):
+        for host in (f'h.jp/TEST?user=wasa&password={SECRET}', f'http://h.jp/{SECRET}', f'wasa {SECRET} h.jp'):  # アドレスの形でないもの
+            store_.save({'corr': {'host': host}})
+            self.assertEqual(store_.load(), {'corr': {'host': ''}})
+        for user, kept in ((f'wasa:{SECRET}', ''), (':', ''), ('wasa', 'wasa'), ('wasa@example.jp', 'wasa@example.jp'), (None, None)):  # Basic認証の名前に「:」は使えない（RFC 7617）
+            store_.save({'corr': {'user': user}})
+            self.assertEqual(store_.load(), {'corr': {'user': kept}})
+        for host in ('caster.example', 'http://caster.example/', 'ntrip://caster.example', '', '192.0.2.1', ' rtk_1.example '):
             store_.save({'corr': {'host': host}})
             self.assertEqual(store_.load(), {'corr': {'host': host}})
 

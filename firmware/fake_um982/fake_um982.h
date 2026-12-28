@@ -450,7 +450,7 @@ inline bool FakeUM982::run(char **w, size_t n) {
   } else if (same(w[0], "VERSIONA") || same(w[0], "VERSION")) {
     ok();
     header(w[0]);
-    put("UM982,SIM-ESP32,-,-,-,2026/12/27");
+    put("\"UM982\",\"SIM-ESP32\",\"-\",\"-\",\"-\",\"2026/12/27\""); // 実物も引用符つき
     endCrc();
   } else if (same(w[0], "UNILOGLIST")) {
     ok();

@@ -14,6 +14,8 @@ from . import __version__
 from .store import file_error, log_folder
 
 LOG_LIMIT = 100_000_000  # 開くログの上限[バイト]．画面へ渡すのに，20倍ほどのメモリを使う
+TEXT_LIMIT = 500_000_000  # 画面へ渡す文の上限[文字]．WebView2は，約5.4億文字を超える文を受け取れない
+PLAIN = bytes(set(range(0x20, 0x7F)) - set(b'"\'\\'))  # そのままの長さで渡る文字．ほかは，pywebviewが1文字を4〜9文字の書き方に直す
 CANCELED = {'ok': False, 'path': '', 'text': '', 'error': ''}
 
 
@@ -138,7 +140,10 @@ class Api:
             if kind != 'rtcm':
                 if Path(path).stat().st_size > LOG_LIMIT:
                     return {**CANCELED, 'error': f'{name}を開けません．{LOG_LIMIT // 1_000_000} MBを超える大きさ'}
-                text = Path(path).read_bytes().decode('latin-1' if kind == 'log' else 'utf-8')
+                data = Path(path).read_bytes()
+                if len(data) + 8 * len(data.translate(None, PLAIN)) > TEXT_LIMIT:
+                    return {**CANCELED, 'error': f'{name}を開けません．文字でないデータの多い大きなファイル'}
+                text = data.decode('latin-1' if kind == 'log' else 'utf-8')
         except UnicodeDecodeError:
             return {**CANCELED, 'error': f'{name}を開けません．UTF-8でない文字'}
         except OSError as error:

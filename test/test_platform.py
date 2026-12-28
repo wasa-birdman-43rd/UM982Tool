@@ -31,6 +31,7 @@ from test.needs import WINDOWS  # noqa: E402
 OK = {'ok': True, 'error': ''}
 JAPANESE = r'[ぁ-んァ-ン一-龥]'
 RAW = b'half\r\n$a\r\n$b\n\r\n\x1a$c\x00\xff\xfe\r$d\n\n'  # 0x1A は，Windowsの文字の読み方では，ファイルの終わり
+FRAME = b'\xd3\x00' + bytes([len(RAW)]) + RAW + b'\r\n\x1a'  # 枠の形．基板へ渡るのは枠だけ
 TEXT = '\ufeff時刻,値\r\n1,"a\nb"\r\n2,～−é🛩\r\x1a3\n'
 
 
@@ -103,9 +104,11 @@ class FolderTest(Case):
         self.assertNotIn(b'\r', (folder / '設定' / 'settings.json').read_bytes())
         self.assertEqual(Store(folder / '設定').load(), settings)
 
+        path = folder / '基準局 1.rtcm3'
+        path.write_bytes(FRAME)
         self.assertEqual(self.api.corr_open({'kind': 'file', 'path': str(path), 'rate': 1e6, 'loop': False}), OK)
-        self.until(lambda state: state['corr']['sent'] == len(RAW))
-        self.assertEqual(board.line.recv(1000), RAW)
+        self.until(lambda state: state['corr']['sent'] == len(FRAME))
+        self.assertEqual(board.line.recv(1000), FRAME)
         self.corr.close()
 
     def test_names(self):

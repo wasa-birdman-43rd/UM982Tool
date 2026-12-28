@@ -186,7 +186,7 @@ class FakeTest(unittest.TestCase):
             lines = sim.ask(command)
             self.assertAllValid(lines)
             self.assertTrue(lines[1].startswith(f'#{command},'), lines)
-            self.assertEqual(fields(lines[1])[:2], ['UM982', 'SIM-ESP32'])
+            self.assertEqual(fields(lines[1]), ['"UM982"', '"SIM-ESP32"', '"-"', '"-"', '"-"', '"2026/12/27"'])  # 資料と実機の行のとおり，引用符つき
 
     def test_settings_are_remembered(self):
         sim = Sim(self, speed=20)

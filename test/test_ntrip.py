@@ -233,6 +233,10 @@ class Reply(Case):
             (b'HTTP/1.1 200 OK\r\nContent-Type: gnss/data\r\n\r\nCAS;h;2101;x;y;0;JPN;35;136\r\n' + rows, 'マウントポイントTESTがありません'),
             (b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n' + chunk(rows[:2]) + chunk(rows[2:]) + b'0\r\n\r\n', 'マウントポイントTESTがありません'),
             (b'ICY 200 OK\r\n\r\n' + rows, 'マウントポイントTESTがありません'),
+            # 200のあとに，理由の文だけを返して閉じる
+            (b'ICY 200 OK\r\n\r\nERROR - Mount Point Taken or Invalid\r\n', 'マウントポイントTESTがありません'),
+            (b'ICY 200 OK\r\n\r\nERROR - Bad Password', '認証'),
+            (b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n' + chunk(b'ERROR - Bad') + chunk(b' Password') + b'0\r\n\r\n', '認証'),
         ):
             with self.subTest(reply):
                 script = self.script(reply)
@@ -291,6 +295,22 @@ class Reply(Case):
                 got = answer.feed(head) + b''.join(answer.feed(body[i : i + size]) for i in range(0, len(body), size))
                 self.assertEqual((answer.verdict, got), ('data', body))
 
+    def test_page_in_pieces(self):
+        """本体の頭で見分けるもの．どこで切れて届いても同じ．似た文字で始まる補正データは，1バイトも失わない．"""
+        head = b'HTTP/1.1 200 OK\r\n\r\n'
+        for body, want in (
+            (b'\r\n <html>x', 'other'), (b'<?xml', 'other'), (b'{}', 'other'), (b'{ \r\n"a":1}', 'other'), (b'ERROR - Internal\r\n', 'other'),
+            (b'ERROR - Bad Password\r\nx', 'auth'), (b'ERROR - Mount Point Taken or Invalid\n', 'mount'), (b'ERROR' + b' x' * 3000, 'other'),
+            (b'<' + REF, 'data'), (b'{' + REF, 'data'), (b'{ ' + REF, 'data'), (b'ERRO' + REF, 'data'), (b'\r\n' + REF, 'data'), (b'<<html>', 'data'),
+        ):  # fmt: skip
+            for size in (1, 3, len(body)):
+                with self.subTest(body[:20], size=size):
+                    answer = ntrip._Answer()
+                    got = answer.feed(head) + b''.join(answer.feed(body[i : i + size]) for i in range(0, len(body), size))
+                    self.assertEqual(answer.verdict, want)
+                    if want == 'data':
+                        self.assertEqual(got, body)
+
     def test_refused_for_now(self):
         """つなぎ直せば変わるかもしれないもの．本体を基板へ流さない．"""
         for reply, word in (
@@ -298,6 +318,13 @@ class Reply(Case):
             (b'HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1/\r\n\r\n', '302'),
             (b'HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<html>router</html>', '配信局ではない'),
             (b'ERROR - Internal\r\n', '配信局ではない'),
+            # 200なのに，中身が補正データではない．種類の書き方で変えない
+            (b'HTTP/1.1 200 OK\r\n\r\n<!DOCTYPE html>\r\n<html>router</html>', '配信局ではない'),
+            (b'HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\n\r\n<?xml version="1.0"?><e>html</e>', '配信局ではない'),
+            (b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{"error":"no html"}\r\n', '配信局ではない'),
+            (b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n' + chunk(b'{\n') + chunk(b' "error": "html"}') + b'0\r\n\r\n', '配信局ではない'),
+            (b'ICY 200 OK\r\n\r\n\r\n<html>router</html>', '配信局ではない'),
+            (b'ICY 200 OK\r\n\r\nERROR - Internal\r\n', '配信局ではない'),
             (b'SSH-2.0-OpenSSH_9.6\r\n', '配信局ではない'),
             (REF * 400, '配信局ではない'),
             (b'', '返事の前に切断'),
@@ -343,7 +370,7 @@ class Trouble(Case):
     """つながらない，切れる，つなぎ直す．"""
 
     def test_default_times(self):
-        self.assertEqual((Corr.ANSWER, Corr.SILENCE, Corr.LIST, Corr.RETRY), (10, 30, 10, (1, 2, 4, 8, 15)))
+        self.assertEqual((Corr.ANSWER, Corr.SILENCE, Corr.LIST, Corr.STEADY, Corr.RETRY), (10, 30, 10, 10, (1, 2, 4, 8, 15)))
 
     def test_name_is_unknown(self):
         with mock.patch('socket.getaddrinfo', side_effect=socket.gaierror(-2, 'Name or service not known')):
@@ -382,21 +409,26 @@ class Trouble(Case):
         self.assertEqual((state['state'], state['error']), ('lost', '127.0.0.1:2101から応答なし．アドレス，ポート番号，ネットワーク'))
 
     def test_the_wait_grows_and_starts_over(self):
-        self.corr.RETRY = (0.1, 0.2, 0.4)
+        self.corr.RETRY, self.corr.STEADY = (0.1, 0.2, 0.4), 0.3
 
         def reply(line, _, count):
-            if count == 5:  # 5回目だけ，データを流してから切る
+            if count == 2:  # 少し流して，すぐ切る．2台で互いに切り合うときも，この形
                 line.sendall(b'ICY 200 OK\r\n\r\n' + REF)
+            if count == 5:  # 続けて流してから切る
+                line.sendall(b'ICY 200 OK\r\n\r\n')
+                for _ in range(8):
+                    line.sendall(REF)
+                    time.sleep(0.05)
 
         script = self.script(reply)
         self.start(self.config(script.port))
         self.until(lambda s: len(script.times) >= 7)
         gaps = [b - a for a, b in zip(script.times, script.times[1:])]
-        for gap, want in zip(gaps, (0.1, 0.2, 0.4, 0.4, 0.1, 0.2)):  # 届いたら，最初の間に戻す
+        for gap, want in zip(gaps, (0.1, 0.2, 0.4, 0.4, 0.4 + 0.1, 0.2)):  # 続けて流れたら，最初の間に戻す
             self.assertTrue(want - 0.01 < gap < want + 0.15, gaps)
 
     def test_cut_in_the_middle_of_a_frame(self):
-        """途中で切れた枠も渡し切り，次の接続の枠とつなげない．"""
+        """途中で切れた枠は捨て，次の接続の枠とつなげない．"""
 
         def reply(line, _, count):
             line.sendall(b'ICY 200 OK\r\n\r\n' + (REF + REF[:10] if count == 1 else REF * 2))
@@ -404,10 +436,9 @@ class Trouble(Case):
                 stay(line)
 
         self.start(self.config(self.script(reply).port))
-        state, copy = self.until(lambda s: s['sent'] == 85)
+        state, copy = self.until(lambda s: s['sent'] == 75)
         self.assertEqual((state['state'], state['error'], state['bytes']), ('open', '', 85))
-        self.assertEqual((self.written, copy), (REF + REF[:10] + REF * 2,) * 2)
-        self.assertIn(REF * 2, self.calls)
+        self.assertEqual((self.written, copy), (REF * 3, REF + REF[:10] + REF * 2))
 
     def test_caster_cuts_and_comes_back(self):
         caster = self.caster(mode='cut', version=2)
@@ -530,16 +561,27 @@ class Partner(Case):
             self.assertEqual(state['error'], '認証の失敗．ユーザー名，パスワード')
             self.assertTrue(self.corr.list(self.config(caster.port))['ok'])
 
-    def test_broken_stream_goes_through(self):
-        """途中で切れた枠も，そのまま基板へ流す．直すのは受信機と監視の仕事．"""
+    def test_broken_stream(self):
+        """途中で切れた枠が混ざっても，流れは続く．切れた枠1つにつき，失う正しい枠は，続きと取り違えた分だけ．"""
         for version in (1, 2):
-            caster = self.caster(mode='broken', version=version, period=0.02)
-            self.written = b''
-            self.start(self.config(caster.port))
-            self.until(lambda s: s['sent'] > 5000)
-            self.corr.close()
-            caster.stop()
-            self.assertTrue(caster.sent.startswith(self.written))
+            caster, sent = self.caster(mode='broken', version=version, period=0.02), []
+            with mock.patch('caster.epoch', lambda *args: sent.append(epoch(*args)) or sent[-1]):
+                self.written = b''
+                self.start(self.config(caster.port))
+                self.until(lambda s: s['sent'] > 20000)
+                self.corr.close()
+                caster.stop()
+            end = caster.sent.rindex(self.written[-20:])
+            good, lost, cuts, at = 0, 0, 0, 0
+            for frame in (frame for frames in sent for frame in frames):
+                if at + len(frame) > end:
+                    break
+                at += len(frame)
+                whole = len(frame) == 6 + int.from_bytes(frame[1:3], 'big')
+                cuts, good, lost = cuts + (not whole), good + whole, lost + (whole and frame not in self.written)
+            self.assertGreater(cuts, 5)
+            self.assertLessEqual(lost, 2 * cuts, (good, lost, cuts))
+            self.assertGreater(good - lost, good * 0.6)
 
     def test_epoch_times(self):
         """MSMの時刻．期待値は手計算（GPS時はUTC＋18秒，BeiDou時はGPS時−14秒，GLONASSはUTC＋3時間．週は日曜から）．"""
@@ -784,6 +826,8 @@ class Board(Case):
         self.start(self.config(caster.port))
         state, copy = self.until(lambda s: s['bytes'] > 2 * ntrip.QUEUE)
         self.assertEqual((state['state'], state['sent'], len(calls)), ('open', 0, 1))
+        self.addCleanup(setattr, ntrip, 'NOTICE', ntrip.NOTICE)
+        ntrip.NOTICE = 500
         self.assertIn('遅れ', state['error'])
         self.assertTrue(caster.sent.startswith(copy))
         started = time.monotonic()
@@ -798,6 +842,30 @@ class Board(Case):
             at = caster.sent.index(data)
             self.assertTrue(at in ends and at + len(data) in ends)
             self.assertLessEqual(len(data), ntrip.BLOCK)
+
+    def test_late_frames_are_dropped(self):
+        """基板が遅いとき，3秒より前に受け取った枠は捨てる．知らせは，最後に捨ててから5秒残す．時計は試験が進める．"""
+        with mock.patch.object(ntrip, 'now_ms', lambda: clock):
+            for kind, kept in (('ntrip', 2), ('serial', 2), ('file', 3)):  # ファイルは，捨てずに待つ
+                clock, run = 1000.0, ntrip._Run(kind)
+                frames = [REF[:-1] + bytes([i]) for i in range(4)]
+                run.feed(frames[0])
+                clock += 2000
+                run.feed(frames[1])
+                self.assertEqual(run.poll()[0]['error'], '')
+                clock += 1500
+                run.feed(frames[2])
+                self.assertEqual(run.take(), b''.join(frames[3 - kept : 3]))
+                run.wrote(kept * 25, '')
+                run.feed(frames[3])
+                clock += 3100  # 書いている間に古くなった分も
+                run.finish()
+                self.assertEqual(run.take(), frames[3] if kind == 'file' else None)
+                notes = []
+                for _ in range(7):
+                    notes.append(run.poll()[0]['error'])
+                    clock += 1000
+                self.assertEqual(notes, [''] * 7 if kind == 'file' else ['基板への送信の遅れ．古い補正データを破棄'] * 5 + [''] * 2)
 
     def test_close_while_stuck(self):
         gate, calls, inside = threading.Event(), [], []
@@ -852,29 +920,89 @@ class Board(Case):
 
 
 class Cutter(unittest.TestCase):
-    def test_any_split(self):
-        dice, bad = random.Random(7), b'$command,OK*00\r\n\xd3\xff\xd3\xd3'
-        stream = bad + b''.join(dice.choice((REF, RTCM, bad)) for _ in range(60))
-        for size in (1, 2, 3, 7, 24, 25, 26, 500, len(stream)):
-            cutter, pieces, at = ntrip._Cutter(), [], 0
-            while at < len(stream):
-                pieces += cutter.feed(stream[at : at + size])
-                self.assertLess(len(cutter.held), 1029)
-                at += size
-            pieces += cutter.flush()
-            self.assertEqual(b''.join(pieces), stream)
-            self.assertEqual(cutter.held, b'')
-            for piece in pieces:  # 枠は丸ごとで，枠でないものと混ざらない
-                if piece[:1] == b'\xd3' and len(piece) > 2 and piece[1] < 4:
-                    self.assertEqual(len(piece), 6 + int.from_bytes(piece[1:3], 'big'))
-            self.assertGreaterEqual(pieces.count(REF), stream.count(REF))
+    """枠の形をしたものだけを取り出す．期待は，流れを作るときに並べた枠そのもの．"""
 
-    def test_plain_bytes_do_not_wait(self):
+    NOISE = b'$command,OK*00\r\nFRESET\r\n\xd3\xff\xd3\xd3'  # 命令，枠の始まりに似た並び
+
+    def cut(self, stream, size):
+        cutter, frames = ntrip._Cutter(), []
+        for at in range(0, len(stream), size):
+            frames += cutter.feed(stream[at : at + size])
+            self.assertLess(len(cutter.held), 1029)
+        return frames, cutter.held
+
+    def test_any_split(self):
+        dice, whole = random.Random(7), epoch(0, dice=random.Random(1))
+        parts = [dice.choice((REF, *whole, self.NOISE)) for _ in range(300)]
+        want = [part for part in parts if part != self.NOISE]
+        stream = self.NOISE + b''.join(parts)
+        for size in (1, 2, 3, 7, 24, 25, 26, 500, len(stream)):
+            self.assertEqual(self.cut(stream, size)[0], want, size)
+
+    def test_only_frames(self):
         cutter = ntrip._Cutter()
-        self.assertEqual(cutter.feed(b'abc'), [b'abc'])
-        self.assertEqual((cutter.feed(b'x\xd3'), cutter.held), ([b'x'], b'\xd3'))
-        self.assertEqual((cutter.feed(b'\x04y'), cutter.held), ([b'\xd3\x04y'], b''))
-        self.assertEqual(max(map(len, cutter.feed(b'z' * 100000))), ntrip.BLOCK)
+        self.assertEqual((cutter.feed(b'abc'), cutter.held), ([], b''))
+        self.assertEqual((cutter.feed(b'x\xd3'), cutter.held), ([], b'\xd3'))
+        self.assertEqual((cutter.feed(b'\x04y'), cutter.held), ([], b''))  # 長さの欄の上が0でない
+        self.assertEqual((cutter.feed(REF[:10]), cutter.held), ([], REF[:10]))
+        self.assertEqual((cutter.feed(REF[10:] + b'z' * 100000), cutter.held), ([REF], b''))
+
+
+class Commands(Case):
+    """補正データの経路から，命令になりうる文字列を基板へ送らない．確認の窓を通っていないため．"""
+
+    TEXTS = (
+        b'FRESET\r\n',
+        b'# memo\r\nCONFIG HEADING LENGTH 100 2\r\nSAVECONFIG\r\n',
+        '# UM982Tool 設定\r\nMODE ROVER SURVEY\r\nUNLOG GPGGA\r\nCONFIG SIGNALGROUP 3 6\r\n'.encode(),
+        b'{"error":"login failed wasa:himitsu-9713"}\r\nSAVECONFIG\r\n',
+    )
+
+    def test_ntrip(self):
+        for text in self.TEXTS:
+            for head in (b'ICY 200 OK\r\n\r\n', b'HTTP/1.1 200 OK\r\nContent-Type: gnss/data\r\n\r\n'):
+                with self.subTest(text, head=head):
+                    self.written = b''
+                    first = REF if text.startswith(b'{') else b''  # 本体がJSONで始まれば，それだけで断る（Reply）
+                    self.start(self.config(self.script(say(head + first + text, REF[: len(REF) - len(first)] + text, text + REF, gap=0.25)).port))
+                    self.until(lambda s: s['sent'] >= 2 * len(REF))
+                    self.corr.close()
+                    self.assertEqual(self.written, REF * 2)
+
+    def test_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'um982_config.txt'
+            for text in self.TEXTS:
+                for data, want in ((text, b''), (text + REF + text, REF)):
+                    with self.subTest(data):
+                        self.written = b''
+                        path.write_bytes(data)
+                        self.start({'kind': 'file', 'path': str(path), 'rate': 5000, 'loop': False})
+                        state, copy = self.until(lambda s: s['state'] == 'closed')
+                        self.assertEqual((self.written, state['sent'], copy), (want, len(want), data))  # 写しは，そのまま画面へ
+                        self.assertEqual(state['error'], '' if want else 'um982_config.txtにRTCMなし')
+
+    def test_serial(self):
+        """NMEAを出す受信機を，2台目につないだとき．"""
+        with socket.create_server(('127.0.0.1', 0)) as server:
+            server.settimeout(5)
+            self.start({'kind': 'serial', 'device': f'socket://127.0.0.1:{server.getsockname()[1]}', 'baud': 115200})
+            line = server.accept()[0]
+            with line:
+                for text in self.TEXTS:
+                    line.sendall(text)
+                    time.sleep(0.03)
+                state, _ = self.until(lambda s: s['bytes'] == sum(map(len, self.TEXTS)))
+                self.assertEqual((state['state'], state['error']), ('open', ''))  # 少ないうちは，まだ分からない
+                line.sendall((GGA + b'\r\n') * 20)
+                state, _ = self.until(lambda s: s['error'])
+                self.assertEqual((state['state'], state['error'], state['sent'], self.written), ('open', 'RTCMなし．通信速度，データの形式', 0, b''))
+                line.sendall(GGA + b'\r\n' + REF)  # 1つでも読めたら消える．間にNMEAが混じっていてもよい
+                state, _ = self.until(lambda s: s['sent'])
+                self.assertEqual((state['error'], self.written), ('', REF))
+                line.sendall((GGA + b'\r\n') * 20)
+                bytes_ = state['bytes'] + 20 * (len(GGA) + 2)
+                self.assertEqual(self.until(lambda s: s['bytes'] == bytes_)[0]['error'], '')
 
 
 class Table(Case):
@@ -931,13 +1059,15 @@ class Table(Case):
         for reply, count in (
             (b'SOURCETABLE 200 OK\r\n' + few + end, 6),  # ヘッダも空行もない
             (head + end, 0),
-            (head + few + rows[6][:8], 6),  # 終わりの行がないまま，7行目の途中で閉じた
             (b'HTTP/1.1 200 OK\r\nContent-Type: gnss/sourcetable\r\nTransfer-Encoding: chunked\r\n\r\n' + chunks, 6),
             (b'HTTP/1.1 200 OK\r\n\r\n' + few + end, 6),  # 種類なし
             (b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n' + chunk(few[:2]) + chunk(few[2:]) + b'0\r\n\r\n', 6),
         ):
             result = self.rows(reply)
             self.assertEqual((result['ok'], result['error'], len(result['list'])), (True, '', count), reply[:60])
+        for more in (rows[6][:8], b''):  # 終わりの行（ENDSOURCETABLE）がないまま閉じた．7行目の途中と，行の切れ目
+            result = self.rows(head + few + more)
+            self.assertEqual((result['ok'], result['error'], len(result['list'])), (True, '一覧の途中で切断', 6))
 
     def test_cut_off_by_time(self):
         self.corr.LIST = 0.4
@@ -1031,17 +1161,14 @@ class SecondSerial(Case):
         self.start(self.config_)
         self.until(lambda s: s['state'] == 'open')
         os.write(master, REF[:10])
-        began = time.monotonic()
         state, copy = self.until(lambda s: s['bytes'] == 10)
         self.assertEqual((state['sent'], self.written, copy), (0, b'', REF[:10]))  # 写しは待たせない
-        self.until(lambda s: s['sent'] == 10)
-        self.assertTrue(0.19 < time.monotonic() - began < 0.7)
-        self.written = b''
+        time.sleep(0.4)  # 0.2秒続きが来なければ，途中で切れた枠とみて捨てる．次の枠とつなげない
         for i in range(len(REF)):  # 0.2秒より短い間なら，何秒かかっても1枠のまま渡す
             os.write(master, REF[i : i + 1])
             time.sleep(0.03)
-        self.until(lambda s: s['sent'] == 35)
-        self.assertEqual(self.calls[-1], REF)
+        self.until(lambda s: s['bytes'] == 35 and s['sent'] == 25)
+        self.assertEqual(self.calls, [REF])
 
     def test_socket_loses_nothing_at_the_start(self):
         """つながった瞬間に相手が送った分も捨てない．相手が送ってすぐ閉じた分も読む．"""
@@ -1167,15 +1294,11 @@ class File(Case):
     def test_loop(self):
         data = REF * 3 + REF[:7]  # 最後が途中で切れている
         self.file(data, rate=20000, loop=True)
-        self.until(lambda s: s['sent'] > 5 * len(data))
+        self.until(lambda s: s['bytes'] > 5 * len(data))
         self.assertEqual(self.corr.poll()[0]['state'], 'open')
         self.corr.close()
-        self.assertTrue(self.written.startswith(data * 4))
-        ends = {i * len(data) + e for i in range(300) for e in (0, 25, 50, 75, 82)}
-        at = 0
-        for call in self.calls:
-            at += len(call)
-            self.assertIn(at, ends)  # 切れた枠と，次の回の先頭をつなげない
+        self.assertGreaterEqual(len(self.written), 12 * len(REF))
+        self.assertEqual(self.written, REF * (len(self.written) // len(REF)))  # 切れた枠と，次の回の先頭をつなげない
 
     def test_wrong_files(self):
         self.file(b'')
@@ -1208,7 +1331,7 @@ class File(Case):
         self.assertTrue(copy == self.written == data)
 
     def test_copies_are_limited(self):
-        data = b''.join(b'%08d' % i for i in range(200000))  # 1.6 MB
+        data = b''.join(b'%08d' % i + REF for i in range(50000))  # 1.65 MB
         self.file(data, rate=1e9)
         time.sleep(0.2)
         end = time.monotonic() + 8
@@ -1219,7 +1342,7 @@ class File(Case):
         self.assertEqual((state['state'], state['bytes']), ('closed', len(data)))
         self.assertTrue(990_000 < len(copy) <= 1_000_000)
         self.assertTrue(data.endswith(copy))  # 古い方から捨てる
-        self.assertTrue(self.written == data)  # 基板へは全部
+        self.assertTrue(self.written == REF * 50000)  # 基板へは全部
         times = [t for t, _ in copies]
         self.assertEqual(times, sorted(times))
 

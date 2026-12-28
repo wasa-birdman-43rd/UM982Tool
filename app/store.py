@@ -104,26 +104,32 @@ def file_error(error):
 def _clean(value):
     """パスワードの入る欄を落とした写し．"""
     if isinstance(value, dict):
-        return {k: _host(v) if k == 'host' else _clean(v) for k, v in value.items() if not re.search('pass|pw', str(k), re.I)}
+        special = {'host': _host, 'user': _user}
+        return {k: special.get(k, _clean)(v) for k, v in value.items() if not re.search('pass|pw', str(k), re.I)}
     if isinstance(value, (list, tuple)):
         return [_clean(v) for v in value]
     return value
 
 
 def _host(value):
-    """配信局のアドレス．「user:password@host」の形で書く人がいる．つながらない形なので，丸ごと残さない．"""
-    if isinstance(value, str) and re.search('[@:]', re.sub('^[a-z]+://', '', value.strip(), flags=re.I)):
+    """配信局のアドレス．「user:password@host」や，パスワードの入ったURLを書く人がいる．つながらない形（ntrip.pyが断る形）は，丸ごと残さない．"""
+    if isinstance(value, str) and not re.fullmatch(r'[\w.-]*', value.strip().removeprefix('http://').removeprefix('ntrip://').rstrip('/')):
         return ''
     return _clean(value)
 
 
-def _patient(work):
-    """断られたら，少し待ってやり直す．"""
+def _user(value):
+    """ユーザー名．「名前:パスワード」と書く人がいる．名前に「:」は使えない（RFC 7617）ので，丸ごと残さない．"""
+    return '' if isinstance(value, str) and ':' in value else _clean(value)
+
+
+def _patient(work, errors=PermissionError):
+    """断られたら，少し待ってやり直す．ファイルやフォルダがないときは，待たない．"""
     for left in reversed(range(TRIES)):
         try:
             return work()
-        except PermissionError:
-            if not left:
+        except errors as error:
+            if not left or isinstance(error, (FileNotFoundError, NotADirectoryError)):
                 raise
             time.sleep(PAUSE)
 
@@ -135,13 +141,22 @@ class Store:
         self._folder = Path(folder) if folder else config_folder()
         self._file = self._folder / 'settings.json'
         self._lock = threading.Lock()
+        self._unread = ''  # 前の設定があるのに読めなかった理由．この間は書かない
 
     def load(self):
-        """保存した設定のdict．ないとき，読めないとき，壊れているときは {}．壊れたファイルは settings.broken.json に残す．"""
+        """保存した設定のdict．ないとき，読めないとき，壊れているときは {}．壊れたファイルは settings.broken.json に残す．
+
+        読めないだけのとき（ほかのソフトが使用中など）は，次に load() で読めるまで，save() を断る．
+        画面は空の設定で始まっているので，書くと，前の設定が全部消える．
+        """
         with self._lock:
+            self._unread = ''
             try:
-                data = _patient(self._file.read_bytes)
-            except OSError:
+                data = _patient(self._file.read_bytes, OSError)
+            except (FileNotFoundError, NotADirectoryError):
+                return {}
+            except OSError as error:
+                self._unread = file_error(error)
                 return {}
             try:
                 settings = json.loads(data.decode('utf-8-sig'))  # メモ帳で直すと，先頭にBOMが付くことがある
@@ -165,6 +180,8 @@ class Store:
             return {'ok': False, 'error': '設定を保存できません．値の形が不正'}
         part = self._folder / f'settings.{os.getpid()}.tmp'  # 2つ起動しても，同じ名前に書かない
         with self._lock:
+            if self._unread:
+                return {'ok': False, 'error': f'設定を保存できません．前回の設定の読み取りに失敗（{self._unread}）．ツールの再起動'}
             try:
                 self._folder.mkdir(parents=True, exist_ok=True)
                 with open(part, 'wb') as file:

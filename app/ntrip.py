@@ -1,7 +1,8 @@
-"""補正データの受信．NTRIP，2台目のシリアル，ファイルから受け取り，そのまま基板へ渡す．
+"""補正データの受信．NTRIP，2台目のシリアル，ファイルから受け取り，RTCMの枠だけを基板へ渡す．
 
 約束は docs/CONTRACT.md の第9節．RTCMの番号とCRCは読まない（監視は web/rtcm.js だけに置く）．
-見るのは，枠の切れ目を知るための 0xD3 と長さの欄だけ．
+見るのは，枠の切れ目を知るための 0xD3 と長さの欄だけ．枠でないバイトは，画面への写しにだけ入れる．
+文字列を基板へ流すと，命令として実行される（FRESETなどが，確認なしで届く）ため．
 
 1回の open() ごとに _Run を1つ作り，受ける側と基板へ書く側の2本のスレッドで動かす．
 書き込みが詰まっても，受信と画面への写しは止まらない．
@@ -24,10 +25,13 @@ from app import __version__
 from app.link import now_ms, open_error
 
 TICK = 0.05  # 秒．受信を待つ区切り．この間隔で，中止，位置の送信，途切れを見る
-HOLD = 0.2  # 秒．枠の続きを待つ長さ
+HOLD = 0.2  # 秒．シリアルで，枠の続きを待つ長さ
 WINDOW = 5000  # ms．流量をならす長さ
 BLOCK = 2048  # 1回にsinkへ渡す量の目安[バイト]．大きいと，その間は命令を送れない
 QUEUE = 32768  # 基板へ書けずにたまったら，古い枠から捨てる量[バイト]．古い補正は役に立たない
+LATE = 3000  # ms．これより長く待たせた枠も捨てる．通信速度が遅いと，QUEUEまでたまるのに何十秒もかかる
+NOTICE = 5000  # ms．捨てたことを，最後に捨ててから知らせておく長さ
+FRAME = 1029  # RTCMの枠の最大[バイト]．これを超えて届いても枠が1つもなければ，RTCMではない
 COPY = 1_000_000  # 画面へ渡す写しの上限[バイト]
 LINE = 4096  # 返事の1行の上限[バイト]
 HEAD = 65536  # 返事のヘッダの上限[バイト]
@@ -46,15 +50,15 @@ class _Final(Exception):
 
 
 class _Cutter:
-    """受け取ったバイトを，RTCMの枠の切れ目で分ける．"""
+    """受け取ったバイトから，RTCMの枠だけを取り出す．"""
 
     def __init__(self):
         self.held = b''  # 続きを待っている枠
 
     def feed(self, data):
-        """流してよい分を，枠1つか，枠でないひとまとまりずつ返す．"""
+        """そろった枠のリスト．枠でないバイトは捨てる．"""
         data = self.held + data
-        pieces, start, at = [], 0, 0
+        frames, at = [], 0
         while (at := data.find(b'\xd3', at)) >= 0:
             head = data[at : at + 3]
             if len(head) > 1 and head[1] & 0xFC:  # 枠ではない
@@ -63,20 +67,10 @@ class _Cutter:
             end = at + 6 + int.from_bytes(head[1:], 'big')
             if len(head) < 3 or end > len(data):
                 break
-            pieces += self._plain(data[start:at]) + [data[at:end]]
-            start = at = end
-        if at < 0:
-            at = len(data)
-        self.held = data[at:]
-        return pieces + self._plain(data[start:at])
-
-    def flush(self):
-        pieces, self.held = self._plain(self.held), b''
-        return pieces
-
-    @staticmethod
-    def _plain(data):
-        return [data[i : i + BLOCK] for i in range(0, len(data), BLOCK)]
+            frames.append(data[at:end])
+            at = end
+        self.held = data[at:] if at >= 0 else b''
+        return frames
 
 
 # ---- 1回の接続の状態 ----
@@ -91,13 +85,16 @@ class _Run:
         self.refused = ''  # 基板へ書く側の問題
         self.bytes = self.sent = 0
         self.last = self.last_sent = None  # ms
+        self.since = None  # ms．今の接続で，はじめて届いた時刻
         self.stop = threading.Event()
         self.cond = threading.Condition()
         self.threads = []
         self._cutter = _Cutter()
         self._flow = deque()  # (ms, バイト数)
         self._copies, self._copied = deque(), 0
-        self._queue, self._queued = deque(), 0
+        self._queue, self._queued = deque(), 0  # (受け取った時刻, 枠)
+        self.passed = False  # 枠が1つでも取れた
+        self._dropped = None  # 最後に，遅れた枠を捨てた時刻
         self._done = False  # もう受け取らない
 
     def become(self, state, error=''):
@@ -105,33 +102,36 @@ class _Run:
             self.state, self.trouble = state, error
 
     def feed(self, data):
-        """受け取った分を数え，写しを残し，枠の切れ目までを基板へ書く側に回す．"""
+        """受け取った分を数え，写しを残し，そろった枠を基板へ書く側に回す．"""
         now = now_ms()
         with self.cond:
             self.bytes += len(data)
             self.last = now
+            self.since = self.since or now
             self._flow.append((now, len(data)))
             self._trim(now)
             self._copies.append((now, data))
             self._copied += len(data)
             while self._copied > COPY:
                 self._copied -= len(self._copies.popleft()[1])
-            self._push(self._cutter.feed(data))
+            for frame in self._cutter.feed(data):
+                self.passed = True
+                self._queue.append((now, frame))
+                self._queued += len(frame)
+            self._drop_late(now)
+            self.cond.notify_all()
 
-    def flush(self, wait=0.0):
-        """枠の続きがwait秒来なければ，途中でも流す．"""
+    def cut(self, wait=0.0):
+        """枠の続きがwait秒来なければ，途中で切れたとみて捨てる．次に届く枠とつなげない．"""
         with self.cond:
             if self._cutter.held and now_ms() - self.last >= wait * 1000:
-                self._push(self._cutter.flush())
+                self._cutter = _Cutter()
 
-    def _push(self, pieces):
-        for piece in pieces:
-            self._queue.append(piece)
-            self._queued += len(piece)
-        while self._queued > QUEUE:
-            self._queued -= len(self._queue.popleft())
-            self.refused = '基板への送信の遅れ．古い補正データを破棄'
-        self.cond.notify_all()
+    def _drop_late(self, now):
+        """基板へ書けずに，たまりすぎた枠と，古くなった枠を捨てる．ファイルは wait_room で待つので，捨てない．"""
+        while self._queue and (self._queued > QUEUE or (self.kind != 'file' and now - self._queue[0][0] > LATE)):
+            self._queued -= len(self._queue.popleft()[1])
+            self._dropped = now
 
     def wait_room(self):
         """ファイルは待てるので，基板が遅いときは捨てずに待つ．"""
@@ -142,14 +142,15 @@ class _Run:
     def take(self):
         """次に基板へ書く分．なくなって終わりなら None．"""
         with self.cond:
+            self._drop_late(now_ms())
             while not self._queue and not self._done and not self.stop.is_set():
                 self.cond.wait()
             if self.stop.is_set() or not self._queue:
                 return None
-            parts = [self._queue.popleft()]
+            parts = [self._queue.popleft()[1]]
             size = len(parts[0])
-            while self._queue and size + len(self._queue[0]) <= BLOCK:
-                parts.append(self._queue.popleft())
+            while self._queue and size + len(self._queue[0][1]) <= BLOCK:
+                parts.append(self._queue.popleft()[1])
                 size += len(parts[-1])
             self._queued -= size
             self.cond.notify_all()
@@ -185,9 +186,17 @@ class _Run:
                 'rate': sum(size for _, size in self._flow) / (WINDOW / 1000),
                 'age': None if self.last is None else (now - self.last) / 1000,
                 'sent_age': None if self.last_sent is None else (now - self.last_sent) / 1000,
-                'error': self.trouble or self.refused,
+                'error': self.trouble or self.refused or self._note(now),
             }  # fmt: skip
             return state, copies
+
+    def _note(self, now):
+        """書けてはいるが，知らせておくこと．"""
+        if self._dropped is not None and now - self._dropped < NOTICE:
+            return '基板への送信の遅れ．古い補正データを破棄'
+        if self.state == 'open' and not self.passed and self.bytes > FRAME:
+            return f"RTCMなし．{'通信速度，データの形式' if self.kind == 'serial' else 'データの形式'}"
+        return ''
 
     def _trim(self, now):
         while self._flow and self._flow[0][0] <= now - WINDOW:
@@ -265,6 +274,7 @@ def _number(value, low, high, error, kind=int):
 # ---- 配信局の返事 ----
 
 LISTS = (b'SOURCETABLE', b'STR;', b'CAS;', b'NET;')  # 一覧の本体の始まり．RTCMは 0xD3 で始まる
+PAGE = re.compile(rb'<[!?A-Za-z]|\{\s*["}]')  # HTML，XML，JSONの始まり
 
 
 class _Answer:
@@ -295,13 +305,18 @@ class _Answer:
         return self._look(b''.join(body))
 
     def _look(self, body):
-        """種類を書かずに一覧を返す配信局がある．本体の頭で見分け，分かるまでは渡さない．"""
+        """200なのに，種類を書かずに，一覧，失敗の理由，ログインの画面などを返す相手がある．本体の頭で見分け，分かるまでは渡さない．"""
         if self.verdict != 'data' or self._top is None:
             return body
         body = self._top + body
-        if body.startswith(LISTS):
+        top = body.lstrip()
+        if top.startswith(LISTS):
             self.verdict = 'table'
-        elif any(name.startswith(body) for name in LISTS):
+        elif top.startswith(b'ERROR') and (b'\n' in top or len(top) > LINE):
+            self.verdict = _fault(top.partition(b'\n')[0])
+        elif PAGE.match(top):
+            self.verdict = 'other'
+        elif top.startswith(b'ERROR') or any(name.startswith(top) for name in (*LISTS, b'ERROR')) or re.fullmatch(rb'<|\{\s*', top):
             self._top = body
             return b''
         self._top = None
@@ -309,6 +324,8 @@ class _Answer:
 
     def finish(self):
         """相手が閉じた．「ERROR - Bad Password」を改行なしで送って閉じる配信局がある．"""
+        if self._top and self._top.lstrip().startswith(b'ERROR'):
+            return self._look(b'\n')
         return self.feed(b'\n') if self._rest else b''
 
     def _line(self):
@@ -335,9 +352,8 @@ class _Answer:
         if found:
             code = int(found[2])
             self.verdict = {401: 'auth', 403: 'auth', 407: 'auth', 404: 'mount'}.get(code, code)
-        elif line.startswith(b'ERROR'):  # NTRIP 1の「ERROR - Bad Password」など
-            words = line.lower()
-            self.verdict = 'auth' if re.search(rb'password|auth', words) else 'mount' if b'mount' in words else 'other'
+        elif line.startswith(b'ERROR'):
+            self.verdict = _fault(line)
         else:
             self.verdict = 'other'
         return True
@@ -420,8 +436,27 @@ class _Answer:
         return False
 
 
-def _missing(source):
-    return _Final(f'マウントポイント{source.mount}がありません．配信局の一覧')
+def _fault(line):
+    """NTRIP 1の「ERROR - Bad Password」などの種類．"""
+    words = line.lower()
+    return 'auth' if re.search(rb'password|auth', words) else 'mount' if b'mount' in words else 'other'
+
+
+def _refuse(source, answer):
+    """補正データでも一覧でもない返事なら，例外にする．"""
+    if answer.verdict == 'auth':
+        raise _Final('認証の失敗．ユーザー名，パスワード')
+    if answer.verdict == 'other':
+        raise _Lost(f'{source.place}は配信局ではない応答．アドレス，ポート番号')
+    if isinstance(answer.verdict, int):
+        raise _Lost(f'配信局の応答　{answer.verdict}')
+
+
+def _need_data(source, answer):
+    """補正データでなければ，例外にする．"""
+    _refuse(source, answer)
+    if answer.verdict != 'data':
+        raise _Final(f'マウントポイント{source.mount}がありません．配信局の一覧')
 
 
 def _connect(source, seconds):
@@ -479,12 +514,7 @@ def _begin(source, line, request, end, stop):
             body += answer.feed(data)
         if answer.verdict is None and time.monotonic() >= end:
             raise _Lost(f'{source.place}から返事なし．ポート番号，配信局の停止')
-    if answer.verdict == 'auth':
-        raise _Final('認証の失敗．ユーザー名，パスワード')
-    if answer.verdict == 'other':
-        raise _Lost(f'{source.place}は配信局ではない応答．アドレス，ポート番号')
-    if isinstance(answer.verdict, int):
-        raise _Lost(f'配信局の応答　{answer.verdict}')
+    _refuse(source, answer)
     return answer, body
 
 
@@ -539,14 +569,15 @@ def _rows(data):
 class Corr:
     """補正データの経路．どの関数も例外を出さず，別々のスレッドから同時に呼んでよい．
 
-    sink: 受け取ったbytesを，枠の切れ目までまとめて渡す関数．{ok, error} を返す（Link.write）．画面を待たずに呼ぶ．
+    sink: 受け取った枠を，まとめて渡す関数．{ok, error} を返す（Link.write）．画面を待たずに呼ぶ．
     gga:  配信局へ送るGGAの行を返す関数．bytesかNone．
     """
 
     ANSWER = 10  # 秒．つないでから最初の返事を待つ時間（試験では縮める）
     SILENCE = 30  # 秒．配信局から1バイトも来なければ切る時間（試験では縮める）
     LIST = 10  # 秒．一覧を打ち切る時間（試験では縮める）
-    RETRY = (1, 2, 4, 8, 15)  # 秒．つなぎ直すまでの間．データが届いたら最初に戻す
+    STEADY = 10  # 秒．配信局からこれだけ続けて流れたら，つなぎ直しの間を最初に戻す（試験では縮める）
+    RETRY = (1, 2, 4, 8, 15)  # 秒．つなぎ直すまでの間
 
     def __init__(self, sink, gga):
         self._sink = sink
@@ -617,29 +648,29 @@ class Corr:
         receive = {'ntrip': self._ntrip, 'serial': self._serial, 'file': self._file}[source.kind]
         tries = 0
         while not run.stop.is_set():
-            before = run.bytes
+            run.since = None
             try:
                 receive(run, source)
-                run.flush()
+                run.cut()
                 run.finish()
                 writer = run.threads[0]
                 while writer.is_alive() and not run.stop.is_set():  # 残りを書き終えてから閉じる
                     writer.join(TICK)
                 run.refused = ''
-                run.become('closed')
+                run.become('closed', '' if run.passed else f'{source.name}にRTCMなし')
                 return
             except (_Lost, _Final) as error:
                 # 一度流れたあとの404や認証の失敗は，基準局の側が一時的に落ちたとみて，つなぎ直しを続ける
                 if isinstance(error, _Final) and not (source.kind == 'ntrip' and run.bytes):
                     run.become('closed', str(error))
-                    run.flush()
                     run.finish()
                     return
                 run.become('lost', str(error))
             except Exception as error:  # 例外の文には何が入るか分からないので，種類だけ
                 run.become('lost', f'補正データの受信の内部エラー．{type(error).__name__}')
-            run.flush()
-            if run.bytes > before:
+            run.cut()
+            # 少し流れては切られることを繰り返すとき（同じ名前で2台がつなぎ，互いに切り合うなど），1秒ごとにつなぎ続けない
+            if run.since is not None and run.last - run.since >= (self.STEADY * 1000 if source.kind == 'ntrip' else 0):
                 tries = 0
             if run.stop.wait(self.RETRY[min(tries, len(self.RETRY) - 1)]):
                 return
@@ -655,8 +686,7 @@ class Corr:
             answer, body = _begin(source, line, request, end, run.stop)
             if run.stop.is_set():
                 return
-            if answer.verdict != 'data':
-                raise _missing(source)
+            _need_data(source, answer)
             run.become('open')
             self._stream(run, source, line, answer, body)
         finally:
@@ -670,7 +700,7 @@ class Corr:
                 run.feed(body)
                 body, waiting = b'', False
             if answer.ended:
-                raise _Lost(f'{source.name}が切れました．再接続待ち')
+                raise self._over(source, answer)
             now = time.monotonic()
             if source.gga and now >= send_at:
                 position = self._position()
@@ -683,14 +713,18 @@ class Corr:
             if data:
                 heard = time.monotonic()
                 body = answer.feed(data)
-                if answer.verdict != 'data':
-                    raise _missing(source)
+                _need_data(source, answer)
             elif data is not None:
-                raise _Lost(f'{source.name}が切れました．再接続待ち')
-            else:  # 何も届いていないときだけ見る．こちらが遅れて，続きがもう来ているのに枠を切らないため
-                run.flush(HOLD)
-                if not waiting and time.monotonic() - heard >= self.SILENCE:
-                    raise _Lost(f'{source.name}から{self.SILENCE:g}秒データなし．再接続待ち')
+                raise self._over(source, answer)
+            elif not waiting and time.monotonic() - heard >= self.SILENCE:  # 枠の途中でも，続きは待つ．TCPでは，抜けずに届く
+                raise _Lost(f'{source.name}から{self.SILENCE:g}秒データなし．再接続待ち')
+
+    @staticmethod
+    def _over(source, answer):
+        """相手が閉じた．最後に理由の文だけが来ていたら，その理由の例外にする．"""
+        answer.finish()
+        _need_data(source, answer)
+        return _Lost(f'{source.name}が切れました．再接続待ち')
 
     def _position(self):
         """配信局へ送るGGA．測位していない行（位置が空，種類が0）は，まだないものとして扱う．"""
@@ -719,7 +753,7 @@ class Corr:
                 data = _read(port)
                 if data:
                     run.feed(data)
-                run.flush(HOLD)
+                run.cut(HOLD)
         except OSError:
             raise _Lost(f'{name}が切れました．再接続待ち') from None
         finally:
@@ -744,7 +778,7 @@ class Corr:
                         elif not seen:
                             raise _Final(f'{name}が空')
                         elif source.loop:
-                            run.flush()
+                            run.cut()
                             file.seek(0)
                         else:
                             return
@@ -780,6 +814,8 @@ class Corr:
             rows = _rows(bytes(data) if whole else bytes(data[: data.rfind(b'\n') + 1]))  # 途中で切れた行の名前は使わない
             if not rows and not whole:
                 raise _Lost(error or f'{source.place}に一覧がありません')
+            if not whole and not answer.ended:  # 終わりの印がない．件数だけでは，欠けていることが分からない
+                error = error or '一覧の途中で切断'
             return {'ok': True, 'error': error, 'list': rows}
         finally:
             _hang_up(line)
