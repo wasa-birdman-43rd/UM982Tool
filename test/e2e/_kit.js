@@ -20,6 +20,7 @@
      b.device()    ポートの名前．pty は，抜き差しで必ず変わる
      b.commands()  PCから届いた命令の行の配列．補正データが混ざるときは b.heard()（届いたバイト列．1文字＝1バイト）．pty では使えない
      b.said()      基板が出した文字列の，終わりの約2 MB
+     b.when()      それを出した [時刻ms, バイト数] を，はじめから全部．台の時計（Pythonの time.perf_counter）
      b.drop(秒)    抜いて，その秒数のあと挿す
      ui.BASIC      「基本の出力」と同じ命令．first に渡すと，つないだときには，もう出力が流れている
    配信局  ui.caster({ mode, version, user, password, period, gga })  意味は test/caster.py
@@ -167,6 +168,7 @@ class Ui {
     const board = {
       device: () => ask('device'), drop: (seconds) => ask('drop', seconds), heard: () => ask('heard'), said: () => ask('said'),
       commands: async () => (await ask('heard')).split(/[\r\n]+/).filter(Boolean),
+      when: () => ask('when'),
     };
     this.boards.push(board);
     return board;

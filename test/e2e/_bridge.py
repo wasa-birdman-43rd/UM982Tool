@@ -53,6 +53,7 @@ class Relay:
         self._door = socket.create_server(('127.0.0.1', number))  # 0のまま開くと，待ち受けをやめたときに番号を失う
         self.port = self._door.getsockname()[1]
         self.heard, self.said = bytearray(), bytearray()
+        self.when = []  # saidに足した [時刻[ms], バイト数]．時計は time.perf_counter()
         self._cut = threading.Event()
         self._back = 0  # つなげるようになる時刻
         self._pair = ()
@@ -113,6 +114,7 @@ class Relay:
             self.heard += data
         else:
             self.said += data
+            self.when.append([time.perf_counter() * 1000, len(data)])
             del self.said[:-SAID]
         sink.sendall(data)
 
@@ -284,6 +286,10 @@ class Partners:
 
     def heard(self, number):
         return self._boards[number].relay.heard.decode('latin-1')
+
+    def when(self, number):
+        """基板が出した塊の [時刻[ms], バイト数]．はじめから全部．"""
+        return self._boards[number].relay.when
 
     def said(self, number):
         return self._boards[number].relay.said.decode('latin-1')

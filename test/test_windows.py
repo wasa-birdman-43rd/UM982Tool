@@ -64,6 +64,7 @@ class ProcessTest(unittest.TestCase):
             parent.wait()
             time.sleep(0.3)
             self.assertEqual([one['name'] for one in win.processes()], ['sleep'])
+            self.assertEqual(list(win.commands().values()), ['sleep 60'])
             win.kill()
             self.assertEqual(win.processes(), [])
             self.assertIsNone(other.poll())

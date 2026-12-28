@@ -292,6 +292,29 @@ test('静止試験：何行かまとまって届いても，受信機の時刻�
   A.equal(missed(stall), 0);
   A.equal(missed(stall.filter((_, i) => i < 70 || i > 72)), 3);
 });
+test('静止試験：1秒に1回の長い行の束で次の行が遅れても，始めと終わりを欠落にしない', () => {
+  /* 115200 bpsは1秒に11520字．1秒に1回の束が2700字なら，234 msの間ふさがる．方位（130字，11 ms）は，その後ろに続けて出る．
+     Windowsの刻み（15.625 ms）でも，刻みがなくても同じ */
+  for (const tick of [1e-6, 15.625]) {
+    let free = 0;
+    const list = line(80, (i) => {
+      const at = 100 * i;
+      if (i % 10 === 0) free = Math.max(free, at) + 234;
+      free = Math.max(free, at) + 11;
+      return [Math.floor(free / tick) * tick, 5e6 + at];
+    });
+    const wide = Math.max(...list.slice(1).map(([t], i) => t - list[i][0]));
+    A.ok(Math.abs(wide - 334) < 16, `一番長い間隔 ${wide}`); // 100＋234 ms．周期の3倍を超えている
+    // 押すのは，いつでもありうる．始めと終わりを10 msずつずらして，2秒から7秒の試験をする
+    for (let from = 1000; from < 2000; from += 10) for (let to = from + 2000; to < 7000; to += 370) {
+      const inside = list.filter(([t]) => t > from && t <= to);
+      A.equal(missed(inside, to, from), 0, `刻み${tick}　${from}から${to}`);
+    }
+    A.equal(missed(list.filter((_, i) => i < 33 || i > 35)), 3); // 本当に抜けた3回は数える
+    A.equal(missed(list.filter((_, i) => i !== 31)), 1); // 束のところで抜けた1回も
+    A.ok(missed(list, list.at(-1)[0] + 1000) >= 9); // 止まってから1秒
+  }
+});
 test('静止試験：0時をまたぐ．受信機の時刻がない回と，時刻が飛んだところは，届いた時刻で数える', () => {
   const flow = (utc, n = 100) => line(n, (i) => [100 * i, utc(i)]);
   A.equal(missed(flow((i) => DAY - 5000 + 100 * i)), 0);

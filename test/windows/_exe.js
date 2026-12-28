@@ -12,7 +12,7 @@
    動かし方    python test/windows/run.py dist/UM982Tool.exe          全部．Actionsでは注釈に出す
                python test/windows/run.py dist/UM982Tool.exe connect  test/windows/connect.js だけ
    ほかと同時に動かすと値が変わる場面（時間，メモリ，キーと一番前の窓）は，名前の終わりを .alone.js にする．ほかが終わってから，1つずつ動く．
-   場面は180秒まで．長いものは scene の設定に limit:ミリ秒 を足す．
+   場面は180秒まで．長いものは scene の設定に limit:ミリ秒 を足す．画面の大きさをそろえて見るときは size:[幅, 高さ]（CDPの上書き．窓の大きさは変わらない）．
 
    ==== exeの起動のしかた ====
    1. 場面ごとに，日本語と空白の入ったフォルダ（exe.root）を作る
@@ -47,12 +47,17 @@
      exe.pids()       それと子孫のうち，今動いているもの．WebView2も入る．閉じたあとに呼べば，残ったもの
      exe.memory()     その全部の，自分だけが使っている量（プライベート バイト）の合計[バイト]．共有の分を二重に数えない
      exe.root  exe.appdata  exe.temp  exe.documents  exe.logs（ドキュメント\UM982Tool）
-     exe.win(名前, …)  _win.py の関数．processes() windows(every) children(hwnd) front() minimize() restore() maximize() activate() close()
+     exe.win(名前, …)  _win.py の関数．processes() commands()（起動の命令） windows(every) children(hwnd) front() minimize() restore() maximize() activate() close()
                       press('Ctrl+L') write('文字') click(x,y) pixel(x,y) picture(場所, screen)．hwndを省くと，ツールの窓
      exe.quit()       ×で閉じる．プロセスが終わるまでのmsを返す．15秒で終わらなければ失敗
      exe.kill()       強制終了
      exe.start()      同じ設定でもう一度起動する．画面が出るまでのmsを返す．前回のポートが擬似UM982なら，一覧に足してから画面を1回読み直す（起動の直後は，まだ足せていないため）
-     exe.restart()    quit() と start()
+     exe.restart()    quit() と start()．先に終わっていれば，start() だけ
+     exe.reload()     画面だけを読み直す．Pythonの側は動いたまま．設定とポートの一覧は，読み直される
+     exe.over         終わったら解決するPromise．「終了」のメニューのように，exeが自分で終わるとき
+     Exe.open({ beside: exe })   2つ目を起動する．設定の置き場所と一時フォルダは，1つ目と同じもの．終わったら close() する
+     exe.win('cover')  exe.win('uncover')  画面の全部を覆うふつうの窓を，ツールの窓のすぐ上に出す．消して，ツールの窓を前に出す．exe.win('exposure')  最小化しているか，どれだけ見えているか，一番前の窓の題
+     exe.rig('clock')  exe.rig('ticks')  exe.rig('serial_ports')   台の時計，Pythonの時計の刻み，Windowsの表にあるポートの名前
      exe.detach()  exe.attach()   外から動かす口を，exeを動かしたまま切る，つなぎ直す
      exe.focus(偽)    ほかの窓が前にあっても，画面を「見えていて，フォーカスがある」ことにするのをやめる．ふだんは真（場面を同時に動かすため）
      exe.session      CDPを直接使う口．exe.session.send('Emulation.setDeviceMetricsOverride', {…}) など
@@ -103,12 +108,14 @@ function addPorts() {
 
 class Exe extends Ui {
   static async end() {} // 場面ごとに片付けている
-  async begin({ settings }) {
+  async begin({ settings, beside, size }) {
+    this.size = size;
     // os.tmpdir() は C:\Users\RUNNER~1 の形のことがある．本当の名前に直す
-    this.folder = this.root = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), '鳥人間 電装-'));
+    this.folder = this.root = beside ? beside.root : fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), '鳥人間 電装-'));
+    this.guest = !!beside; // フォルダは，1つ目が消す
     this.appdata = path.join(this.root, '設定');
     this.temp = path.join(this.root, '一時 フォルダ');
-    for (const folder of [this.appdata, this.temp]) fs.mkdirSync(folder);
+    for (const folder of [this.appdata, this.temp]) fs.mkdirSync(folder, { recursive: true });
     if (settings) this.keepSettings(settings);
     try {
       await this.partner(path.join(__dirname, '_rig.py'), WINDOWS ? {} : { HOME: this.root });
@@ -141,14 +148,20 @@ class Exe extends Ui {
     await this.booted();
     const boot = Date.now() - this.began;
     this.proof = await this.prove();
+    if (this.size) await this.session.send('Emulation.setDeviceMetricsOverride', { width: this.size[0], height: this.size[1], deviceScaleFactor: 1, mobile: false });
     await this.page.addInitScript(addPorts);
     await this.page.evaluate(addPorts);
     const saved = (this.settings() || {}).port;
     if (saved && (await this.rig('listing')).some((p) => p.device === saved.device && p.id === saved.id)) {
-      await this.page.reload();
-      await this.booted();
+      await this.reload();
     }
     return boot;
+  }
+  async reload() {
+    // 読み直している間に前の poll() の返事が来ると，pywebviewの答えの受け口がまだなく，例外になる．先に止める
+    await this.page.evaluate(async () => { APP.poller.stop(); await new Promise((done) => setTimeout(done, 100)); await APP.api.poll(); });
+    await this.page.reload();
+    await this.booted();
   }
   /* 画面の中の例外を集める．つなぐ前に出ていた分も入れる */
   async listen() {
@@ -221,7 +234,7 @@ class Exe extends Ui {
 
   async quit() {
     const began = Date.now();
-    if (WINDOWS) await this.win('close'); else await this.page.evaluate(() => { APP.api.quit(); });
+    if (WINDOWS) await this.win('close'); else await this.page.evaluate(() => { APP.api.quit(); }).catch(() => {}); // 返事の前に窓が閉じることがある．終わったかは，下で見る
     await this.detach().catch(() => {}); // exeが先に終わっていることがある
     const over = await Promise.race([this.over, later(LEAVE)]);
     if (!over) throw new Error(`閉じても，${LEAVE / 1000}秒で終わらない　${inspect((await this.win('processes')).map((p) => [p.pid, p.name]))}`);
@@ -232,13 +245,17 @@ class Exe extends Ui {
     await this.over;
     await this.detach().catch(() => {});
   }
-  async restart() { await this.quit(); await this.start(); }
+  async restart() {
+    if (!await Promise.race([this.over, false])) await this.quit();
+    await this.detach().catch(() => {});
+    await this.start();
+  }
   async close() {
     let failed = null;
     try { if (this.pid && (WINDOWS || this.page) && !await Promise.race([this.over, false])) await this.quit(); } catch (e) { failed = e; }
     if (this.browser) await this.browser.close().catch(() => {});
     await this.dismiss(); // 残ったプロセスも，ここで止まる
-    if (this.root) try { fs.rmSync(this.root, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 }); } catch (e) { this.note('消せないフォルダ', e.message); }
+    if (this.root && !this.guest) try { fs.rmSync(this.root, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 }); } catch (e) { this.note('消せないフォルダ', e.message); }
     if (failed) throw failed;
   }
 

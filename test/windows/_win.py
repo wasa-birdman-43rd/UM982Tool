@@ -18,7 +18,7 @@ TITLE = 'UM982Tool'
 
 
 class Processes:
-    """プロセスの側．OSごとの中身は _snapshot，_born，_usage，_stop，owner．"""
+    """プロセスの側．OSごとの中身は _snapshot，_born，_usage，_command，_stop，owner．"""
 
     def __init__(self):
         self._runs = []  # 追っているもの．[{pid: 作られた時刻}, …]．番号は使い回されるので，時刻と組で見分ける
@@ -70,6 +70,11 @@ class Processes:
             found.append({'pid': pid, 'parent': now[pid][0], 'name': now[pid][1], 'private': private, 'working': working})
         return found
 
+    def commands(self):
+        """そのプロセスの起動の命令（引数の全部）．{pid: 文字}．読めないものは入れない．"""
+        found = {one['pid']: self._command(one['pid']) for one in self.processes()}
+        return {pid: text for pid, text in found.items() if text}
+
     def kill(self):
         """最後に起動したものと子孫を，強制終了する．なくなるまで待つ．"""
         self._kill(self._runs[-1:])
@@ -113,6 +118,12 @@ class Linux(Processes):
             return 0, 0
         return resident - shared, resident
 
+    def _command(self, pid):
+        try:
+            return Path(f'/proc/{pid}/cmdline').read_text(errors='replace').replace('\0', ' ').strip()
+        except OSError:
+            return ''
+
     def _stop(self, pid):
         try:
             os.kill(pid, signal.SIGKILL)
@@ -139,8 +150,8 @@ class Linux(Processes):
 if os.name == 'nt':
     from ctypes import wintypes as w
 
-    kernel32, user32, gdi32, psapi, iphlpapi = (
-        ctypes.WinDLL(name, use_last_error=True) for name in ('kernel32', 'user32', 'gdi32', 'psapi', 'iphlpapi')
+    kernel32, user32, gdi32, psapi, iphlpapi, ntdll = (
+        ctypes.WinDLL(name, use_last_error=True) for name in ('kernel32', 'user32', 'gdi32', 'psapi', 'iphlpapi', 'ntdll')
     )
     EACH = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
     SIZE = ctypes.c_size_t
@@ -184,6 +195,7 @@ if os.name == 'nt':
         (kernel32, 'CloseHandle', w.BOOL, w.HANDLE),
         (kernel32, 'GetCurrentThreadId', w.DWORD),
         (psapi, 'GetProcessMemoryInfo', w.BOOL, w.HANDLE, P, w.DWORD),
+        (ntdll, 'NtQueryInformationProcess', w.LONG, w.HANDLE, w.ULONG, P, w.ULONG, P),
         (iphlpapi, 'GetExtendedTcpTable', w.DWORD, P, P, w.BOOL, w.ULONG, ctypes.c_int, w.ULONG),
         (user32, 'EnumWindows', w.BOOL, EACH, w.LPARAM),
         (user32, 'EnumChildWindows', w.BOOL, w.HWND, EACH, w.LPARAM),
@@ -197,6 +209,14 @@ if os.name == 'nt':
         (user32, 'GetClientRect', w.BOOL, w.HWND, P),
         (user32, 'ClientToScreen', w.BOOL, w.HWND, P),
         (user32, 'WindowFromPoint', w.HWND, w.POINT),
+        (user32, 'GetSystemMetrics', ctypes.c_int, ctypes.c_int),
+        (user32, 'CreateWindowExW', w.HWND, w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD, *[ctypes.c_int] * 4, w.HWND, w.HMENU, w.HINSTANCE, P),
+        (user32, 'DestroyWindow', w.BOOL, w.HWND),
+        (user32, 'GetWindow', w.HWND, w.HWND, w.UINT),
+        (user32, 'SetWindowPos', w.BOOL, w.HWND, w.HWND, *[ctypes.c_int] * 4, w.UINT),
+        (user32, 'GetMessageW', w.BOOL, P, w.HWND, w.UINT, w.UINT),
+        (user32, 'DispatchMessageW', w.LPARAM, P),
+        (user32, 'PostThreadMessageW', w.BOOL, w.DWORD, w.UINT, w.WPARAM, w.LPARAM),
         (user32, 'GetAncestor', w.HWND, w.HWND, w.UINT),
         (user32, 'GetForegroundWindow', w.HWND),
         (user32, 'SetForegroundWindow', w.BOOL, w.HWND),
@@ -229,6 +249,7 @@ if os.name == 'nt':
         def __init__(self):
             user32.SetProcessDPIAware()  # 場所と大きさを，画面の画素のままで読む
             super().__init__()
+            self._cover = None  # 隠すための窓を持つスレッド
 
         # ---- プロセス ----
 
@@ -266,6 +287,18 @@ if os.name == 'nt':
             memory = Memory(size=ctypes.sizeof(Memory))
             self._with(pid, 0x1010, lambda handle: psapi.GetProcessMemoryInfo(handle, ctypes.byref(memory), memory.size))
             return memory.private, memory.working
+
+        def _command(self, pid):
+            """ProcessCommandLineInformation．UNICODE_STRINGのすぐ後ろに，文字が続く形で返る．"""
+
+            class Text(ctypes.Structure):
+                _fields_ = [('length', w.USHORT), ('room', w.USHORT), ('at', P)]
+
+            data = ctypes.create_string_buffer(66000)
+            if self._with(pid, 0x1000, lambda handle: ntdll.NtQueryInformationProcess(handle, 60, data, len(data), None)) != 0:
+                return ''
+            text = Text.from_buffer(data)
+            return ctypes.wstring_at(text.at, text.length // 2)
 
         def _stop(self, pid):
             self._with(pid, 0x0001, lambda handle: kernel32.TerminateProcess(handle, 1))
@@ -325,6 +358,50 @@ if os.name == 'nt':
             """一番前の窓．なければNone．"""
             hwnd = user32.GetForegroundWindow()
             return self._window(hwnd) if hwnd else None
+
+        def cover(self, hwnd=None):
+            """画面の全部を覆うふつうの窓を，その窓のすぐ上に1つ出す．入力は取らない．uncover() まで残る．
+
+            一番上には出さない．同時に動いている，ほかの試験の窓を隠さないため．
+            """
+            target, ready = hwnd or self._main(), threading.Event()
+
+            def show():
+                left, top, width, height = (user32.GetSystemMetrics(n) for n in (76, 77, 78, 79))  # 全部の画面を合わせた場所
+                # 見える枠なしの窓．0x100（SS_NOTIFY）がないと，この部品の上の点は，下の窓のものとみなされる
+                hwnd = user32.CreateWindowExW(0, 'Static', '隠す窓', 0x80000100, left - 20, top - 20, width + 40, height + 40, None, None, None, None)
+                above = user32.GetWindow(target, 3)
+                while above and not user32.IsWindowVisible(above):
+                    above = user32.GetWindow(above, 3)  # 1つ上の窓．なければ None で，cover は一番上になる
+                user32.SetWindowPos(hwnd, above, 0, 0, 0, 0, 0x53)  # 出す．大きさ，場所，入力先は変えない
+                ready.set()
+                message = w.MSG()
+                while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
+                    user32.DispatchMessageW(ctypes.byref(message))
+                user32.DestroyWindow(hwnd)
+
+            self._cover = threading.Thread(target=show, daemon=True)
+            self._cover.start()
+            ready.wait(5)
+
+        def uncover(self, hwnd=None):
+            """隠す窓を消し，その窓を，ほかの窓の前に出す．入力先は変えない．"""
+            if self._cover:
+                user32.PostThreadMessageW(self._cover.native_id, 0x0012, 0, 0)  # WM_QUIT
+                self._cover.join(5)
+                self._cover = None
+            for place in (-1, -2):  # 一度いつも前にしてから戻す．前にない側から，ほかの窓より前に出すため
+                user32.SetWindowPos(hwnd or self._main(), place, 0, 0, 0, 0, 0x13)
+
+        def exposure(self, hwnd=None):
+            """窓がどれだけ見えているか．{minimized, seen: 見えている点の割合，front: 一番前の窓の題}．10×10の点で見る．"""
+            hwnd = hwnd or self._main()
+            one, front = self._window(hwnd), self.front()
+            (left, top, width, height), seen = one['rect'], 0
+            for i in range(100):
+                at = w.POINT(left + width * (2 * (i % 10) + 1) // 20, top + height * (2 * (i // 10) + 1) // 20)
+                seen += user32.GetAncestor(user32.WindowFromPoint(at), 2) == hwnd
+            return {'minimized': one['minimized'], 'seen': 0 if one['minimized'] else seen / 100, 'front': front and front['title']}
 
         def _main(self):
             for one in self.windows():
