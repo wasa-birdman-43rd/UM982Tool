@@ -54,7 +54,14 @@ suite(() => {
     await ui.until('診断', ui.states, [...OK, '正常']);
     A.equal((await stages(ui)).基準局まで[0], '4.13');
     const whole = async () => { const s = await stages(ui), d = await f.data(); return [+s.UM982[1] - d.length, +s.PC[1] - frames(d).length]; };
-    await ui.until('全部届く', whole, [0, 0]);
+    const still = async (what, read, want) => { // 比べる間は流さない．終わったら，また流れ始めるまで待つ
+      await f.hold(true);
+      await ui.until(what, read, want);
+      const n = (await f.data()).length;
+      await f.hold(false);
+      await ui.until('続き', async () => (await f.data()).length > n, true);
+    };
+    await still('全部届く', whole, [0, 0]);
 
     await f.unplug();
     await ui.until('抜く', flow(ui), ['切断', '正常', '—', 'RTK Fix']);
@@ -63,7 +70,7 @@ suite(() => {
     await ui.until('つなぎ直しの失敗', reason(ui), `${f.device}がありません`);
     await f.plug();
     await ui.until('挿す', async () => (await flow(ui)()).slice(0, 3), FLOWING);
-    await ui.until('また全部届く', async () => +(await stages(ui)).UM982[1] - (await f.data()).length, 0);
+    await still('また全部届く', async () => +(await stages(ui)).UM982[1] - (await f.data()).length, 0);
     await line(ui, 'open').click();
     await ui.until('やめる', async () => (await stages(ui)).配信局[0], '未接続');
     A.deepEqual(part(await board.heard(), await f.data()).commands, ['VERSIONA']);
@@ -110,9 +117,11 @@ suite(() => {
     A.equal((await ui.status()).port, '未接続');
     A.deepEqual(await ui.states(), ['—', '—', '—', '—', '—', '—']);
     await ui.until('周期', async () => (await ui.table('#rtcm'))[1074]?.[1], (s) => s === '0.3' || s === '0.2'); // 0.25秒
+    await c.hold(true);
     await ui.until('枠の数', async () => +(await stages(ui)).PC[1] - frames(await c.data()).length, 0);
     const alone = await stages(ui);
     A.deepEqual([alone.UM982.slice(1), alone.解, alone.基準局まで[0]], [['—', 'B', '—'], ['—', '—', '機', '—'], '—']);
+    await c.hold(false);
 
     await ui.connect(board);
     await ui.until('基板につなぐ', flow(ui), [...FLOWING, '単独測位']);

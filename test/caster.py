@@ -147,6 +147,7 @@ class Caster:
 
     知らないマウントポイントには，version 1 なら一覧，2 なら 404 を返す．
     stop() のあと，もう一度 start() すると，同じ番号で待つ．
+    hold(True) は，つないだまま流すのを止め，hold(False) で続ける．止めている間に，sent と届いた量を比べられる．
     """
 
     def __init__(self, port=0, mode='ok', version=1, user=None, password=None, period=1.0, gga=False):
@@ -162,6 +163,7 @@ class Caster:
         self._server = None
         self._lines = set()
         self._threads = []
+        self._held = False
 
     def start(self):
         """待ち始めて，ポート番号を返す．"""
@@ -184,6 +186,10 @@ class Caster:
             thread.join(2)
         if self._server:
             self._server.close()
+
+    def hold(self, on):
+        with self._lock:  # 戻ったあとは，続けるまで sent が増えない
+            self._held = on
 
     def __enter__(self):
         self.start()
@@ -274,10 +280,10 @@ class Caster:
                 return
             if self._gga and not request['gga']:
                 due = now + 0.05
-            if now >= due:
-                data = b''.join(epoch(count, self._mode == 'broken'))
-                with self._lock:
-                    self.sent += data
+            with self._lock:
+                data = b'' if now < due or self._held else b''.join(epoch(count, self._mode == 'broken'))
+                self.sent += data
+            if data:
                 if self._version == 2:
                     middle = len(data) - 70  # 最後の枠の途中
                     data = chunk(data[:middle]) + chunk(data[middle:])

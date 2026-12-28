@@ -195,7 +195,7 @@ class Feeder:
         self.device = str(place)
         self.sent = b''
         self._speed, self._period = getattr(termios, f'B{baud}'), period
-        self._line, self._lock = (), threading.Lock()
+        self._line, self._lock, self._held = (), threading.Lock(), False
         self.plug()
         threading.Thread(target=self._run, daemon=True).start()
 
@@ -217,6 +217,11 @@ class Feeder:
                 os.close(end)
             self._line = ()
 
+    def hold(self, on):
+        """挿したまま，流すのを止める．止めている間は，sentが増えない．"""
+        with self._lock:
+            self._held = on
+
     def _left(self):
         """相手がまだ読んでいない量[バイト]．"""
         return int.from_bytes(fcntl.ioctl(self._line[1], termios.FIONREAD, bytes(4)), sys.byteorder)
@@ -225,7 +230,7 @@ class Feeder:
         count = 0
         while True:
             with self._lock:
-                if self._line and termios.tcgetattr(self._line[1])[4] == self._speed:
+                if self._line and not self._held and termios.tcgetattr(self._line[1])[4] == self._speed:
                     # 開く側は，速度を決めてから，たまっていた分を捨てる．捨てたのを見てから流し始める．その間に番が遅れても，先頭を失わない
                     self._opened = self._opened or not self._left()
                     if self._opened:
@@ -350,6 +355,9 @@ class Partners:
     def caster_data(self, number):
         return self._casters[number].sent.decode('latin-1')
 
+    def caster_hold(self, number, on):
+        self._casters[number].hold(on)
+
     # ---- 補正データの，ほかの入り口 ----
 
     def rtcm(self, count):
@@ -365,6 +373,9 @@ class Partners:
 
     def feeder_data(self, number):
         return self._feeders[number].sent.decode('latin-1')
+
+    def feeder_hold(self, number, on):
+        self._feeders[number].hold(on)
 
     def end(self):
         for part in self._boards:

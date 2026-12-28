@@ -29,8 +29,9 @@
      ui.BASIC      「基本の出力」と同じ命令．first に渡すと，つないだときには，もう出力が流れている
    配信局  ui.caster({ mode, version, user, password, period, gga })  意味は test/caster.py
      c.port  c.host  c.stop()  c.start()（同じ番号で待ち直す）  c.requests()  c.sent()（送ったバイト数）  c.data()（送ったバイト列．1文字＝1バイト）  c.linked()（つながっている相手がいるか）
+     c.hold(true)  つないだまま流すのを止める．c.hold(false) で続ける．流れたままだと，混んだPCでは，画面と送った量を続けて読む間に，次が流れる
    2台目のシリアル  ui.feeder({ baud:115200, period:1 })  RTCMを流す擬似端末．相手がbaudで開いている間だけ流す
-     f.device  f.data()  f.unplug()  f.plug()（同じ名前で挿し直す）
+     f.device  f.data()  f.unplug()  f.plug()（同じ名前で挿し直す）  f.hold(真偽)
    操作
      ui.connect(board)       一覧から選び，接続を押し，つながるまで待つ
      ui.choose(名前)         ポートの一覧から選ぶだけ．基板か，一覧に出る文字の一部
@@ -180,11 +181,11 @@ class Ui {
   }
   async caster(options = {}) {
     const { number, port } = await this.rig('caster', options), ask = (name) => () => this.rig(name, number);
-    return { host: '127.0.0.1', port, stop: ask('caster_stop'), start: ask('caster_start'), requests: ask('requests'), sent: ask('caster_sent'), data: ask('caster_data'), linked: ask('caster_linked') };
+    return { host: '127.0.0.1', port, stop: ask('caster_stop'), start: ask('caster_start'), requests: ask('requests'), sent: ask('caster_sent'), data: ask('caster_data'), linked: ask('caster_linked'), hold: (on) => this.rig('caster_hold', number, on) };
   }
   async feeder(options = {}) {
     const { number, device } = await this.rig('feeder', options);
-    return { device, data: () => this.rig('feeder_data', number), unplug: () => this.rig('feeder_plug', number, false), plug: () => this.rig('feeder_plug', number, true) };
+    return { device, data: () => this.rig('feeder_data', number), unplug: () => this.rig('feeder_plug', number, false), plug: () => this.rig('feeder_plug', number, true), hold: (on) => this.rig('feeder_hold', number, on) };
   }
 
   /* ---- 操作 ---- */

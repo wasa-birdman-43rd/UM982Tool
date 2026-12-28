@@ -707,7 +707,7 @@ class LongTest(LinkCase):
             for _ in range(4):
                 sending = self.feed(board, self.HOUR // 4)
                 goal = count + self.HOUR // 4 * 3
-                end = time.monotonic() + 15
+                end, used = time.monotonic() + 15, time.process_time()
                 while count < goal:
                     self.assertLess(time.monotonic(), end, '時間切れ')
                     state = link.poll()
@@ -717,6 +717,7 @@ class LongTest(LinkCase):
                     tick += 1
                     time.sleep(0.002)
                 sending()
+                self.assertLess(time.process_time() - used, 15)  # 計算に使った時間．混んだ機械で，順番を待たされた時間は入らない
                 state = None
                 sizes.append(tracemalloc.get_traced_memory()[0])
                 self.assertEqual(len(link_threads()), 1)

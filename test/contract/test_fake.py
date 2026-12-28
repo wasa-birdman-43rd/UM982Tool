@@ -425,14 +425,9 @@ class FakeTest(unittest.TestCase):
         # Windowsは，断られても0.5秒ごとに2秒まで試し続ける．その間に戻ってつながるので，短く区切る
         with self.assertRaises((ConnectionError, TimeoutError) if WINDOWS else ConnectionError):
             sim.connect(0.3)
-        end = time.monotonic() + 20
-        while True:
-            try:
-                sim.connect()
-                break
-            except (ConnectionError, TimeoutError):
-                self.assertLess(time.monotonic(), end, '戻らない')
-                time.sleep(0.05)
+        time.sleep(1.2)
+        sim.sync()  # 切っておく1秒が過ぎてから，入れ物が1巡するまで．番がなかなか来なくても，待ち足りないことがない
+        sim.connect()
         self.assertTrue(only(sim.read(1), 'GGA'))  # 電源は切れていないので，頼んだ出力は続いている
         sim.close()
         again = Sim(self, port=sim.port)  # 同じ番号ですぐ起動し直せる
