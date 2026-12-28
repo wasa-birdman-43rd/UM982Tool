@@ -59,6 +59,7 @@ function ticks(lo, hi, { least = 0, most = 3, wrap = null, digits = 2, floor = -
   }
   const from = Math.floor(lo / step + 1e-9), to = Math.ceil(hi / step - 1e-9), list = [];
   const d = Math.min(digits, Math.max(0, -Math.floor(Math.log10(step) + 1e-9)));
+  if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to)) return { lo, hi, step, list }; // 1つずつ数えられない大きさ，数でない値．目盛りなし
   for (let i = from; i <= to; i++) {
     const v = i * step;
     list.push([v, (wrap ? ((v % wrap) + wrap) % wrap : v).toFixed(d).replace(/^-(0\.?0*)$/, '$1')]);

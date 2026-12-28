@@ -154,7 +154,7 @@ test('押している最中の行は作り直されない：流れている間�
   await p.mouse.down();
   await sleep(250);
   await p.mouse.up();
-  A.match(await p.locator('#diag tr').nth(4).getAttribute('class'), /pick/);
+  A.match(await p.locator('#diag tr').nth(4).getAttribute('class'), /chosen/);
   await p.evaluate(() => clearInterval(run));
 });
 test('メッセージの木：キーだけで，選ぶ，組を閉じる，開く', async () => {

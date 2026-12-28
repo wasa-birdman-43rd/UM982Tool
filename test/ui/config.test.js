@@ -112,6 +112,11 @@ test('断られた命令と，読み直しても変わらない値は，黄色�
   A.deepEqual(await yellow(), []);
 });
 test('信号の組：確認の既定は「やめる」．送ると，基板が戻るのを待って読み直す', async () => {
+  // 信号の組で再起動するので，ほかの設定は先に保存する（docs/UM982.md）
+  await button('store').click();
+  await p.locator('#ask').getByText('基板に保存', { exact: true }).click();
+  await until('保存', async () => (await said()) === '基板に保存　OK');
+  A.deepEqual(await sent(), ['SAVECONFIG']);
   await pick('SIGNALGROUP', '4 5');
   A.deepEqual(await lines(), [['CONFIG SIGNALGROUP 4 5', '']]);
   await button('send').click();
@@ -127,13 +132,8 @@ test('信号の組：確認の既定は「やめる」．送ると，基板が�
   const got = await sent();
   A.equal(got[0], 'CONFIG SIGNALGROUP 4 5');
   A.deepEqual(got.slice(-3), READ.slice(1));
-  // 保存していない設定は，はじめの値に戻る．あとの試験のために，送り直す
-  A.deepEqual([await now('HEADING_LENGTH'), await now('HEADING_TOL'), await now('GPGGA')], ['—', '—', '5']);
-  await type('HEADING_LENGTH', '50');
-  await type('HEADING_TOL', '2');
-  await pick('GPGGA', '10 Hz');
-  await button('send').click();
-  await until('送り直し', async () => (await now('GPGGA')) === '10' && (await now('HEADING_LENGTH')) === '50.0');
+  // 先に保存したので，ほかの設定は残る．保存していないと消えることは，contract/core.test.js と e2e/config.js
+  A.deepEqual([await now('HEADING_LENGTH'), await now('HEADING_TOL'), await now('GPGGA')], ['50.0', '2.0', '10']);
 });
 test('設定ファイル：保存したものを開くと，新しい値に入る．開いただけでは送らない', async () => {
   const [file] = await Promise.all([p.waitForEvent('download'), button('save').click()]);
@@ -194,7 +194,7 @@ test('メッセージの中身：名前の分からない欄は—．欄が多�
   await p.evaluate(() => { window.log = APP.src; });
   const got = await show('UNIHEADINGA', 'UNIHEADINGA,89,GPS,FINE,2451,51547000,0,0,18,11;SOL_COMPUTED,L1_FLOAT,0.4590,145.8776,4.1964,0.0000,1.7302,3.4605,"999",13,9,25,21,3,01,3,f3');
   A.deepEqual(got.slice(2, 4), [['3', '基線長', '0.4590', 'm'], ['4', '方位', '145.8776', '°']]);
-  A.deepEqual(got.slice(12), [['13', 'L2あり（推測）', '21', ''], ['14', '—', '3', ''], ['15', '—', '01', ''], ['16', '—', '3', ''], ['17', '—', 'f3', '']]);
+  A.deepEqual(got.slice(12), [['13', 'L2あり', '21', ''], ['14', '—', '3', ''], ['15', '—', '01', ''], ['16', '—', '3', ''], ['17', '—', 'f3', '']]);
   const many = await show('OBSVMA', `OBSVMA,89,GPS,FINE,2451,51547000,0,0,18,11;${Array.from({ length: 1000 }, (_, i) => i + 1).join()}`);
   A.deepEqual([many.length, many[299], many[300]], [301, ['300', '—', '300', ''], ['', 'ほか 700欄', '', '']]);
   const long = 'abcdefghij'.repeat(20);

@@ -56,6 +56,25 @@ test('パスワード：保存しない欄だと分かる．設定，画面，�
   A.ok(!(await ev(() => JSON.stringify(saves))).includes('s3cret'));
   A.ok(!(await ev(() => document.documentElement.outerHTML + JSON.stringify(APP.rx.raw))).includes('s3cret'));
 });
+test('配信局とユーザー名：打っている途中の文字は保存しない．欄を離れたら保存する', async () => {
+  const last = () => ev(() => { const c = (saves.at(-1) || {}).corr; return c && [c.host, c.user]; });
+  for (const [id, old, typed] of [['host', 'ntrip.example.jp', 'p4ss-w'], ['user', 'wasa', 'wasa2']]) {
+    const input = line(id).locator('input'), before = await ev(() => saves.length);
+    await input.fill(typed);
+    await ev(() => APP.save()); // ほかの所を変えたとき
+    await sleep(500);
+    A.ok(await ev(() => saves.length) > before);
+    A.deepEqual(await last(), ['ntrip.example.jp', 'wasa']);
+    A.equal(await ev((id) => APP.corrConfig[id], id), typed); // 接続には，今の文字を使う
+    await input.press('Tab');
+    await sleep(500);
+    A.equal((await last())[id === 'host' ? 0 : 1], typed);
+    await input.fill(old);
+    await input.press('Tab');
+    await sleep(500);
+    A.deepEqual(await last(), ['ntrip.example.jp', 'wasa']);
+  }
+});
 test('接続：設定をそのまま渡す．二重に開かない．監視は，つなぐ前に始めからにする', async () => {
   const resets = await ev(() => { window.gate = new Promise((r) => { window.pass = r; }); return APP.mon.resets; });
   await press('open');

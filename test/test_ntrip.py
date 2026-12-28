@@ -1294,7 +1294,7 @@ class File(Case):
     def test_loop(self):
         data = REF * 3 + REF[:7]  # 最後が途中で切れている
         self.file(data, rate=20000, loop=True)
-        self.until(lambda s: s['bytes'] > 5 * len(data))
+        self.until(lambda s: s['sent'] >= 12 * len(REF))
         self.assertEqual(self.corr.poll()[0]['state'], 'open')
         self.corr.close()
         self.assertGreaterEqual(len(self.written), 12 * len(REF))

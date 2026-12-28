@@ -519,6 +519,16 @@ test('poller：返事が遅い間も，時計は進む．遅れて届いた返�
     A.equal(status.length, n);
   } finally { io.stop(); }
 });
+test('シリアル：閉じられなかった理由を，stop()が返す．2回目は聞き直さない', async () => {
+  for (const [close, want] of [[async () => ({ ok: false, error: '閉じられません' }), { ok: false, error: '閉じられません' }], [async () => ({ ok: true, error: '' }), { ok: true, error: '' }],
+    [async () => { throw new Error('x'); }, { ok: false, error: '内部の通信エラー' }]]) {
+    let n = 0;
+    const io = keep(SRC.poller({ open: async () => ({ ok: true, baud: 115200, error: '' }), close: () => { n++; return close(); }, poll: async () => idle })), s = SRC.serial(io, 'COM3', 115200);
+    A.deepEqual(await s.stop(), { ok: true, error: '' }); // 始めていない
+    await s.start();
+    A.deepEqual([await s.stop(), await s.stop(), n], [want, want, 1]);
+  }
+});
 test('poller：start()を2回呼んでも1つ．stop()のあと，また始められる', async () => {
   let n = 0;
   const io = keep(SRC.poller({ poll: async () => { n++; return idle; } }));

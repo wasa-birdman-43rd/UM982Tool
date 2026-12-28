@@ -17,7 +17,7 @@ const BANDS = {
 };
 const SPANS = [[30, '30 s'], [60, '60 s'], [120, '2 min'], [300, '5 min'], [600, '10 min']];
 const keysOf = (id) => BANDS[id].keys || [[id, M, '']];
-const show = (id, v) => (v == null ? '—' : BANDS[id].show ? BANDS[id].show(v) : `${v.toFixed(BANDS[id].digits)} ${BANDS[id].unit}`);
+const show = (id, v) => (v == null ? '—' : BANDS[id].show ? BANDS[id].show(v) : `${(BANDS[id].wrap ? APP.deg : APP.num)(v, BANDS[id].digits)} ${BANDS[id].unit}`);
 let body, canvas, cursor, span, labels = [], shape = '', plot = null, seen = null, sigmaAt = -Infinity;
 
 const chosen = () => { const a = APP.view.bands.filter((id) => BANDS[id]); return a.length ? a : ['hdg']; };

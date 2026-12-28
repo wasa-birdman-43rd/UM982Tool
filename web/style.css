@@ -129,7 +129,7 @@ td{user-select:text}
 #tree .sel{background:var(--pick)}
 #tree .old{color:#999}
 #diag tr{cursor:default}
-#diag .pick td{box-shadow:none;border-top:1px solid #7d9cbf;border-bottom-color:#7d9cbf}
+#diag .chosen td{box-shadow:none;border-top:1px solid #7d9cbf;border-bottom-color:#7d9cbf}
 #fix{word-break:auto-phrase;min-height:27px;display:flex;align-items:center;padding:0 6px 1px;line-height:15px;border-top:1px solid var(--line);position:absolute;left:0;right:0;bottom:0;color:var(--sub);background:#fff}
 /* 2行になると，表の一番下の線と2 pxまで近づき，二重線に見える．その線を白で隠す */
 #fix::before{content:"";position:absolute;left:0;right:0;top:-4px;height:3px;background:#fff}
@@ -177,6 +177,7 @@ td{user-select:text}
 .bar>i{flex:1}
 .bar b{font-weight:400;margin-left:8px}
 .bar em{font-style:normal;color:var(--sub);min-width:40px}
+.bar .x{background:var(--warn);padding:1px 6px}
 table.fix{table-layout:fixed}
 table.fix td,table.fix th{overflow:hidden;text-overflow:ellipsis}
 /* 入力欄の枠線は，表の線をそのまま使う（線を二重にしない） */

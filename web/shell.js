@@ -20,11 +20,17 @@
      APP.manualAt      「使い方」で最初に見せる番号．見せるたびに layout が来る
      APP.corrConfig    補正データの接続の設定（パスワードを含む．保存しない）．補正データの枠が入れる．null なら，接続は枠を出して知らせるだけ
      APP.saveFile(name, text)  APP.openFile(kind)→{ok,name,path,text}
-     APP.saveCsv(種類, text)  名前に日時を付けて保存する．偽の値なら _sim も付ける
+     APP.saveCsv(種類, text, …出どころ)  名前に日時を付けて保存する．偽の値なら _sim も付ける．出どころ（APP.sourceName() の形）を渡さなければ，今の値のもの
      APP.sourceName()  今の値の出どころの名前．ポート名，ログの名前，偽データ，擬似UM982．書き出すファイルに入れる
+     APP.fakeMark(…出どころ)  残っている結果が偽の値で，ステータスバーに偽だと出ていないとき，枠に出す名前．なければ空
+     APP.redraw()      表示の一時停止中でも，止めた時点の値で1回描き直す．枠の中で見るものを選んだあとに呼ぶ
+     APP.corrAt        表に出す補正データの状態．一時停止中は止めた時点のもの．ボタンの字と使えるかどうかは，今の APP.corr で決める
+     APP.sure(題, 文, 押すボタン)  確認．出している間に接続が替わったら，知らせて偽を返す
+     APP.unsent()      設定の枠にある，まだ送っていない新しい値の数
      APP.call(名前, …引数)  Pythonの関数．例外も {ok:false,error} にする
      APP.order(題, 命令)  APP.run で送り，結果をステータスバーに出す
      APP.num(値, 小数の桁)  nullなら —
+     APP.deg(値, 小数の桁)  方位．丸めて360になるときは0
      APP.limit(項目, 範囲)  入れた値が範囲外だと知らせる．範囲が空なら，その知らせを消す
      APP.clock(t)      補正データの時計の t を，PCの時計の時刻（UTC）の文字にする
      APP.rich(文)      バッククォートの中を等幅にした要素の並び
@@ -70,11 +76,12 @@ const APP = {
   rx: null, t: 0, mon: null, tc: 0, src: null, api: null, poller: null,
   link: { kind: null, name: '', state: 'closed', opens: 0, port: null, baud: null, since: null, error: '', dropped: 0, ended: false },
   rec: NOREC, corr: CLOSED, sim: false, base: null, set: settings, frozen: false,
-  view: null, diag: [], pick: 'UNIHEADINGA', manualAt: '', corrConfig: null,
+  corrAt: CLOSED, view: null, diag: [], pick: 'UNIHEADINGA', manualAt: '', corrConfig: null, unsent: () => 0,
 };
 const DAY = 86400e3;
 APP.clock = (t) => UM.hms((((Date.now() - (APP.tc - t)) % DAY) + DAY) % DAY);
 APP.num = (v, digits) => (v == null ? '—' : v.toFixed(digits).replace(/^-(0\.?0*)$/, '$1')); // −0.00 は 0.00
+APP.deg = (v, digits) => { const s = APP.num(v, digits); return +s === 360 ? APP.num(0, digits) : s; };
 const $ = (id) => document.getElementById(id);
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -110,13 +117,20 @@ APP.call = call;
 
 /* ---- 設定の保存 ---- */
 const secret = (key, value) => (/pass|pw/i.test(key) ? undefined : value);
-let saving = null, writing = Promise.resolve({ ok: true, error: '' }), loaded = false; // 読み込む前には書かない
+let saving = null, writing = Promise.resolve({ ok: true, error: '' }), loaded = false, unsaved = ''; // 読み込む前には書かない．unsavedは，前に知らせた，保存できない理由
+/* 失敗は知らせる．同じ理由が続く間は，変えるたびには出さない */
+async function write() {
+  const r = await call('save', JSON.parse(JSON.stringify(settings, secret))), why = r.ok ? '' : r.error;
+  if (why && why !== unsaved) APP.say(why);
+  unsaved = why;
+  return r;
+}
 APP.save = () => {
   if (!saving) saving = (async () => {
     await writing;
     await wait(200);
     saving = null;
-    if (loaded) writing = call('save', JSON.parse(JSON.stringify(settings, secret)));
+    if (loaded) writing = write();
     return writing;
   })();
   return saving;
@@ -132,6 +146,7 @@ function load(saved) {
   if (s.layouts && typeof s.layouts === 'object') for (const id of Object.keys(LAYOUTS)) if (sound(s.layouts[id])) settings.layouts[id] = s.layouts[id];
   if (s.corr && typeof s.corr === 'object') settings.corr = s.corr;
   APP.base = settings.base;
+  if (typeof s.error === 'string' && s.error) APP.say(s.error); // 前の設定を読めなかった
 }
 /* 保存してあった配置が使える形か */
 function sound(v) {
@@ -173,7 +188,8 @@ APP.openFile = async (kind) => {
     input.click();
   });
 };
-APP.saveCsv = (kind, text) => APP.saveFile(`um982_${kind}${stamp()}${/偽|擬似/.test(fakeText()) ? '_sim' : ''}.csv`, text); // 偽の値は，名前でも分かるように
+const isFake = (from) => /^偽データ$|擬似UM982$/.test(from); // fakeText() と APP.sourceName() の形
+APP.saveCsv = (kind, text, ...from) => APP.saveFile(`um982_${kind}${stamp()}${(from.length ? from : [fakeText()]).some(isFake) ? '_sim' : ''}.csv`, text); // 偽の値は，名前でも分かるように
 const stamp = () => { const d = new Date(), p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`; };
 
 /* ---- 受信元 ---- */
@@ -194,11 +210,13 @@ function comeFrom(kind, name, sim) {
   origin = { kind, name, sim: sim ?? (o && o.kind === kind && o.name === name ? o.sim : null) };
   if (o && (o.kind !== kind || o.name !== name || (o.sim !== null && o.sim !== origin.sim))) emit('source');
 }
-function wipe() { APP.rx.reset(); seenVer = null; emit('reset'); }
+function wipe(at) { APP.rx.reset(); seenVer = null; emit('reset', at); } // atは，ログの位置を移す先（0〜1）
 function setLink(change) {
   const before = APP.link.state;
   Object.assign(APP.link, change);
-  if (change.state && change.state !== before) emit('status');
+  if (!change.state || change.state === before) return;
+  if (saidLink && /^open/.test(change.state)) APP.say(''); // つながったのに「未接続」や送信の失敗を残さない
+  emit('status');
 }
 /* 受信元を1つ動かす．返すのは start() の結果 */
 async function begin(src, state = 'opening') {
@@ -218,7 +236,7 @@ function halt() {
   APP.src = null;
   if (src) ending = (async () => {
     await before;
-    try { await src.stop(); } catch (e) { console.error(e); }
+    try { const r = await src.stop(); if (r && !r.ok && r.error) APP.say(r.error); } catch (e) { console.error(e); } // 閉じられなかった
     await began;
   })();
   return ending;
@@ -266,6 +284,7 @@ function receive(lines, t) {
   if (first) { first = false; APP.link.since = t; }
   for (const line of lines) {
     const name = APP.rx.feed(line, t);
+    if (name === 'devicename') asked = 0; // 基板が起動し直した．版を聞く回数も，数え直す
     if (name) emit('line', name, t);
   }
   if (APP.rx.ver && APP.rx.ver !== seenVer) {
@@ -293,15 +312,33 @@ function onStatus(p) {
   if (opens === null || p.state === 'open') opens = p.opens;
   if (!APP.src || link.kind !== 'serial') return;
   if (p.state === 'closed') return; // 開く前と，閉じたあと．理由は start() の返り値
+  if (p.state === 'open' && p.port && port && !port.demo && p.port !== port.device) moved(p.port);
   setLink({ state: p.state, port: p.port ?? link.port, baud: p.baud ?? link.baud, dropped: p.dropped || 0, error: p.error || '', opens: p.opens });
   if (again) { APP.rx.renew(); seenVer = null; link.since = p.now; asked = 0; hello(); }
+}
+
+/* 抜き差しで，ポートの名前が変わった．ツールバーと，次に使う設定も，新しい名前にする */
+async function moved(device) {
+  port = { ...port, device, name: '' };
+  await findPorts();
+  const now = ports.find((x) => x.device === device);
+  if (port.device !== device) return;
+  if (now) port = now;
+  settings.port = { device, id: port.id };
+  APP.save();
+}
+/* 今できない理由．whatは，つないでいてもできない受信元のときの言葉 */
+function reason(what = '送れません') {
+  if (isLog()) return `再生中は${what}`;
+  if (live() && APP.link.kind === 'demo') return `デモは${what}`;
+  return { lost: '切断中', opening: '接続中' }[APP.link.state] || '未接続';
 }
 
 const sending = new WeakMap(); // 受信元 → 最後の送信．pywebviewは呼び出しごとにスレッドを作るので，1つずつ渡さないと順が入れ替わる
 APP.send = async (text) => {
   if (!canSend()) {
-    const error = isLog() ? '再生中は送れません' : { lost: '切断中', opening: '接続中' }[APP.link.state] || '未接続';
-    APP.say(error);
+    const error = reason();
+    APP.say(error, true);
     return { ok: false, error };
   }
   APP.rx.note('tx', text, APP.t);
@@ -312,7 +349,7 @@ APP.send = async (text) => {
   })();
   sending.set(src, mine);
   const r = await mine;
-  if (!r.ok && src === APP.src) { APP.rx.note('er', `${text}　${r.error}`, APP.t); APP.say(r.error); } // 前の受信元のことは，次のコンソールに出さない
+  if (!r.ok && src === APP.src) { APP.rx.note('er', `${text}　${r.error}`, APP.t); APP.say(r.error, true); } // 前の受信元のことは，次のコンソールに出さない
   return r;
 };
 async function until(get, ms) {
@@ -377,10 +414,15 @@ async function order(name, cmds) {
   return r;
 }
 APP.order = order;
-async function risky(name, label, after = []) {
-  const my = session, cmd = name;
-  if (await APP.ask(UM.danger(cmd).text, label) && my === session) await order(label, [cmd, ...after]);
-}
+/* 確認．出している間に別の基板へ替わっていたら（自動のつなぎ直しでも），押しても送らせない */
+APP.sure = async (name, text, yes) => {
+  const my = session, { opens: was } = APP.link;
+  if (!(await APP.ask(text, yes))) return false;
+  if (my === session && was === APP.link.opens) return true;
+  APP.say(`${name}　送信なし　接続の変化`);
+  return false;
+};
+async function risky(cmd, label, after = [], more = '') { if (await APP.sure(label, UM.danger(cmd).text + more, label)) await order(label, [cmd, ...after]); }
 
 /* ---- 操作 ---- */
 const has = (id) => panes.has(id);
@@ -396,9 +438,10 @@ const ACTS = {
     if (!r.ok) APP.say(r.error); else if (on) APP.send('VERSIONA'); else APP.say(`保存　${r.path}`);
   } },
   csv: { label: 'CSVで書き出す', can: () => isLog() || APP.rx.rows.length > 0, run: async () => {
-    const rows = isLog() ? await APP.src.rows() : APP.rx.rows;
-    if (rows.length) await APP.saveCsv('', UM.csv(rows));
-    else APP.say('書き出す値なし');
+    const name = isLog() && APP.src.name, rows = name ? await APP.src.rows() : APP.rx.rows;
+    if (!rows.length) APP.say('書き出す値なし');
+    else if (name) await APP.saveFile(`${name.replace(/\.[^.]*$/, '')}${isFake(fakeText()) ? '_sim' : ''}.csv`, UM.csv(rows)); // いつのデータか分かるように，ログと同じ名前
+    else await APP.saveCsv('', UM.csv(rows));
   } },
   configOpen: { label: '設定ファイルを開く', can: () => has('config'), run: async () => {
     const f = await APP.openFile('config');
@@ -430,7 +473,7 @@ const ACTS = {
 
   basic: { label: '基本の出力を始める', key: 'F5', can: canSend, run: () => order('基本の出力', [...UM.BASIC, ...UM.READ]) },
   read: { label: '今の設定を読む', can: canSend, run: () => order('設定の読み取り', UM.READ) },
-  store: { label: '基板に保存', can: canSend, run: () => risky('SAVECONFIG', '基板に保存') },
+  store: { label: '基板に保存', can: canSend, run: () => { const n = APP.unsent(); return risky('SAVECONFIG', '基板に保存', [], n ? `\n送っていない新しい値 ${n}件は入らない` : ''); } },
   reset: { label: '再起動', can: canSend, run: () => risky('RESET', '再起動', UM.READ) },
   factory: { label: '初期化', can: canSend, run: () => risky('FRESET', '初期化', UM.READ) },
 
@@ -444,7 +487,7 @@ const ACTS = {
       unsay(CORR);
       APP.mon.reset(); // 返事より先に届いた枠を消さないように，呼ぶ前に
       const r = await call('corr_open', APP.corrConfig);
-      if (!r.ok) { APP.corr = { ...APP.corr, error: r.error }; APP.say(`${CORR}${r.error}`); }
+      if (!r.ok) { APP.corr = { ...APP.corr, error: r.error }; APP.say(`${CORR}${r.error}`); } else if (APP.frozen) APP.say('補正データの表示　一時停止中'); // ボタンだけが替わり，表は止めたときのまま
     } finally { corrBusy = false; emit('corr', 'state'); }
   } },
   corrList: { label: '配信局の一覧', can: () => !!APP.api && has('corr') && !(corrOn() && APP.corr.kind !== 'ntrip'), run: () => { show('corr'); emit('corr', 'list'); } },
@@ -461,7 +504,7 @@ APP.can = (name, ...args) => { const a = ACTS[name]; return !!a && (!a.can || !!
 APP.act = (name, ...args) => (APP.can(name, ...args) ? ACTS[name].run(...args) : undefined);
 function resume() { if (APP.src.state.ended) rewind(0); APP.src.resume(); }
 /* ログの位置を移す．移した先の最初の行を待つ間は，つないだ直後と同じ扱い */
-function rewind(at) { wipe(); first = true; APP.link.since = APP.t; APP.src.seek(at); settle(); }
+function rewind(at) { wipe(at); first = true; APP.link.since = APP.t; APP.src.seek(at); settle(); }
 
 /* 表示の一時停止．止めた時点の写しを持ち，枠の大きさを変えたときは写しから描き直す */
 let frozenAt = null;
@@ -610,7 +653,7 @@ async function findPorts() { const r = await call('ports'); ports = Array.isArra
 async function choosePort() {
   await findPorts();
   if (!closed() || port) return;
-  APP.say(ports.length ? 'ポート未選択' : 'ポートなし');
+  APP.say(ports.length ? 'ポート未選択' : 'ポートなし', true);
   if (ports.length) showPorts();
 }
 function showPorts() {
@@ -838,8 +881,8 @@ APP.titles = () => [...panes.values()].map((p) => [p.id, p.title]);
 
 /* ---- ステータスバー ---- */
 const cells = {};
-let said = '', saidAt = 0;
-APP.say = (text) => { said = String(text || ''); saidAt = performance.now(); };
+let said = '', saidAt = 0, saidLink = false;
+APP.say = (text, link = false) => { said = String(text || ''); saidAt = performance.now(); saidLink = link; }; // linkは，つながったら消す知らせ
 APP.limit = (name, range) => { const head = `${name}　範囲外`; if (range) APP.say(`${head}　${range}`); else unsay(head); };
 const unsay = (head) => { if (said.startsWith(head)) APP.say(''); }; // もう違う知らせを，6秒を待たずに消す
 function buildStatus() {
@@ -860,13 +903,14 @@ APP.sourceName = () => {
   if (kind === 'log') return fake === '再生' ? name : `${name}　擬似UM982`;
   return fake || port || '';
 };
-function judge(rx, t, link, corr) { return UM.diagnose(rx, { now: t, state: link.state, since: link.since, ended: link.ended, base: APP.base, corr: link.kind === 'serial' ? corr : null }); }
+APP.fakeMark = (...from) => (fakeText() ? '' : from.find(isFake) || '');
+function judge(rx, t, link, corr) { return UM.diagnose(rx, { now: t, state: link.state, since: link.since, ended: link.ended, base: APP.base, corr: link.kind === 'serial' ? { ...corr, gga: APP.corrConfig ? APP.corrConfig.gga : 0 } : null }); }
 function drawStatus() {
   const { rx, link } = APP, set = (id, s, cls = '') => { const c = cells[id]; APP.text(c, s); c.hidden = !s; if (c.className !== cls) c.className = cls; };
   const place = link.kind === 'demo' ? 'デモ' : link.kind === 'log' ? link.name : [link.port, link.baud].filter(Boolean).join(' ');
   const state = { closed: link.ended ? place : '未接続', opening: `${place}　接続中`, open: place, lost: `${place}　切断` }[link.state];
   set('port', link.error || state, link.error || link.state === 'lost' ? 'bad' : '');
-  set('model', rx.ver ? `${rx.ver.model} ${rx.ver.fw}` : '—');
+  set('model', (rx.ver && [rx.ver.model, rx.ver.fw].filter(Boolean).join(' ')) || '—');
   set('lines', `${rx.lines} 行　エラー ${rx.bad}${link.dropped ? `　取りこぼし ${link.dropped}` : ''}`);
   set('last', `最終受信 ${rx.last == null ? '—' : `${Math.max(0, (APP.t - rx.last) / 1000).toFixed(1)} s`}`);
   const rows = judge(rx, APP.t, link, APP.corr), hit = rows.find((r) => r.st === 'bad') || rows.find((r) => r.st === 'warn');
@@ -1000,7 +1044,9 @@ function buildTips() {
 
 /* ---- キー ---- */
 const typing = (n) => !!n && (n.isContentEditable || /^(TEXTAREA|SELECT)$/.test(n.tagName) || (n.tagName === 'INPUT' && n.type !== 'range'));
-const KEYS = { F1: () => APP.act('manual', helpAt()), F2: () => APP.act('connect'), F3: () => APP.act('record'), F5: () => APP.act('basic') };
+/* キーで選んだ操作．できないときは，押せないボタンの代わりに理由を出す */
+const press = (name, what) => (APP.can(name) ? APP.act(name) : APP.say(reason(what), true));
+const KEYS = { F1: (at) => APP.act('manual', at), F2: () => press('connect'), F3: () => press('record', '記録できません'), F5: () => press('basic') };
 function onKey(e) {
   byKey = true;
   skip = null;
@@ -1013,7 +1059,7 @@ function onKey(e) {
   if (pop && popKey(e)) return stop();
   if (barKey(e)) return stop();
   if (e.key === 'Alt') return e.preventDefault();
-  if (KEYS[e.key] && !e.ctrlKey && !e.altKey && !e.shiftKey) { stop(); if (!e.repeat) { closePop(); unhint(); KEYS[e.key](); } return; }
+  if (KEYS[e.key] && !e.ctrlKey && !e.altKey && !e.shiftKey) { stop(); if (!e.repeat) { const at = helpAt(); closePop(); unhint(); KEYS[e.key](at); } return; } // 選んでいる項目は，一覧を閉じる前に見る
   if (e.altKey && !e.ctrlKey) { const i = MENUS.findIndex(([, k]) => e.code === `Key${k}`); if (i >= 0) { stop(); openMenu(i); } return; }
   if (e.ctrlKey && !e.altKey && !e.shiftKey) {
     const id = Object.keys(LAYOUTS)[+(/^(?:Digit|Numpad)([1-4])$/.exec(e.code) || [])[1] - 1];
@@ -1022,7 +1068,7 @@ function onKey(e) {
   }
   if (e.key === 'Escape') { if (tip.node && tip.node.isConnected) unhint(); else if (maxed === 'manual') closeManual(); return; }
   // Spaceは，文字の入力中のほかは，いつも一時停止（docs/UI.md）．ボタンはEnterで押す
-  if (e.key === ' ' && !typing(e.target)) { stop(); if (!e.repeat) APP.act('pause'); }
+  if (e.key === ' ' && !typing(e.target)) { stop(); if (!e.repeat) press('pause'); }
 }
 let altOnly = false;
 function onKeyUp(e) {
@@ -1037,6 +1083,7 @@ function onKeyUp(e) {
 
 /* ---- 時計と描画 ---- */
 let dirty = false;
+APP.redraw = () => { dirty = true; };
 function frame() {
   const now = performance.now(), passed = now - lastPerf;
   lastPerf = now;
@@ -1053,9 +1100,10 @@ function frame() {
 }
 function draw() {
   dirty = false;
-  const { rx, t, link, corr } = frozenAt || APP, now = { mon: APP.mon, tc: APP.tc, corr: APP.corr };
+  const { rx, t, link, corr } = frozenAt || APP, now = { mon: APP.mon, tc: APP.tc };
+  APP.corrAt = corr;
   APP.diag = judge(rx, t, link, corr);
-  if (frozenAt) Object.assign(APP, { mon: frozenAt.mon, tc: frozenAt.tc, corr }); // 補正データの枠も，止めた時点の値で描く
+  if (frozenAt) Object.assign(APP, { mon: frozenAt.mon, tc: frozenAt.tc }); // 補正データの枠も，止めた時点の値で描く
   for (const id of shownIds) {
     const p = panes.get(id);
     if (!p.dead) try { p.draw(rx, t); } catch (e) { if (!p.failed) { p.failed = true; console.error(id, e); APP.say(`${p.title}　表示できません`); } }

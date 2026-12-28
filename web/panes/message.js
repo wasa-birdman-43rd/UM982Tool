@@ -14,6 +14,7 @@ let tree, count, rtcm = [];
 
 function pick(name) {
   APP.pick = name;
+  APP.redraw(); // 一時停止中でも，中身の枠を替える
   tree.setAttribute('aria-activedescendant', `tree-${name}`); // キーで選んだ行のヘルプを出すため
   for (const g of groups) for (const [k, r] of g.rows) r.node.classList.toggle('sel', k === name);
 }

@@ -29,6 +29,12 @@ test('ticks：0°をまたぐ方位は，360を引いた数で書く', () => {
   // 始まりが360°ずれても，同じ目盛り
   A.equal(labels(PLOT.ticks(300, 390, { wrap: 360, digits: 0 })), labels(PLOT.ticks(-60, 30, { wrap: 360, digits: 0 })));
 });
+test('ticks：1刻みを数えられないほど大きい値や，数でない値でも，止まらない', () => {
+  // 倍精度の数は，2の53乗（約9.007e15）を超えると1ずつ増やせない
+  for (const [lo, hi] of [[9000000000000001, 9000000000000002], [1e20, 1e20], [0, Infinity], [NaN, NaN]]) A.equal(PLOT.ticks(lo, hi, { least: 1, floor: 0 }).list.length, 0, `${lo} ${hi}`);
+  A.ok(PLOT.ticks(-1e300, 1e300, {}).list.length <= 5); // 大きくても，間隔も大きければ数えられる
+  A.equal(labels(PLOT.ticks(0, 9e14, { digits: 0 })), '0 500000000000000 1000000000000000');
+});
 test('window と near：間の点，離れた点，nullの点', () => {
   const p = [[0, 1], [1000, 2], [2000, null], [6000, 4]];
   A.deepEqual(PLOT.window(p, 1000, 5000), [[0, 1], [1000, 2], [2000, null]]); // 前の1点を含む

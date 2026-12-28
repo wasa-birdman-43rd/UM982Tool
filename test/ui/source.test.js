@@ -82,6 +82,10 @@ test('つながったら版を1回聞く．返事がなければ3秒おきに10�
   for (let i = 0; i < 45; i++) { await ev(() => poll([gga()], 1000)); await pass(1000); }
   A.equal(await n(), 11);
   A.deepEqual([...new Set(await ev(() => last().sent))], ['VERSIONA']);
+  // 基板が起動し直したら，10回を数え直す．差し替えた基板の版が分からないままにしない．最後に送ってから3秒はたっているので，すぐと，3秒後
+  await ev(() => poll([UM.reply('$devicename,COM1')], 1000));
+  for (let i = 0; i < 4; i++) { await ev(() => poll([gga()], 1000)); await pass(1000); }
+  A.equal(await n(), 13);
 });
 test('途切れて戻ったら，版と設定を忘れて聞き直す．グラフは残す．擬似の表示は消えない', async () => {
   await ev(() => { poll([ver('SIM-ESP32'), UM.reply('$CONFIG,SIGNALGROUP,CONFIG SIGNALGROUP 3 6'), gga()]); });
@@ -241,7 +245,7 @@ test('ログの操作：一時停止，1行送り，倍率，位置．命令と�
   await p.locator('#menu span').first().click();
   await p.click('.pop >> text=CSVで書き出す');
   await p.waitForFunction(() => window.saved);
-  A.match(await ev(() => calls.at(-1)), /^save_file um982_\d{8}_\d{6}\.csv$/);
+  A.equal(await ev(() => calls.at(-1)), 'save_file um982_x.csv'); // ログと同じ名前
   A.match(await ev(() => saved), /^\ufeffUTC,/);
   await cut();
   await ev(() => { window.logIsSim = true; });

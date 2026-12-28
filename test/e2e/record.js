@@ -203,7 +203,7 @@ suite(() => {
     A.equal((await ui.status()).fake, '再生'); // 本物は「擬似UM982」と出さない
     await ui.menu('ファイル', 'CSVで書き出す');
     const [saved] = await ui.until('書き出し', ui.saved, (s) => s.length === 1 && fs.existsSync(s[0]));
-    A.match(path.basename(saved), /^um982_\d{8}_\d{6}\.csv$/);
+    A.equal(path.basename(saved), 'real.csv'); // ログと同じ名前
     A.equal(parse(saved).length, 40);
 
     for (const [name, body, error] of [['empty.log', '', 'empty.logは空'], ['none.log', null, 'none.logを開けません．ファイルかフォルダなし']]) {

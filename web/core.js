@@ -39,7 +39,7 @@ const FIELDS = {
   GGA: ['時刻', '緯度', 'N/S', '経度', 'E/W', '解の種類', '使用衛星', 'HDOP', '標高', '単位', 'ジオイド高', '単位', '補正の古さ s', '基準局ID'],
   RMC: ['時刻', '有効', '緯度', 'N/S', '経度', 'E/W', '速度 kt', '進路 °', '日付', '磁気偏差', 'E/W', '測位モード', '航法の状態'],
   GST: ['時刻', 'RMS', '長軸 σ m', '短軸 σ m', '長軸の向き °', '緯度 σ m', '経度 σ m', '標高 σ m'],
-  UNIHEADINGA: ['解の状態', '解の種類', '基線長 m', '方位 °', 'ピッチ °', '予約', '方位のσ °', 'ピッチのσ °', '基準局ID', '追尾衛星（推測）', '使用衛星（推測）', '仰角内（推測）', 'L2あり（推測）'], // 並びの出典がない（docs/UM982.md）
+  UNIHEADINGA: ['解の状態', '解の種類', '基線長 m', '方位 °', 'ピッチ °', '予約', '方位のσ °', 'ピッチのσ °', '基準局ID', '追尾衛星', '使用衛星', '仰角内', 'L2あり'],
   AGCA: ['主 L1', '主 L2', '主 L5', '予約', '予約', '副 L1', '副 L2', '副 L5', '予約', '予約'],
   FREQJAMSTATUSA: ['測位の種類', 'L1 強さ', 'L1 判定', 'L2 強さ', 'L2 判定', 'L5 強さ', 'L5 判定'],
   VERSIONA: ['型番', 'ファームの版', '認証', 'シリアル番号', '識別子', 'ビルド日'],
@@ -57,7 +57,8 @@ function fieldNames(name, f) {
 
 /* ---- 1行を文に分ける ---- */
 const NUMBER = /^ *[-+]?(?:\d+\.?\d*|\.\d+) *$/; // 空白だけの欄や0x1fは数ではない
-const num = (v, lo = -Infinity, hi = Infinity) => {
+/* 10億以上の値はない．化けた行の検査が偶然合ったもの */
+const num = (v, lo = -1e9, hi = 1e9) => {
   if (!v || !NUMBER.test(v)) return null;
   const x = +v;
   return x >= lo && x <= hi ? x : null;
@@ -182,7 +183,7 @@ const READ = ['VERSIONA', 'MODE', 'CONFIG', 'UNILOGLIST']; // 「今の設定を
 const SETTINGS = [
   ...OUTPUTS.map(([name, label]) => ({ key: 'OUT.' + name, group: '出力', label, unit: '', type: 'select', options: name === 'FREQJAMSTATUSA' ? HZ.slice(0, 2) : HZ })),
   { key: 'HEADING.LENGTH', group: '方位', label: '基線長', unit: 'cm', type: 'number', min: 0, max: 10000, step: 0.1 },
-  { key: 'HEADING.TOL', group: '方位', label: '基線長の許容差', unit: 'cm', type: 'number', min: 0, max: 100, step: 0.1 },
+  { key: 'HEADING.TOL', group: '方位', label: '基線長の許容差', unit: 'cm', type: 'number', min: 0.1, max: 100, step: 0.1 }, // 0は断られるはず（docs/UM982.md）
   { key: 'HEADING.OFFSET', group: '方位', label: '方位の補正', unit: '°', type: 'number', min: -180, max: 180, step: 0.1 },
   { key: 'HEADING.PITCH', group: '方位', label: 'ピッチの補正', unit: '°', type: 'number', min: -90, max: 90, step: 0.1 },
   { key: 'MODE', group: '動作', label: 'モード', unit: '', type: 'select', options: [['ROVER SURVEY', '移動局（測量）'], ['ROVER UAV', '移動局（無人機）'], ['ROVER AUTOMOTIVE', '移動局（車）'], ['BASE TIME 60', '基準局（60秒の平均）']] },
@@ -258,7 +259,7 @@ function valid(key, v) {
 /* 基板から読めた値として，ありうるか．検査が1文字ぶんなので，115200が11520000に化けても合うことがある */
 const sane = (key, v) => {
   const s = BY_KEY[key];
-  return s.type === 'number' ? v >= s.min && v <= s.max : s.type === 'read' ? v >= 9600 && v <= 921600 : true;
+  return s.type === 'number' ? v === 0 || (v >= s.min && v <= s.max) : s.type === 'read' ? v >= 9600 && v <= 921600 : true;
 };
 const FILE_HEAD = '# UM982Tool 設定';
 function exportConfig(v) {
@@ -277,7 +278,7 @@ function importConfig(text) {
 }
 const DANGER = [ // 名前，形，再起動するか，何が起きるか
   ['FRESET', /^\$?FRESET\b/, true, '保存した設定と衛星の情報をすべて消し，再起動する．通信速度は115200に戻る'],
-  ['RESET', /^\$?RESET\b/, true, '再起動する．保存していない設定と，記憶した衛星の情報が消える'],
+  ['RESET', /^\$?RESET\b/, true, '再起動する．保存していない設定が消える'],
   ['SAVECONFIG', /^\$?SAVECONFIG\b/, false, '今の設定を基板に保存する．前に保存した内容は上書きされる'],
   ['CONFIG SIGNALGROUP', /^\$?CONFIG SIGNALGROUP\b/, true, '信号の組を変える．基板は信号の組だけを自動で保存し，再起動する．保存していないほかの設定は消える'],
 ];
@@ -692,7 +693,8 @@ function diagnose(rx, { now, state, since = null, base = null, corr = null, ende
     const text = g.age == null ? '' : `${g.age.toFixed(1)} s`, age = g.age ?? (link === 'open' ? corr.age : 0);
     if (age > TH.age) add('corr', 'warn', text || '受信待ち', source, '古い');
     else add('corr', 'ok', text);
-  } else if (link === 'open' && (corr.bytes === 0 || corr.rate === 0)) add('corr', 'warn', '受信待ち', source, '受信待ち');
+  } else if (link === 'open' && corr.kind === 'ntrip' && corr.gga && !corr.bytes && !(g && g.q)) add('corr', 'warn', '位置待ち', '測位の処置', '位置待ち'); // 基準点を作る配信局は，位置を1つ受け取るまで流さない
+  else if (link === 'open' && (corr.bytes === 0 || corr.rate === 0)) add('corr', 'warn', '受信待ち', source, '受信待ち');
   else if (link === 'open') add('corr', 'warn', '解に未使用', '基準局との距離，RTCMの種類，上空の見通し', '解に未使用');
   else add('corr', 'off', link === 'connecting' ? '接続中' : '');
   return out;

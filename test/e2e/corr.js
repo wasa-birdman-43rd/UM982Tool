@@ -186,6 +186,7 @@ suite(() => {
     const quiet = ['位置待ち', '—', '—', '測位なし']; // 送る設定なのに，まだ送る位置がない
     await ui.until('測位していない', flow(ui), quiet);
     await ui.keep('測位していない', flow(ui), quiet, 2.5);
+    A.deepEqual(await diag(ui)(), ['注意', '位置待ち']);
     A.equal(await reason(ui)(), '');
     const gga = async () => (await c.requests()).at(-1).gga;
     A.deepEqual(await gga(), []);

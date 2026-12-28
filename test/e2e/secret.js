@@ -93,6 +93,9 @@ suite(() => {
     await screen('一緒に書いたとき', ['配信局']);
     await ui.until('保存した配信局', ui.settings, (s) => s.corr.host === '' && s.corr.mount === 'TEST');
     disk('一緒に書いたとき');
+    await line(ui, 'list').click(); // 一覧の題にも出ない
+    await ui.until('一覧', () => line(ui, 'table').textContent(), '配信局の一覧　—　0 件　配信局のアドレスの書式が不正');
+    await screen('一緒に書いて，一覧を取ったとき', ['配信局']);
 
     // 起動し直すと，パスワードだけが空
     await fill(ui, { host: c.host });

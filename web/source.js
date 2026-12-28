@@ -278,7 +278,7 @@ function serial(poller, port, baud) {
     },
     async stop() {
       if (on) { release(); closing = ask('close'); }
-      await closing;
+      return (await closing) || { ok: true, error: '' };
     },
     async send(text) { return on ? ask('write', text) : { ok: false, error: '未接続' }; },
   };

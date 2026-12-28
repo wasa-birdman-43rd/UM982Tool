@@ -492,6 +492,23 @@ test('診断：つながっていても，補正データが来ていない間�
   const fix=(kind)=>U.diagnose(r,{now:1000,state:'open',corr:{state:'open',kind,bytes:0,rate:0}})[5].fix;
   A.deepEqual(['ntrip','serial','file'].map(fix),['補正データの接続先，位置の送信間隔','補正データの接続先','補正データの接続先']);
 });
+test('診断：位置を待つ配信局につなぎ，まだ測位していない間は「位置待ち」．直すのは測位',()=>{
+  const at=(q,corr)=>{const x=U.diagnose(feed(gga('030000.00',{q})),{now:1000,state:'open',corr:{state:'open',kind:'ntrip',bytes:0,rate:0,gga:10,...corr}})[5];return [x.st,x.text,x.fix]};
+  const wait=['warn','位置待ち','測位の処置'],none=['warn','受信待ち','補正データの接続先，位置の送信間隔'];
+  A.deepEqual(at(0,{}),wait);
+  A.deepEqual([at(1,{}),at(0,{gga:0}),at(0,{bytes:900})],[none,none,none]); // 送れている．送らない設定．前に届いて，止まった
+  A.equal(at(0,{kind:'serial'})[1],'受信待ち');
+});
+test('数：10億以上は読まない．検査が偶然合った行の値で，図の目盛りが作れなくなる',()=>{
+  const alt=(v)=>feed(gga('030000.00',{alt:v})).gga.alt;
+  A.deepEqual(['999999999','1000000001','9007199254740993','-1000000001'].map(alt),[999999999,null,null,null]);
+});
+test('設定：基線長の許容差は0より大きい値だけ送れる．基板から0が読めたときは，そのまま出す（公式マニュアルR1.13の表4-21）',()=>{
+  A.deepEqual([0,0.1,2,100,-1].map((v)=>U.valid('HEADING.TOL',v)),[false,true,true,true,false]);
+  A.equal(U.valid('HEADING.LENGTH',0),true); // 既定に戻す
+  A.deepEqual(U.importConfig('CONFIG HEADING LENGTH 50 0').ignored,['CONFIG HEADING LENGTH 50 0']);
+  A.deepEqual(U.values(feed(U.reply('$CONFIG,HEADING,CONFIG HEADING LENGTH 50 0')).cfg),{'HEADING.LENGTH':50,'HEADING.TOL':0});
+});
 
 /* ======== 角度と位置 ======== */
 test('方位の0°と360°：0以上360未満にそろえる',()=>{

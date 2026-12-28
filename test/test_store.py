@@ -132,7 +132,7 @@ class LoadTest(StoreCase):
         for data in (b'', b'\0' * 300, b'\xff\xfe{', '{"基線長": 1}'.encode('cp932'), b'[' * 200000, b'null', b'"a"'):
             with self.subTest(data=data[:10]):
                 self.write(data)
-                self.assertEqual(Store(self.folder).load(), {})
+                self.assertEqual(Store(self.folder).load(), {'error': '前回の設定を読めません．壊れたファイル'})
                 self.assertEqual((self.folder / 'settings.broken.json').read_bytes(), data)
                 self.assertEqual(Store(self.folder).save({'version': 1}), OK)
                 self.assertEqual(Store(self.folder).load(), {'version': 1})
@@ -162,7 +162,10 @@ class LoadTest(StoreCase):
             with self.subTest(word):
                 store_ = Store(self.folder)
                 with mock.patch.object(Path, 'read_bytes', side_effect=error):
-                    self.assertEqual(store_.load(), {})
+                    told = store_.load()
+                self.assertEqual(list(told), ['error'])
+                self.assertRegex(told['error'], f'^前回の設定を読めません．.*{word}.*再起動')
+                self.assertNotIn(SECRET, told['error'])
                 for _ in range(2):  # もう読めるようになっていても，前の値を見ないまま作った設定では書かない
                     result = store_.save({'port': 'COM3'})
                     self.assertIs(result['ok'], False)
@@ -186,7 +189,7 @@ class LoadTest(StoreCase):
         self.write(b'{')
         self.patch(store, 'PAUSE', 0.001)
         self.patch(os, 'replace', side_effect=PermissionError(errno.EACCES, SECRET))
-        self.assertEqual(Store(self.folder).load(), {})
+        self.assertEqual(Store(self.folder).load(), {'error': '前回の設定を読めません．壊れたファイル'})
 
 
 class SaveTest(StoreCase):

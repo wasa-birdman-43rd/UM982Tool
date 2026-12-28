@@ -5,7 +5,7 @@ const { el, text } = APP;
 const KINDS = [['', 'すべて'], ['nmea', 'NMEA'], ['uni', 'Unicore'], ['rs', '命令と返事'], ['er', 'エラー']];
 const SHOW = 200, PAST = 100; // 流しているときに出す行数，覚えておく命令の数
 const waiting = new Set(); // 直接打って，返事を待っている命令
-let body, box, input, send, only, hold, held = false, filter = '', last = 0, past = [], at = 0, drawn = null;
+let body, box, input, send, only, hold, held = false, filter = '', last = 0, past = [], at = 0, drawn = null, tall = 0;
 
 const nameOf = (r) => (/^[$#](\w+)/.exec(r.text) || [])[1] || '';
 function match(r) {
@@ -95,7 +95,7 @@ APP.pane({
   },
   draw(rx) {
     const h = Math.max(1, Math.floor((body.clientHeight - 27) / 15)) * 15; // 行の途中で切れない高さ
-    if (box.clientHeight !== h) { box.style.height = `${h}px`; box.scrollTop = box.scrollHeight; }
+    if (tall !== h) { tall = h; box.style.height = `${h}px`; if (!held) box.scrollTop = box.scrollHeight; } // 横に送るつまみが出ると，clientHeight は決めた高さより小さい
     const block = !APP.src || APP.link.state !== 'open' || APP.link.kind === 'log';
     if (send.disabled !== block) send.disabled = block;
     if (!held) { drawn = rx; put(rx, false); } else drawn = rx;

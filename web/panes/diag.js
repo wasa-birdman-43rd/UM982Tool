@@ -4,15 +4,16 @@
 const { el, text } = APP;
 const KEYS = [['link', '通信'], ['main', '主アンテナ'], ['fix', '測位'], ['sub', '副アンテナ'], ['heading', '方位'], ['corr', '補正データ']];
 const rows = {};
-let fix, chosen = null; // 選んだ行．選んでいなければ，一番上の異常か注意
+let fix, chosen = null, worst = null; // chosenは，選んだ行．選んでいなければ，一番上の異常か注意．worstは，その行
 
 function choose(key) {
   chosen = chosen === key ? null : key;
-  for (const [k] of KEYS) { rows[k].tr.classList.toggle('pick', k === chosen); rows[k].tr.setAttribute('aria-selected', String(k === chosen)); }
+  for (const [k] of KEYS) { rows[k].tr.classList.toggle('chosen', k === chosen); rows[k].tr.setAttribute('aria-selected', String(k === chosen)); }
   advise();
 }
+const first = () => APP.diag.find((x) => x.st === 'bad') || APP.diag.find((x) => x.st === 'warn');
 function advise() {
-  const r = APP.diag.find((x) => x.key === chosen) || APP.diag.find((x) => x.st === 'bad') || APP.diag.find((x) => x.st === 'warn') || APP.diag.find((x) => x.fix);
+  const r = APP.diag.find((x) => x.key === chosen) || first() || APP.diag.find((x) => x.fix);
   text(fix, `処置　${(r && r.fix) || '—'}`);
 }
 APP.pane({
@@ -36,7 +37,10 @@ APP.pane({
       tr.classList.toggle('B', r.st === 'bad');
       tr.classList.toggle('O', r.st === 'off');
     }
-    advise();
+    // 処置のない行を選んだままのとき，別の行が新しく悪くなったら，選択を外して，その処置を出す
+    const top = first(), key = top ? top.key : null, held = APP.diag.find((x) => x.key === chosen);
+    if (key && key !== worst && held && !held.fix) choose(chosen); else advise();
+    worst = key;
   },
 });
 })();

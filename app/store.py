@@ -144,7 +144,7 @@ class Store:
         self._unread = ''  # 前の設定があるのに読めなかった理由．この間は書かない
 
     def load(self):
-        """保存した設定のdict．ないとき，読めないとき，壊れているときは {}．壊れたファイルは settings.broken.json に残す．
+        """保存した設定のdict．ないときは {}．読めないときと壊れているときは {'error': 理由}．壊れたファイルは settings.broken.json に残す．
 
         読めないだけのとき（ほかのソフトが使用中など）は，次に load() で読めるまで，save() を断る．
         画面は空の設定で始まっているので，書くと，前の設定が全部消える．
@@ -157,7 +157,7 @@ class Store:
                 return {}
             except OSError as error:
                 self._unread = file_error(error)
-                return {}
+                return {'error': f'前回の設定を読めません．{self._unread}．ツールの再起動'}
             try:
                 settings = json.loads(data.decode('utf-8-sig'))  # メモ帳で直すと，先頭にBOMが付くことがある
                 if isinstance(settings, dict):
@@ -168,7 +168,7 @@ class Store:
                 _patient(lambda: os.replace(self._file, self._folder / 'settings.broken.json'))
             except OSError:
                 pass  # もう1つのUM982Toolが先に移した
-            return {}
+            return {'error': '前回の設定を読めません．壊れたファイル'}
 
     def save(self, settings):
         """設定を書く．パスワードの欄は，どの深さにあっても落とす．{ok, error}"""
@@ -181,7 +181,7 @@ class Store:
         part = self._folder / f'settings.{os.getpid()}.tmp'  # 2つ起動しても，同じ名前に書かない
         with self._lock:
             if self._unread:
-                return {'ok': False, 'error': f'設定を保存できません．前回の設定の読み取りに失敗（{self._unread}）．ツールの再起動'}
+                return {'ok': False, 'error': f'設定を保存できません．前回の設定が未読（{self._unread}）．ツールの再起動'}
             try:
                 self._folder.mkdir(parents=True, exist_ok=True)
                 with open(part, 'wb') as file:

@@ -50,7 +50,9 @@ class StoreTest(unittest.TestCase):
         for text in ('{"version": 1', '[1, 2]', '\x00\x00'):
             with self.subTest(text=text):
                 self.file.write_text(text, encoding='utf-8')
-                self.assertEqual(Store(self.folder).load(), {})
+                loaded = Store(self.folder).load()
+                self.assertEqual(list(loaded), ['error'])  # 設定は空．理由だけ
+                self.assertIn('壊れたファイル', loaded['error'])
                 self.assertFalse(self.file.exists())
                 self.assertEqual((self.folder / 'settings.broken.json').read_text(encoding='utf-8'), text)
 
