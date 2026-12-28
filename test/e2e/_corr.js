@@ -28,18 +28,20 @@ const reason = (ui) => async () => (await ui.page.locator('#corrError').isVisibl
 /* 診断の補正データの行．[状態, 値] */
 const diag = (ui) => async () => [(await ui.states())[5], (await ui.values())[5]];
 
-/* 解と診断の移り変わりを，描くたびに見て残す．戻り値を呼ぶと [[経った秒, 解, 診断の状態], …] */
+/* 解と診断の移り変わりを，描くたびに見て残す．戻り値を呼ぶと [[画面の時計[s], 解, 診断の状態], …] */
 async function watch(ui) {
   await ui.page.evaluate(() => {
-    const past = window.past = [], began = performance.now();
+    const past = window.past = [];
     window.look = () => {
       const now = [document.querySelector('#stages [data-help="corr.fix"]').cells[1].textContent, [...document.querySelectorAll('#diag tr')].at(-1).cells[1].textContent];
-      if (!past.length || String(past.at(-1).slice(1)) !== String(now)) past.push([(performance.now() - began) / 1000, ...now]);
+      if (!past.length || String(past.at(-1).slice(1)) !== String(now)) past.push([performance.now() / 1000, ...now]);
     };
     (function each() { look(); requestAnimationFrame(each); })();
   });
   return () => ui.page.evaluate(() => { look(); return past; }); // 今の表示も入れてから返す
 }
+/* 最後の枠を基板へ書いた時刻．画面に出ている古さから逆算する．watch と同じ時計 */
+const wrote = (ui) => ui.page.evaluate(() => performance.now() / 1000 - +document.querySelector('#stages [data-help="corr.um982"]').cells[4].textContent);
 /* 解だけの移り変わり */
 const fixes = (past) => past.map((p) => p[1]).filter((x, i, a) => x !== a[i - 1]);
 
@@ -69,4 +71,20 @@ function part(heard, sent) {
   return { commands, frames: k };
 }
 
-module.exports = { OK, line, fill, to, stages, flow, reason, diag, watch, fixes, frames, part };
+/* 1周期ごとの [配信局が出した時刻, 基板に届き終えた時刻]（台の時計[ms]）．PCに届いたのは，この間のどこか．
+   基板に届いている命令は，版の問い合わせ1つだけのとき．まだ届き終えていない周期は入れない */
+async function cycles(c, board) {
+  const came = await board.came(), out = [];
+  let want = 'VERSIONA\r\n'.length, got = 0, i = 0;
+  for (const [at, size] of await c.when()) {
+    want += size;
+    while (got < want && i < came.length) got += came[i++][1];
+    if (got < want) break;
+    out.push([at, came[i - 1][0]]);
+  }
+  return out;
+}
+/* その番号の周期として，画面に出てよい範囲[s]．timesは，その番号の入った周期の cycles()．はじめから数えて2つ目まで，3つ目まで，… を届いた分とした，それぞれの [下, 上]．0.05は，小数1桁に丸めた分 */
+const periods = (times) => times.slice(1).map(([sent, came], n) => [(sent - times[0][1]) / (n + 1) / 1000 - 0.05, (came - times[0][0]) / (n + 1) / 1000 + 0.05]);
+
+module.exports = { OK, line, fill, to, stages, flow, reason, diag, watch, wrote, fixes, frames, part, cycles, periods };

@@ -339,6 +339,22 @@ class SocketTest(LinkCase):
         self.assertLess(time.monotonic() - started, 1.5)
         self.assertFalse(writing()['ok'])
 
+    def test_read_now(self):
+        """待たずに読む．届いた分は全部，なければ空，切れていれば例外．"""
+        self.set('WAIT', 30)
+        board = Board()
+        self.addCleanup(board.close)
+        port = link_module._open_port(board.url, 115200)
+        self.addCleanup(port.close)
+        board.accept()
+        self.assertEqual(self.background(lambda: link_module._read_now(port))(), b'')
+        board.send('x' * 500)
+        self.wait(lambda: port.in_waiting)
+        self.assertEqual(self.background(lambda: link_module._read_now(port))(), b'x' * 500)
+        board.close()
+        self.wait(lambda: port.in_waiting)
+        self.assertRaises(serial.SerialException, link_module._read_now, port)
+
     def test_only_a_whole_gga_goes_to_the_caster(self):
         board, link = self.connect()
         for line in ('$GNGGA,055234.00,40', GGA[1:], HDG, '$GNGGA\xff' + GGA[6:]):
@@ -845,6 +861,10 @@ class Clock:
 
     def _sleep(self, seconds):
         time.sleep(seconds)
+        self.late(seconds)
+
+    def late(self, seconds):
+        """番が来なかったことにして，時計だけを進める．読む側のスレッドで呼ぶ．"""
         self._mine.now = self._now() + seconds
 
     def _wait(self, port):
@@ -1203,6 +1223,32 @@ class AutoTest(PtyCase):
             stop.set()
             talking()
 
+    def test_answer_that_came_while_late(self):
+        """返事が届く前に読み終え，次の番が，返事を待つ長さより遅れて来ても，届いていた返事を見てから次の速度へ移る．"""
+        self.check_late(select=True)
+
+    def test_answer_that_came_while_late_like_windows(self):
+        self.check_late(select=False)
+
+    def check_late(self, select):
+        self.set('SELECT', select)
+        board = self.board(115200)
+        clock, read, late = Clock(self, [board]), link_module._read, []
+
+        def reading(port):
+            if not late:
+                turns = board.turns
+                self.wait(lambda: board.turns >= turns + 2)  # 聞いていれば，答え終わるまで
+                if board.heard:
+                    late.append(clock.late(0.6))
+                    return b''
+            return read(port)
+
+        self.set('_read', reading)
+        self.assertEqual(self.link().open(board.name, 'auto'), {'ok': True, 'baud': 115200, 'error': ''})
+        self.assertEqual(len(late), 1)
+        self.assertEqual(board.speeds[-1:], [termios.B115200])  # 次の速度へは移っていない
+
     def test_limit(self):
         """変換ICの返事が遅くても，全体の上限で打ち切る．"""
         self.set('AUTO_LIMIT', 0.2)
@@ -1533,6 +1579,68 @@ class WindowsTest(LinkCase):
         real = link_module._read
         self.set('_read', lambda port: (real(port), time.sleep(0.08))[0])
         self.assertEqual(self.link().open('COM3', 'auto')['baud'], 460800)
+
+    def judge(self, baud=115200, answer=0.02, at='', late=0.0):
+        """速度の判定を，試験の時計で動かす．返すのは (決まった速度，かかった長さ[秒])．
+
+        時計は，待つように頼んだ長さと，番が遅れた長さだけ進む．本当には待たないので，混んだ機械でも結果が変わらない．
+        基板は，速度がbaudのときにVERSIONAが届くと，answer秒後に答える．その前に速度が変わっていれば，答えは化ける．
+        at：基板の速度を試している間に1回だけ，late秒，番が遅れるところ．'ask' 聞く前，'write' 聞いている途中，'read' 聞いたあとの，はじめの読み取りが戻るところ．
+        """
+        for name in ('WAIT', 'WRITE_WAIT', 'TRY', 'ASK'):
+            self.set(name, REAL[name])
+        now, coming, places = 0.0, [], [at]
+        device = self.win.plug('COM3', number='A1')
+
+        def go(seconds):
+            nonlocal now
+            now += seconds
+            while coming and coming[0] <= now:
+                coming.pop(0)
+                device.rx += b'$command,VERSIONA,response: OK*45\r\n' if device.baud == baud else b'\x80*\n'
+
+        def pause(place):
+            if places == [place] and (device.baud == baud or baud not in BAUDS):
+                places.clear()
+                go(late)
+
+        def asked(device, data):
+            pause('write')
+            self.assertIn(b'VERSIONA', data)
+            if device.baud == baud:
+                self.heard = True
+                coming.append(now + answer)
+            return b''
+
+        def wait(device, kind, done, seconds):
+            if coming and coming[0] <= now + seconds:  # 待っている間に答えが届く．そこで戻る
+                go(coming[0] - now)
+            elif not done():
+                go(seconds + 0.001)  # 頼んだ長さより，いつも少し長くかかる
+            pause('read' if self.heard else 'ask')
+
+        self.heard, device.answer, self.win.wait = False, asked, wait
+        self.set('time', types.SimpleNamespace(monotonic=lambda: now, sleep=go))
+        port = link_module._open_port('COM3', BAUDS[0])
+        self.addCleanup(port.close)
+        return link_module._Session(self.link(), 'COM3', 'auto')._judge(port), now
+
+    def test_answer_after_a_late_turn(self):
+        """PCが混んで，読む側の番がどこで遅れても，聞いてから0.5秒のうちに届いた返事で決まる．次の速度の返事とも間違えない．"""
+        for at in ('ask', 'write', 'read'):
+            for late in (0.3, 0.6, 1.2, 3.0):
+                for answer in (0.02, 0.4):  # 1回の読み取り（0.1秒）より早いものと，遅いもの
+                    for baud in BAUDS[:2]:
+                        with self.subTest(at=at, late=late, answer=answer, baud=baud):
+                            self.assertEqual(self.judge(baud, answer, at, late)[0], baud)
+
+    def test_length_of_judging(self):
+        """返事がなければ，1つの速度に1.2秒まで．番が遅れても，延びるのは，遅れた長さと，返事を待つ0.5秒まで．"""
+        found, usual = self.judge(baud=1)
+        self.assertIsNone(found)
+        self.assertLess(usual, 1.2 * len(BAUDS))
+        for at in ('ask', 'write', 'read'):
+            self.assertLess(self.judge(baud=1, at=at, late=1.2)[1], usual + 1.2 + 0.5 + 0.01)
 
     def test_reasons(self):
         """31番もPythonではPermissionErrorになる．使用中とは言わない．"""

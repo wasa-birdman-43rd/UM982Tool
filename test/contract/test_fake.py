@@ -4,7 +4,6 @@ test/host/sim_host.cpp をコンパイルして動かし，127.0.0.1か擬似端
 検査の値，RTCM，時刻は，本体とは別にここで計算する．
 """
 
-import math
 import os
 import re
 import socket
@@ -143,8 +142,8 @@ class Sim(Host):
     def read(self, seconds):
         """今までに送ったものを擬似UM982が読み終えてから，その時計でseconds秒以上が過ぎるまでに出た行．"""
         self.sync()
-        end = time.monotonic() + seconds / self.speed
-        while (left := end - time.monotonic()) > 0:
+        end = time.perf_counter() + seconds / self.speed  # Windowsの time.monotonic() は約16 ms刻みで，足りないことがある
+        while (left := end - time.perf_counter()) > 0:
             self._receive(left)
         self.sync()
         self._receive(0.02)
@@ -152,12 +151,31 @@ class Sim(Host):
         return lines
 
     def skip(self, text):
-        """textの入った行まで読み捨てる．"""
-        while not any(text in line for line in self._lines):
+        """textの入った行が来るまで待つ．返すのは，その前の行．"""
+        while not (found := [i for i, line in enumerate(self._lines) if text in line]):
             if not self._receive(20):
                 raise AssertionError(f'来ない：{text}')
-        while text not in self._lines.pop(0):
-            pass
+        before, self._lines = self._lines[: found[0]], self._lines[found[0] + 1 :]
+        return before
+
+    def go(self, seconds):
+        """止めてある時計（speed=0）をseconds秒だけ進め，前に読んだあとからの行を返す．
+
+        送ったものは，全部，進める前の時刻に届く．時間では待たないので，どのプロセスの番が遅れても，中身は変わらない．
+        """
+        before = self._meet()
+        self.type(f'go {seconds}')
+        self.sync()
+        return before + self._meet()
+
+    def _meet(self):
+        """今までに送ったものが読まれ，今までに出た行が全部届くまで待ち，その行を返す．
+
+        知らない命令への返事を待つ．命令も返事も，前のものを追い越さない．
+        """
+        self._typed += 1
+        self.send(f'\r\nmeet {self._typed}')
+        return self.skip(f'$command,meet {self._typed},')
 
     def ask(self, command, seconds=1):
         """命令を送り，その返事の行（$commandから先）を返す．周期の出力は混ざらない前提．"""
@@ -275,11 +293,11 @@ class FakeTest(unittest.TestCase):
         self.assertEqual(sim.read(3), [])
 
     def test_heading_offset(self):
-        sim = Sim(self, speed=5)
+        sim = Sim(self, speed=0)  # 方位は毎秒2.8°まで変わる．比べる2つの行の間を，いつも1秒にする
         sim.send('UNIHEADINGA 0.1')
-        before = fields(only(sim.read(2), 'UNIHEADINGA')[-1])
+        before = fields(only(sim.go(2), 'UNIHEADINGA')[-1])
         sim.send('CONFIG HEADING OFFSET 90 40')
-        after = fields(only(sim.read(1), 'UNIHEADINGA')[-1])
+        after = fields(only(sim.go(1), 'UNIHEADINGA')[-1])
         self.assertAlmostEqual((float(after[3]) - float(before[3])) % 360, 90, delta=8)
         self.assertAlmostEqual(float(after[4]) - float(before[4]), 40, delta=8)
         self.assertAlmostEqual(float(before[2]), 0.5, delta=0.02)
@@ -379,31 +397,30 @@ class FakeTest(unittest.TestCase):
         self.assertTrue(any('PARSING FAILD' in line for line in Sim(self, speed=20).ask('SIM NAI')))
 
     def test_rtcm_makes_float_then_fix(self):
-        sim = Sim(self, speed=10)
+        """枠の間も，出力も，擬似UM982の時計だけで決まる．"""
+        sim = Sim(self, speed=0)
         sim.send('GPGGA 0.2')
+        self.assertEqual(len(only(sim.go(1), 'GGA')), 5)
 
-        def feed(seconds, data):
-            """1秒ごとにdataを送り，その間の (解，古さ，基準局ID) を返す．"""
+        def feed(times, data):
+            """1秒おきにtimes回dataを送り，その間の (解，古さ，基準局ID) を返す．1回に5行．"""
             seen = []
-            for _ in range(seconds):
+            for _ in range(times):
                 sim.send(data)
-                seen += [(f[6], f[13], f[14]) for f in map(fields, only(sim.read(1), 'GGA'))]
+                seen += [(f[6], f[13], f[14]) for f in map(fields, only(sim.go(1), 'GGA'))]
             return seen
+
+        def order(seen):
+            return ''.join(q for q, _, _ in seen)
 
         bad = bytearray(rtcm(1074, bytes(40)))
         bad[10] ^= 1
-        self.assertEqual({q for q, _, _ in feed(8, bytes(bad))}, {'1'})  # CRCが合わなければ数えない
+        self.assertEqual(order(feed(8, bytes(bad))), '1' * 40)  # CRCが合わなければ数えない
         seen = feed(14, STATION[:4] + STATION + rtcm(1074, bytes(40)))
-        order = [q for i, (q, _, _) in enumerate(seen) if i == 0 or seen[i - 1][0] != q]
-        self.assertEqual(order, ['1', '5', '4'])
-        self.assertAlmostEqual(sum(q == '1' for q, _, _ in seen) / 5, 5, delta=1.5)
-        self.assertAlmostEqual(sum(q == '5' for q, _, _ in seen) / 5, 5, delta=1.5)
-        _, age, station = seen[-1]
-        self.assertEqual(station, '2003')
-        self.assertLess(float(age), 3)
-        after = [fields(line)[6] for line in only(sim.read(14), 'GGA')]
-        self.assertEqual((after[0], after[-1]), ('4', '1'))
-        self.assertTrue(math.isclose(after.count('4') / 5, 10, abs_tol=2), after.count('4'))
+        self.assertEqual(order(seen), '1' * 25 + '5' * 25 + '4' * 20)  # はじめの枠から5秒めの枠でFloat，10秒めの枠でFix
+        self.assertEqual(seen[-1], ('4', '1.0', '2003'))
+        after = [fields(line)[6] for line in only(sim.go(14), 'GGA')]
+        self.assertEqual(''.join(after), '4' * 44 + '1' * 26)  # 最後の枠は1.0秒前．9.8秒まではFix，10.0秒から単独測位
 
     def test_command_after_a_broken_frame(self):
         sim = Sim(self, speed=5)
@@ -419,12 +436,13 @@ class FakeTest(unittest.TestCase):
         sim = Sim(self)
         sim.send('GPGGA 0.2')
         self.assertTrue(only(sim.read(1), 'GGA'))
-        sim.type('drop 1')
+        sim.type('drop 1000')  # 断られるのを見るまでは，戻さない．見るのが遅れても，つながることはない
         with self.assertRaises((AssertionError, ConnectionError)):
             sim.read(3)
-        # Windowsは，断られても0.5秒ごとに2秒まで試し続ける．その間に戻ってつながるので，短く区切る
+        # Windowsは，断られても0.5秒ごとに2秒まで試し続けるので，短く区切る
         with self.assertRaises((ConnectionError, TimeoutError) if WINDOWS else ConnectionError):
             sim.connect(0.3)
+        sim.type('drop 1')
         time.sleep(1.2)
         sim.sync()  # 切っておく1秒が過ぎてから，入れ物が1巡するまで．番がなかなか来なくても，待ち足りないことがない
         sim.connect()

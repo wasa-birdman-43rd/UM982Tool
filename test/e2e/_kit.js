@@ -24,11 +24,12 @@
      b.commands()  PCから届いた命令の行の配列．補正データが混ざるときは b.heard()（届いたバイト列．1文字＝1バイト）．pty では使えない
      b.said()      基板が出した文字列の，終わりの約2 MB
      b.when()      それを出した [時刻ms, バイト数] を，はじめから全部．台の時計（Pythonの time.perf_counter）
+     b.came()      PCから届いた [時刻ms, バイト数]．同じ形，同じ時計
      b.drop(秒)    抜いて，その秒数のあと挿す
      b.linked()    PCがつながっているか．pty では使えない
      ui.BASIC      「基本の出力」と同じ命令．first に渡すと，つないだときには，もう出力が流れている
    配信局  ui.caster({ mode, version, user, password, period, gga })  意味は test/caster.py
-     c.port  c.host  c.stop()  c.start()（同じ番号で待ち直す）  c.requests()  c.sent()（送ったバイト数）  c.data()（送ったバイト列．1文字＝1バイト）  c.linked()（つながっている相手がいるか）
+     c.port  c.host  c.stop()  c.start()（同じ番号で待ち直す）  c.requests()  c.sent()（送ったバイト数）  c.data()（送ったバイト列．1文字＝1バイト）  c.when()（1周期ごとの，送った [時刻ms, バイト数]．b.came() と同じ時計）  c.linked()（つながっている相手がいるか）
      c.hold(true)  つないだまま流すのを止める．c.hold(false) で続ける．流れたままだと，混んだPCでは，画面と送った量を続けて読む間に，次が流れる
    2台目のシリアル  ui.feeder({ baud:115200, period:1 })  RTCMを流す擬似端末．相手がbaudで開いている間だけ流す
      f.device  f.data()  f.unplug()  f.plug()（同じ名前で挿し直す）  f.hold(真偽)
@@ -174,14 +175,14 @@ class Ui {
     const board = {
       device: () => ask('device'), drop: (seconds) => ask('drop', seconds), heard: () => ask('heard'), said: () => ask('said'), linked: () => ask('linked'),
       commands: async () => (await ask('heard')).split(/[\r\n]+/).filter(Boolean),
-      when: () => ask('when'),
+      when: () => ask('when'), came: () => ask('came'),
     };
     this.boards.push(board);
     return board;
   }
   async caster(options = {}) {
     const { number, port } = await this.rig('caster', options), ask = (name) => () => this.rig(name, number);
-    return { host: '127.0.0.1', port, stop: ask('caster_stop'), start: ask('caster_start'), requests: ask('requests'), sent: ask('caster_sent'), data: ask('caster_data'), linked: ask('caster_linked'), hold: (on) => this.rig('caster_hold', number, on) };
+    return { host: '127.0.0.1', port, stop: ask('caster_stop'), start: ask('caster_start'), requests: ask('requests'), sent: ask('caster_sent'), data: ask('caster_data'), when: ask('caster_when'), linked: ask('caster_linked'), hold: (on) => this.rig('caster_hold', number, on) };
   }
   async feeder(options = {}) {
     const { number, device } = await this.rig('feeder', options);

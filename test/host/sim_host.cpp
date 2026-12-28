@@ -2,11 +2,12 @@
 //
 //   sim_host --tcp 0            127.0.0.1の空きポートで待つ．READY socket://127.0.0.1:番号
 //   sim_host --pty              擬似端末を作る．READY /dev/pts/番号．Windowsにはない
-//   sim_host ... --speed 20     時計を20倍にする
+//   sim_host ... --speed 20     時計を20倍にする．0なら，止めたまま始める
 //   sim_host ... --scn WEAK     最初の状態
 //
 // 標準入力に「drop 秒」と書くと，接続を切り，その秒数（実時間）だけつなげなくする．
 // 擬似端末では，終わったあとに作り直し，READY をもう一度出す（番号が変わることがある）．
+// 「go 秒」と書くと，時計をその秒数だけ一度に進める．間の出力は，1つも抜けない．
 // Windowsで標準入力を読むのは，パイプのときだけ．
 #ifdef _WIN32
 #include <winsock2.h>
@@ -320,7 +321,7 @@ int main(int argc, char **argv) {
       chosen = true;
     } else if (name == "--speed") {
       speed = strtod(value, &end);
-      if (end == value || *end || !(speed > 0 && speed <= 1000)) fail(std::string("--speed が正しくない：") + value);
+      if (end == value || *end || !(speed >= 0 && speed <= 1000)) fail(std::string("--speed が正しくない：") + value);
     } else if (name == "--scn") {
       scenario = value;
       for (char &c : scenario) c = (char)toupper((unsigned char)c);
@@ -332,7 +333,8 @@ int main(int argc, char **argv) {
   prepare();
 
   const double started = seconds();
-  const auto clock = [&] { return (uint32_t)(uint64_t)((seconds() - started) * 1000 * speed); };
+  double ahead = 0; // go で進めた分[ms]
+  const auto clock = [&] { return (uint32_t)(uint64_t)((seconds() - started) * 1000 * speed + ahead); };
   fake.begin(out, NULL, clock());
   for (int i = 0; scenario != fake.scenario(); i++) {
     if (i == 7) fail("知らない状態：" + scenario);
@@ -359,6 +361,10 @@ int main(int argc, char **argv) {
     }
     for (size_t end; (end = typed.find('\n')) != std::string::npos; typed.erase(0, end + 1)) {
       double length;
+      if (sscanf(typed.substr(0, end).c_str(), "go %lf", &length) == 1 && length >= 0) {
+        ahead += length * 1000;
+        continue;
+      }
       if (sscanf(typed.substr(0, end).c_str(), "drop %lf", &length) != 1 || !(length >= 0)) {
         fprintf(stderr, "sim_host：知らない入力：%s\n", typed.substr(0, end).c_str());
         continue;

@@ -85,6 +85,11 @@ def _read(port):
     return data
 
 
+def _read_now(port):
+    """もう届いている分を，待たずに読む．なければ空．切れていたら例外が出る．"""
+    return port.read(65536 if port.timeout == 0 else port.in_waiting)
+
+
 def open_error(name, error):
     """開けなかった理由を，画面に出す日本語にする．
 
@@ -308,18 +313,21 @@ class _Session:
                     continue  # 変換ICが対応していない速度
             port.reset_input_buffer()
             started, asked, rest = time.monotonic(), False, b''
-            end = started + TRY
-            while not asked or time.monotonic() < end:
+            end, over = started + TRY, False
+            while not over:
                 if self._stop.is_set():
                     return None
+                over = asked and time.monotonic() >= end
                 if not asked and time.monotonic() - started >= ASK:
                     asked = True
-                    end = max(end, time.monotonic() + TRY - ASK - WAIT)  # PCが混んで，聞くのが遅れたとき．ふだんは変わらない
                     try:
                         port.write(b'\r\nVERSIONA\r\n')  # 前の速度で送った文字が，基板に残っていることがある
+                        end = max(end, time.monotonic() + TRY - ASK - WAIT)  # PCが混んで，聞くのが遅れたとき．ふだんは変わらない
                     except serial.SerialTimeoutException:
                         pass
-                *lines, rest = (rest + _read(port)).split(b'\n')
+                # 時間を過ぎていても，届いている返事は見てから移る．PCが混むと，読む前に過ぎることがある．移ったあとでは，どの速度の返事か分からない
+                data = _read_now(port) if over else _read(port)
+                *lines, rest = (rest + data).split(b'\n')
                 if any(WHOLE.fullmatch(line.rstrip(b'\r')) for line in lines):
                     port.write_timeout = WRITE_WAIT
                     return baud

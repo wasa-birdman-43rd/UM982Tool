@@ -156,6 +156,7 @@ class Caster:
         self.port = port
         self.requests = []  # 来た要求．{'path': '/TEST', 'headers': {小文字の名前: 値}, 'gga': [bytes]}
         self.sent = b''  # 送ったRTCM全部
+        self.when = []  # sentに足した [時刻[ms], バイト数]．1周期に1つ．時計は time.perf_counter()
         self._mode, self._version, self._period, self._gga = mode, version, period, gga
         self._token = None if user is None else base64.b64encode(f'{user}:{password or ""}'.encode()).decode()
         self._lock = threading.Lock()
@@ -283,6 +284,8 @@ class Caster:
             with self._lock:
                 data = b'' if now < due or self._held else b''.join(epoch(count, self._mode == 'broken'))
                 self.sent += data
+                if data:
+                    self.when.append([time.perf_counter() * 1000, len(data)])
             if data:
                 if self._version == 2:
                     middle = len(data) - 70  # 最後の枠の途中

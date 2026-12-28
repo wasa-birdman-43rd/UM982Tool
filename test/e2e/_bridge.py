@@ -55,7 +55,7 @@ class Relay:
         self._door = socket.create_server(('127.0.0.1', number))  # 0のまま開くと，待ち受けをやめたときに番号を失う
         self.port = self._door.getsockname()[1]
         self.heard, self.said = bytearray(), bytearray()
-        self.when = []  # saidに足した [時刻[ms], バイト数]．時計は time.perf_counter()
+        self.came, self.when = [], []  # heardとsaidに足した [時刻[ms], バイト数]．時計は time.perf_counter()
         self._cut = threading.Event()
         self._back = 0  # つなげるようになる時刻
         self._pair = ()
@@ -114,6 +114,7 @@ class Relay:
             raise OSError
         if source is self._pair[0]:
             self.heard += data
+            self.came.append([time.perf_counter() * 1000, len(data)])
         else:
             self.said += data
             self.when.append([time.perf_counter() * 1000, len(data)])
@@ -302,6 +303,10 @@ class Partners:
     def heard(self, number):
         return self._boards[number].relay.heard.decode('latin-1')
 
+    def came(self, number):
+        """基板に届いた塊の [時刻[ms], バイト数]．はじめから全部．"""
+        return self._boards[number].relay.came
+
     def when(self, number):
         """基板が出した塊の [時刻[ms], バイト数]．はじめから全部．"""
         return self._boards[number].relay.when
@@ -354,6 +359,10 @@ class Partners:
 
     def caster_data(self, number):
         return self._casters[number].sent.decode('latin-1')
+
+    def caster_when(self, number):
+        """1周期ごとの，流した [時刻[ms], バイト数]．時計は，基板の came() と同じ．"""
+        return self._casters[number].when
 
     def caster_hold(self, number, on):
         self._casters[number].hold(on)
