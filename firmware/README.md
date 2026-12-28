@@ -7,7 +7,14 @@ ESP32かESP32-S3の基板を，UM982のふりをする偽物にします．実�
 ## 用意するもの
 
 - USB-シリアル変換ICが載った，ESP32かESP32-S3の基板（DevKitなど）
-- Arduino IDE 2と，ボードマネージャの「esp32」（Espressif Systems）**3.3.13**
+- Arduino IDE 2と，ボードマネージャの「esp32」（Espressif Systems）**3.3.13**．Actionsでコンパイルしているのと同じ版
+- このリポジトリの写し．GitHubの「Code」の「Download ZIP」で受け取って展開するか，`git clone`する．`main`に入るまでは，先にブランチを`v1`に替える
+
+「esp32」が一覧に出ないときは，Arduino IDEの「基本設定」の「追加のボードマネージャのURL」に，次を入れます．
+
+```
+https://espressif.github.io/arduino-esp32/package_esp32_index.json
+```
 
 **ESP32-S3のDevKitでは，「UART」と書かれた側の端子につなぎます．** 「USB」側（S3内蔵のUSB）は使いません．通信速度の設定に関係なくつながるため，速度の自動判定を試せないからです．
 
@@ -21,7 +28,9 @@ ESP32かESP32-S3の基板を，UM982のふりをする偽物にします．実�
 
 ## 使い方
 
-ツールでポートを選び，接続します．速度は115200です．頼まれるまで何も出さないので，「基本の出力を始める」を送ります．
+1. UM982Toolのツールバーでポートを選び，`F2`でつなぎます．通信速度は「自動」のままで構いません（はじめは115200です）．
+2. ステータスバーに`UM982 SIM-ESP32`，右の端に「擬似UM982」と出れば，書き込めています．
+3. 頼まれるまで何も出さないので，診断の「通信」が「受信なし」になります．`F5`を押すと，出力が始まります．
 
 ### 状態の切り替え
 
@@ -49,14 +58,24 @@ ESP32かESP32-S3の基板を，UM982のふりをする偽物にします．実�
 
 ## PCで動かす
 
-ESPがなくても，同じ本体をLinuxかmacOSで動かせます．
+ESPがなくても，同じ本体をLinuxで動かせます．g++と，リポジトリの`.venv`（作り方は[README](../README.md#開発する人へ)）が要ります．リポジトリの一番上で打ちます．
 
 ```
-python tools/check.py --only 3
+.venv/bin/python tools/check.py --only 3
 build/host/sim_host --tcp 0
 ```
 
-`READY socket://127.0.0.1:番号`と出るので，そのアドレスを，ポートの名前の代わりに使います．ほかの引数は`test/host/sim_host.cpp`の先頭にあります．
+1行目は，コンパイルと本体の試験です．2行目で`READY socket://127.0.0.1:番号`と出て，つながるのを待ちます．止めるのは`Ctrl+C`です．状態や速さを決める引数は，`test/host/sim_host.cpp`の先頭にあります．
+
+UM982Toolのポートの一覧には，COMポートだけが出るので，このアドレスは画面からは選べません．使い道は次の2つです．
+
+- 命令への返事を見る．別のターミナルで次を打ち，`VERSIONA`や`GPGGA 1`と打って`Enter`を押す．終わるのは`Ctrl+]`．
+
+  ```
+  .venv/bin/python -m serial.tools.miniterm -e socket://127.0.0.1:番号
+  ```
+
+- 画面につないだところを見る．`.venv/bin/python tools/shots.py`が，自分で擬似UM982を起動して画面につなぎ，いろいろな状態の画像を`artifacts/shots/`に撮る．通し試験（`test/e2e/`）も同じ形でつないでいる．
 
 ## 確かめたこと
 

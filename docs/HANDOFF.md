@@ -1,97 +1,267 @@
-# Claude Codeへの移行手順
+# ここからの進め方
 
-exeを作るところまでは**クラウド**で進め，ESPや実機をつなぐ段階で**手元のWindows**に移ります．
+作るところまではクラウドで進めました．ここから先は，実物をつないで確かめる作業が中心で，手元のWindowsで行います．
 
-## 1. クラウドで始める
+| したいこと | 読むところ |
+|---|---|
+| 今どこまでできているかを知る | [第1節](#1-今の状態) |
+| exeで，ESPや実機をつないで確かめる | [第2節](#2-手元で確かめる)．開発の用意は要らない |
+| 手元のWindowsで，ツールを直す | [第3節](#3-手元のwindowsで続ける) |
+| 実機の記録を，試験に足す | [第4節](#4-実機の記録を試験に足す) |
+| クラウドで続きを頼む | [第5節](#5-クラウドで続ける) |
 
-PCのブラウザなら[claude.ai/code](https://claude.ai/code)，スマホならClaudeアプリから始められます．
+## 1. 今の状態
 
-1. GitHubとの接続を求められたら，`wasa-birdman-43rd`に[Claude GitHub App](https://github.com/apps/claude)を入れ，`UM982Tool`を許可します．非公開のリポジトリなので必要です．
-2. リポジトリに`UM982Tool`を選びます．
-3. 次の文を送ります．
+2026-12-28の時点です．段階ごとの結果は[PROGRESS.md](PROGRESS.md)に書き足していきます．
 
-```text
-ultracode: use a workflow. docs/PLAN.md の計画どおりに，段階0から段階6まで進めて，UM982Toolのv1.0を完成させてください．
+| もの | 今 |
+|---|---|
+| コード | ブランチ`v1`．`main`へのPRは[#4](https://github.com/wasa-birdman-43rd/UM982Tool/pull/4)．まだ入れていないので，**`main`は古い試作のまま** |
+| exe | GitHub Actionsの成果物．受け取り方は[README](../README.md#1-受け取る)．リリースはまだない |
+| 確かめた範囲 | 偽データだけ（デモ，擬似UM982，試験用の配信局）．LinuxとActionsのWindows Server 2025の自動試験 |
+| 実機，本物のCOMポート，本物の配信局，Windows 10と11のPC，ESPの基板 | **1つも確かめていない** |
+| これから作るもの | [PLAN.md](PLAN.md)の「段階7」．READMEの画像と，リリースの準備 |
+| 残っていること，決めたこと | [OPEN.md](OPEN.md)，[DECISIONS.md](DECISIONS.md) |
 
-【最初に読むもの】
-AGENTS.md，docs/PLAN.md，docs/UI.md，docs/SPEC.md，docs/UM982.md を全部．docs/ui/mock.png と docs/ui/help.png も開いて見る．
+昌樹さんが決めるまで，今のままにしてあること（くわしくは[OPEN.md](OPEN.md)）：
 
-【進め方】
-- 段階ごとに別のワークフローにする．「次へ進む条件」を満たしてから次へ進む．
-- 段階0で，中身が空のexeをGitHub ActionsのWindowsで起動させる．ここを後回しにしない．
-- 段階1は，docs/PLAN.md 第3節の担当ごとに，別々のworktreeで並列に作る．担当外のファイルは触らない．
-- 段階が終わるたびに，コミットしてpushし，docs/PROGRESS.md に結果を書く．
-- 途中で私に確認しない．迷ったら docs/PLAN.md の第8節に従い，docs/DECISIONS.md か docs/OPEN.md に残して進む．
+- 通信速度が115200以外のとき，記録しながら「初期化」すると，記録がそこで終わる．続けるか，終わったことを出し続けるか（段階2の表）．
+- 補正データは，RTCMだけを基板へ渡す．ほかの形式も使いたいか（段階5の表）．
+- 枠の置き場所が，[SPEC.md](SPEC.md)の窓の表と3つ違う．このままでよければ，SPECを合わせる（段階5の表）．
 
-【画面】
-- 見た目は docs/ui/mock.png が基準．今の web/index.html の見た目は引き継がない．docs/UI.md の「やらないこと」を守る．
-- どの項目も，カーソルを乗せると，何を表すか，変えると何が起きるかが出るようにする．仕様は docs/UI.md の「項目のヘルプ」．文は初めて触る班員が分かる言葉で書き，根拠のない目安の数字は書かない．
-- 段階3で，4つの配置の画像を自分で開いて見本と見比べ，違うところを直す．
+## 2. 手元で確かめる
 
-【検証】
-- 段階5は，作った担当とは別のエージェントが，docs/PLAN.md 第7節の観点ごとに調べる．見つけた問題は，別のエージェントが再現してから直す．
-- 試験を消す，飛ばす，条件をゆるめる，期待値を出力に合わせることで，通したことにしない．
-- 実機で確かめていないことを「対応済み」と書かない．
+要るのはWindowsのPCと`UM982Tool.exe`だけです．確かめることは，[PLAN.mdの第9節の表](PLAN.md#9-手元で確かめること)を上から順に進めます．
 
-【してはいけないこと】
-main へのマージ，タグ，リリースの公開．試験から外部の配信局やサーバーへの接続．
+| 相手 | 表の順 | 用意 |
+|---|---|---|
+| PCだけ | 1 | exeを[受け取る](../README.md#1-受け取る) |
+| ESPの擬似UM982 | 2，7．13と14も，ESPでできる | [firmware/README.md](../firmware/README.md)の手順で，ESPに書き込む |
+| 実機 | 3から先 | 順3は，[UM982.mdの確認表](UM982.md#実機で確かめること)を印刷するか，横に開いておく |
 
-【最後に】
-docs/PLAN.md の「最後の報告」をまとめる．できていない項目は，できていないと書く．
-```
+擬似UM982は，私たちの理解をそのまま写したものです．ESPで全部うまくいっても，実機で動く証拠にはなりません．
 
-4. 止まっていたら，「docs/PROGRESS.md を見て，続きから進めて」と送ります．
+### はじめて実機につなぐとき
 
-### 始める前に知っておくこと
+基板の元の設定と，基板がはじめに出す文字列を残すために，次の順で行います．
 
-- `ultracode`は多数のエージェントを同時に使うため，普通に頼むより使用量がかなり多くなります．
-- クラウドでは，使用量の上限に当たると，そのときのエージェントは失敗します．上限が戻ってから，続きを頼んでください．
-- 上限が戻ったあとに自動で再開してほしい場合は，手元のPCのターミナルか，デスクトップ版のCodeタブで動かします．PCとアプリは開いたままにします．第3節の準備をして，同じ文を送ってください．
+1. ポートを選び，`F2`でつなぐ．
+2. すぐに`F3`を押し，記録を始める．
+3. `Ctrl+4`で設定の配置にし，「読む」を押す．読むだけで，基板の設定は変わらない．
+4. 「ファイルに保存」を押し，元の設定をファイルに残す．「—」の項目は，ファイルに入らない．画面の写しも撮っておく．
+5. ここまで済んでから，`F5`を押したり，設定を変えたりする．
 
-詳しくは[クラウドでの使い方](https://code.claude.com/docs/en/claude-code-on-the-web)にあります．
+設定を変えても，「基板に保存」を押すまでは，電源を入れ直すと元に戻ります．「信号の組」だけは，送ると基板が自動で保存します．どちらも資料の記述で，実機では確かめていません．
 
-## 2. exeを受け取る
+### 結果の残し方
 
-1. GitHubの`Actions`を開き，最後に成功した実行から，成果物のexeをダウンロードします．
-2. 署名がないので，初回にWindowsの警告が出ることがあります．自分のリポジトリで組み立てたものだと確かめてから開いてください．
+- 記録（`ドキュメント\UM982Tool`の`um982_年月日_時分秒.log`）を，試したことごとに分けて残す．何を試したかと，ステータスバーに出るファームの版を，メモに書く．
+- 思ったとおりでも，違っていても，メモと記録を[第4節](#4-実機の記録を試験に足す)の形で試験に入れる．
+- 確かめた項目は，[UM982.md](UM982.md#実機で確かめること)の印を付け，[OPEN.md](OPEN.md)の行を片づけ，[PROGRESS.md](PROGRESS.md)に「実機」と書く．メモを渡して，Claudeに頼めばよい．
+
+### exeが14日で消えていたら
+
+[`check`の実行の一覧](https://github.com/wasa-birdman-43rd/UM982Tool/actions/workflows/check.yml)で，一番上の成功した実行を開き，`Re-run all jobs`を押すと，30分ほどで作り直されます．押せるのは，実行から30日までです．`v1`を`main`に入れたあとは，一覧の右の`Run workflow`でも作れます．どちらも，まだ試していません．
 
 ## 3. 手元のWindowsで続ける
 
-COMポートを使う確認は，クラウドではできません．WSLではなくPowerShellを使います．WSL2からはCOMポートを直接使えないためです．
+### 3.1 入れるもの
 
-1. [Git for Windows](https://git-scm.com/downloads/win)，[Node.js](https://nodejs.org/) 22以降，[Python](https://www.python.org/downloads/) 3.12を入れます．
-2. Claude Codeを入れ，PowerShellを開き直します．
+1. [Git for Windows](https://git-scm.com/downloads/win)
+2. [Node.js](https://nodejs.org/) 22以降．Actionsの試験は22で動かしている
+3. [Python 3.12.10](https://www.python.org/downloads/release/python-31210/)の「Windows installer (64-bit)」．exeと同じ3.12にそろえる．3.12のこれより新しい版には，インストーラーがない
+4. Claude Code．スタートメニューからPowerShellを開き，次を打つ
 
    ```powershell
    irm https://claude.ai/install.ps1 | iex
    ```
 
-3. リポジトリを開きます．
+入れ終わったら，PowerShellを開き直します．WSLは使いません．WSL2からは，COMポートをそのまま使えないためです．
 
-   ```powershell
-   git clone https://github.com/wasa-birdman-43rd/UM982Tool.git
-   cd UM982Tool
-   node --test
-   claude
-   ```
+### 3.2 はじめの1回
 
-`node --test`は，今の版で11件すべて成功するのが正常です．規則が読まれているかは，起動後に`/context all`で確かめられます．
+PowerShellに，上から順に貼ります．はじめの`clone`で，GitHubへのログインの窓が出たら，ブラウザでログインします．
 
-導入でつまずいたら，[公式の手順](https://code.claude.com/docs/en/quickstart)を見てください．
+```powershell
+cd $HOME
+git clone https://github.com/wasa-birdman-43rd/UM982Tool.git
+cd UM982Tool
+git switch v1
+```
 
-## 4. 作業の段階
+`git switch v1`は，`v1`を`main`に入れるまでの間だけ要ります．
 
-| 段階 | 作るもの | 場所 | 完了の条件 |
-|---|---|---|---|
-| 1 v1.0 | `docs/PLAN.md`の段階0〜6 | クラウド | 完成の定義11項目がそろい，exeを受け取れる |
-| 2 手元での確認 | `docs/PLAN.md`第9節の表を上から | 手元 | 実機で方位とFixを確かめ，ログを試験に足す |
-| 3 見直し | 実機で分かったことの反映 | どちらでも | しきい値と`docs/UM982.md`が実測に基づく |
+続けて，Pythonの部品を入れます．
 
-## 5. 現状
+```powershell
+py -3.12 -m venv .venv
+.venv\Scripts\python -m pip install --no-deps -r packaging/requirements-windows.txt
+.venv\Scripts\python -m pip check
+```
 
-| 項目 | 内容 |
+最後に`No broken requirements found.`と出れば，そろっています．
+
+試験を動かします．
+
+```powershell
+.venv\Scripts\python tools/check.py --windows --only 1
+```
+
+最後の行に「合格」と出れば，用意は終わりです．「動かしていないファイル」の一覧は，Windowsでは動かさない画面の試験で，失敗ではありません．
+
+ツールをソースのまま起動します．
+
+```powershell
+.venv\Scripts\python -m app.main
+```
+
+窓が開いたら，ポートの欄で「デモ」を選び，`F2`を押して，値が動くことを見ます．`web/`や`app/`を直したら，窓を閉じて，同じ命令で起動し直すだけで試せます．
+
+コミットするPCがはじめてなら，名前とメールアドレスを1回だけ決めます．
+
+```powershell
+git config --global user.name "GitHubのユーザー名"
+git config --global user.email "GitHubに登録したメールアドレス"
+```
+
+### 3.3 作業のたびに
+
+```powershell
+cd $HOME\UM982Tool
+git switch v1
+git pull
+git switch -c fix-pitch
+claude
+```
+
+`v1`を`main`に入れたあとは，2行目を`git switch main`にします．`fix-pitch`は作業の名前で，毎回，半角で別の名前を付けます．`claude`のはじめての起動では，ブラウザでログインします．Claudeには，たとえば次のように頼みます．
+
+```text
+AGENTS.md と docs/HANDOFF.md を読んで．実機で，副アンテナを上げるとピッチが負になった．
+記録は，ドキュメントの UM982Tool\um982_20270110_101500.log．
+第4節の手順で試験に足して，資料と画面の文も合わせて直して．終わったら check.py を通して．
+```
+
+直したら，PRを出す前に試験を通します．
+
+| 命令 | 動くもの |
 |---|---|
-| 確認できた範囲 | 自動試験11件．Chrome（Linux）での表示，窓の移動，設定の送信，記録と再生．いずれも偽データ |
-| 未確認 | 実機との通信，Windowsでの表示，コマンドが実機で受理されるか，診断のしきい値 |
-| 既知の不具合 | `docs/PLAN.md`第5節の8件 |
-| 次に行う作業 | v1.0をClaude Codeで始める |
+| `node --test test/core.test.js` | 受信文字列の解析だけ．数秒 |
+| `.venv\Scripts\python tools/check.py --windows --only 1` | 解析，計算，再生の試験．十数秒 |
+| `.venv\Scripts\python tools/check.py --windows` | 上に加えて，通信，保存，補正データの試験．g++が要る |
+
+- g++は，擬似UM982をその場でコンパイルするのに使います．入れていないPCでは，`test/contract/test_fake.py`と`test/test_check.py`が，「g++ を起動できない」が元で落ちます．要るときは，[WinLibs](https://winlibs.com/)などのMinGW-w64を入れ，その`bin`フォルダをPATHに足します．
+- 画面の試験，exeの組み立て，ESPのコンパイルは，PRに積むとGitHub Actionsが行います．手元で全部を動かす必要はありません．
+- `test/windows/run.py`（exeの画面の試験）は，手元では動かしません．本物の`ドキュメント\UM982Tool`を使い，試験の間に増えた記録を消すので，同時に取った記録まで消えます．
+
+PRは，`v1`を`main`に入れるまでは`v1`に向けて，そのあとは`main`に向けて出します．
+
+## 4. 実機の記録を試験に足す
+
+擬似UM982と試験は，同じ資料から作ったので，同じ思い違いをしているかもしれません．実機の行を試験に入れると，それが見つかります．
+
+### 4.1 記録の扱い
+
+- **記録には，位置，日時，基板の番号が入っています．公開のリポジトリ，掲示板，SNSに置かないでください．**
+- このリポジトリは非公開ですが，1度入れたものは，消しても履歴に残ります．**記録を丸ごと入れず，要る行だけを試験に写します．** 位置の入る行（GGA，RMC，GLL，GNS，`BESTNAVA`，`AGRICA`など）は，位置を替えてから入れます．
+- `test/`の外の`*.log`はgitが無視しますが，`test/`の中は無視しません．記録を`test/`に置かないでください．
+- 元の記録は，`ドキュメント\UM982Tool`と，もう1か所に残します．
+- クラウドのClaudeに記録を渡すと，位置も渡ります．手元のClaudeに読ませるか，要る行だけを渡します．
+
+### 4.2 行を選ぶ
+
+1. ツールの「ファイル」メニューの「ログを開く」で記録を開き，倍率を×10にして，終わりまで流す．
+2. ステータスバーの「エラー」を見る．0でなければ，コンソールの見出しの「すべて」を「エラー」に替える．読めなかった行だけが並ぶ．
+3. 記録をメモ帳で開き，要る行を探す．`#`か`$`から，行の終わりまでをそのまま写す．
+
+はじめに入れたい行は，次のとおりです．
+
+| 行 | 分かること |
+|---|---|
+| ツールが読めなかった行 | 知らない形，間違った理解 |
+| `#UNIHEADINGA`．解があるときと，ないとき | 方位，ピッチ，解の書き方 |
+| `#VERSIONA`，`#AGCA`，`#FREQJAMSTATUSA` | 資料に実例がなかった行 |
+| `$CONFIG,`で始まる行，`#UNILOGLIST`と続きの行 | 設定の読み取り |
+| `$command,`で始まる行のうち，`OK`でないもの | 断りの返事の形 |
+| `GSV`と`GSVH`．GPSのほかの衛星系も | 衛星の番号の付き方 |
+
+### 4.3 試験に書く
+
+足すのは`test/core.test.js`の一番下です．上の方にある`EXAMPLES`の表には足しません．数や順番を見ている試験があり，関係のない試験が落ちるためです．
+
+はじめの1回は，次をそのまま貼り，行と値を，自分の記録のものに替えます．下の行と値は書き方の見本で，擬似UM982が出したものです．
+
+```js
+/* ======== 実機の行 ========
+   基板の記録から，そのまま写した行．位置の入る行は，位置だけを替えて，下の別の試験に書く */
+const RECORDED=[ // [行，日付とファームの版，読めたときの名前]
+  ['#UNIHEADINGA,89,GPS,FINE,2451,18021200,0,0,18,11;SOL_COMPUTED,NARROW_INT,0.5009,28.9539,4.4080,0.0000,0.2022,0.4044,"999",31,29,29,24,3,01,3,f3*fa5ed3f2','2027-01-10 R4.10Build00000','UNIHEADINGA'],
+  ['$command,VERSIONA,response: OK*45','2027-01-10 R4.10Build00000','command'],
+];
+test('実機の行：全部読める．検査の値は別の計算でも合う',()=>{
+  for(const [line,from,name] of RECORDED){
+    const r=new U.Rx();
+    A.ok(sound(line),from);
+    A.deepEqual([r.feed(line,1000),r.bad],[name,0],from);
+  }
+});
+test('実機の値：方位',()=>{
+  const {hdg}=feed(RECORDED[0][0]);
+  A.deepEqual(pick(hdg,'ok','len','hdg','pitch','hs','ps','used'),[true,0.5009,28.9539,4.408,0.2022,0.4044,29]);
+});
+test('実機の行：GGA．位置だけを替えた',()=>{
+  const r=feed(nmeaOf('GNGGA,050003.20,3517.71200000,N,13614.76600000,E,1,31,0.6,86.5992,M,37.1000,M,,'));
+  A.deepEqual([r.bad,...pick(r.gga,'q','n','hdop','alt','age')],[0,1,31,0.6,86.5992,null]);
+});
+```
+
+- 2回目からは，`RECORDED`の表に1行ずつ足し，値も確かめたいものだけ，試験を1つ足します．
+- **値の期待は，写した行を目で読んで書きます．** ツールの画面や，試験の失敗の文に出た値を写すと，ツールの間違いに気づけません．
+- 位置を替えるときは，緯度と経度を`3517.71200000,N,13614.76600000,E`にします．検査の値が合わなくなるので，`nmeaOf`に，先頭の`$`と，`*`から後ろを除いて渡します．`#`で始まる行なら`uniOf`です．どちらも，このファイルの上の方にあります．
+- 行の中に`'`があるとき（`can't`など）は，行を`"`で囲みます．
+
+### 4.4 確かめる
+
+```powershell
+node --test test/core.test.js
+.venv\Scripts\python tools/check.py --windows --only 1
+```
+
+`✖`が出なければ，今のツールで読めています．出たときは，写し間違いでないことを見てから，`web/core.js`を直します．試験の行や期待を，ツールの出力に合わせて変えません．直し方が決まらなければ，[OPEN.md](OPEN.md)に，行と起きたことを書きます．
+
+続けて，次を合わせます．
+
+- [UM982.md](UM982.md)の当てはまる行に，実機で確かめたことと，ファームの版を書く．「実機で確かめること」の印も付ける．
+- 実機の形が擬似UM982と違っていたら，擬似UM982も直す．直すファイルの一覧は，[OPEN.md](OPEN.md)の段階5の表の「擬似UM982とデモの初期状態と返事が，実物（原文）と違うところ」にある．
+- 境目の値を変えるときは，根拠にした記録と値を[SPEC.md](SPEC.md)に書く．
+
+終わったら，コミットしてPRを出します．`git status`で，記録のファイルが混ざっていないことを見てから行います．
+
+```powershell
+git status
+git add test/core.test.js web/core.js docs
+git commit -m "実機の行を試験に足す"
+git push -u origin HEAD
+```
+
+## 5. クラウドで続ける
+
+COMポートを使わない作業は，クラウドでも続けられます．PCのブラウザなら[claude.ai/code](https://claude.ai/code)，スマホならClaudeアプリから，`UM982Tool`を選んで始めます．`v1`を`main`に入れるまでは，ブランチに`v1`を選びます．
+
+頼み方の例です．
+
+```text
+AGENTS.md と docs/HANDOFF.md を読んで，docs/PLAN.md の段階7を進めて．
+迷ったら PLAN の第8節に従い，docs/DECISIONS.md か docs/OPEN.md に残して進める．
+main へのマージ，タグ，リリースの公開はしない．
+終わったら，できたこと，できていないこと，何で確かめたかを分けて報告して．
+```
+
+```text
+docs/OPEN.md の段階5の表の「枠の置き場所」は，今のままでよい．SPEC の窓の表を合わせて，OPEN の行を片づけて．
+```
+
+- 途中で止まっていたら，「`docs/PROGRESS.md`を見て，続きから進めて」と送ります．
+- クラウドでできないのは，COMポート，実機，Windowsの画面での確認です．Windowsの試験は，PRに積むとActionsが行います．
+- Actionsは，1回のpushで，Linuxが約10分，Windowsが約16〜19分，ESPが約2分かかります．非公開のリポジトリでは使える時間に上限があり，Windowsは2倍で数えるので，まとめてpushするように頼みます．
+- クラウドの会話を手元で続けるときは，手元のリポジトリのフォルダで`claude --teleport`を打ち，一覧から選びます．くわしくは[公式の説明](https://code.claude.com/docs/en/claude-code-on-the-web)にあります．
