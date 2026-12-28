@@ -54,11 +54,11 @@ def write(version, root=ROOT):
 def windows_info(version):
     """exeの版の情報（プロパティの「詳細」）．PyInstallerの version= に渡すファイルの中身．"""
     strings = {
-        'FileDescription': 'UM982Tool',
+        'FileDescription': 'UM-center',
         'FileVersion': version,
-        'InternalName': 'UM982Tool',
-        'OriginalFilename': 'UM982Tool.exe',
-        'ProductName': 'UM982Tool',
+        'InternalName': 'UM-center',
+        'OriginalFilename': 'UM-center.exe',
+        'ProductName': 'UM-center',
         'ProductVersion': version,
     }
     items = ', '.join(f'StringStruct({name!r}, {value!r})' for name, value in strings.items())

@@ -8,7 +8,7 @@ suite(() => {
 
   // 窓の大きさと場所は，引き継がないと決めてある（docs/DECISIONS.md）．前回がどうでも，同じ大きさで，画面の中に開く
   scene('窓の大きさは引き継がず，いつも同じ', async (exe) => {
-    const look = async () => { const one = WINDOWS && (await exe.win('windows')).find((x) => x.title === 'UM982Tool'); return one && [one.rect, one.maximized, one.minimized]; };
+    const look = async () => { const one = WINDOWS && (await exe.win('windows')).find((x) => x.title === 'UM-center'); return one && [one.rect, one.maximized, one.minimized]; };
     const first = await look();
     exe.note('起動したときの窓［場所と大きさ，最大化，最小化］', first);
     if (WINDOWS) {

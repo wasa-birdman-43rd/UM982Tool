@@ -1,8 +1,8 @@
 # exeの組み立て．1ファイル形式，コンソールなし．
 # 使い方（Windows，リポジトリの一番上で）：
 #   pip install --no-deps -r packaging/requirements-windows.txt
-#   pyinstaller --noconfirm packaging/UM982Tool.spec
-# できるもの：dist/UM982Tool.exe
+#   pyinstaller --noconfirm packaging/UM-center.spec
+# できるもの：dist/UM-center.exe
 import runpy
 from pathlib import Path
 
@@ -33,7 +33,7 @@ exe = EXE(
     a.datas,
     # 日本語のWindowsでは，open()の既定の文字コードがcp932になる．UTF-8にそろえる
     [('X utf8', None, 'OPTION')],
-    name='UM982Tool',
+    name='UM-center',
     console=False,
     icon='NONE',
     version=str(info),

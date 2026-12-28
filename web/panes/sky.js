@@ -63,7 +63,7 @@ APP.pane({
       taken.push(at);
       break;
     }
-    PLOT.text(g, '□ 主のみ', 6, h - 8, { color: gray, size: 11 });
+    PLOT.text(g, '□ 主のみ', 6, h - 8, { color: M, size: 11 });
     if (marks.some((m) => !m.a)) PLOT.text(g, '□ 副のみ', 6, h - 24, { color: S, size: 11 });
   },
 });

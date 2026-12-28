@@ -1,7 +1,7 @@
 """--selftest で起動し，結果を確かめる．GitHub Actionsでは注釈にも出す．
 
     python packaging/run_selftest.py source               ソースのまま起動
-    python packaging/run_selftest.py dist/UM982Tool.exe   作ったexeを起動
+    python packaging/run_selftest.py dist/UM-center.exe   作ったexeを起動
 
 exeは，リポジトリの外の，日本語と空白の入ったフォルダへ写したものでも試す．
 利用者名やデスクトップの名前が日本語のPCで，展開先を読めなくなることがあるため．

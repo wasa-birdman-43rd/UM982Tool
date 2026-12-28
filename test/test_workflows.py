@@ -165,7 +165,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(steps(RELEASE, 'upload-artifact'), [])
         for job, value in steps(CHECK, 'download-artifact'):
             self.assertIn(uploads[value['name']], before(CHECK, job))
-        self.assertEqual({value['name'] for _, value in steps(CHECK, 'download-artifact')}, {'UM982Tool-exe', 'fake-um982'})
+        self.assertEqual({value['name'] for _, value in steps(CHECK, 'download-artifact')}, {'UM-center-exe', 'fake-um982'})
         self.assertEqual([(job, uploads[value['name']]) for job, value in steps(RELEASE, 'download-artifact')], [('draft', 'package')])
         for _, value in steps(CHECK, 'upload-artifact'):  # 配るものがなければ，そこで落ちる
             self.assertEqual(value['if-no-files-found'], 'ignore' if value['name'].startswith('artifacts') else 'error')
@@ -189,7 +189,7 @@ class WorkflowTest(unittest.TestCase):
         checks = {name: [step['run'] for step in job['steps'] if 'tools/check.py' in step.get('run', '')] for name, job in CHECK['jobs'].items()}
         self.assertEqual(checks, {'linux': ['python tools/check.py --final'], 'windows': ['python tools/check.py --windows'], 'esp': [], 'package': []})
         days = {value['name']: value['retention-days'] for _, value in steps(CHECK, 'upload-artifact')}
-        self.assertEqual(days, {'artifacts': '3', 'artifacts-windows': '14', 'UM982Tool-exe': '14', 'fake-um982': '14', 'UM982Tool-release': '14'})
+        self.assertEqual(days, {'artifacts': '3', 'artifacts-windows': '14', 'UM-center-exe': '14', 'fake-um982': '14', 'UM-center-release': '14'})
         self.assertIn('実行から14日の間', (ROOT / 'README.md').read_text(encoding='utf-8'))
 
     def test_fake_um982_names(self):

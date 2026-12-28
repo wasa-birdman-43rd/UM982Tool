@@ -3,6 +3,7 @@
 const A = require('node:assert/strict');
 const fs = require('node:fs');
 const { suite, scene, sleep, UM } = require('./_kit.js');
+const { over } = require('./_record.js');
 
 const OK = ['正常', '正常', '正常', '正常', '正常', '—'];
 
@@ -42,7 +43,7 @@ suite(() => {
     await ui.until('記録', async () => (await ui.status()).rec, (s) => /^記録 \d/.test(s));
     await sleep(500);
     await ui.press('F3');
-    await ui.until('記録の終わり', async () => (await ui.status()).rec, '');
+    await over(ui);
     await only(2);
     // 抜き差し
     await board.drop(0.5);

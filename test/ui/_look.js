@@ -342,16 +342,19 @@ async function options(page) {
     return out;
   });
 }
-/* ステータスバー：全部（9つ）が出ても，理由，診断，一時停止，偽データの表示は切れない．知らせと行数から縮む */
+/* ステータスバー：全部（9つ）が出ても，理由，診断，一時停止，記録，偽データの表示は切れない．知らせと行数から縮む．記録の欄は，記録中と，終わったあと */
 async function crowded(page) {
-  await page.evaluate(() => { src.feed('weak', 10); APP.sim = true; APP.act('pause'); APP.link.error = 'COM13を開けません．ほかのソフトが使用中'; APP.link.dropped = 1234; APP.rec = { on: true, path: '', bytes: 12345678 }; APP.say('保存　C:\\Users\\wasa\\Documents\\UM982Tool\\um982_20261227_120000.csv'); });
-  await sleep(200);
-  const got = await page.locator('#sb > span:visible').evaluateAll((a) => a.map((n) => [n.id, ruler.lack(n), n.getBoundingClientRect().right <= innerWidth, n.clientWidth]));
-  await page.evaluate(() => { APP.sim = false; APP.act('pause'); APP.link.error = ''; APP.link.dropped = 0; APP.rec = { on: false, path: '', bytes: 0 }; APP.say(''); });
-  A.equal(got.length, 9, JSON.stringify(got));
-  A.deepEqual(got.filter(([id, lack]) => lack && !/lines|last|say|model/.test(id)), [], 'ステータスバーで，縮まないはずのものが縮んだ［場所，足りない px］');
-  A.ok(got.every((x) => x[2]), JSON.stringify(got));
-  A.ok(got.find((x) => x[0] === 's-say')[3] >= 90, JSON.stringify(got));
+  for (const [rec, recEnd, want] of [[{ on: true, path: '', bytes: 12345678 }, null, '記録 12.3 MB'], [{ on: false, path: '', bytes: 0 }, { time: '23:58:58', byHand: false }, '記録終了 23:58:58']]) {
+    await page.evaluate(([rec, recEnd]) => { src.feed('weak', 10); APP.sim = true; APP.act('pause'); APP.link.error = 'COM13を開けません．ほかのソフトが使用中'; APP.link.dropped = 1234; Object.assign(APP, { rec, recEnd }); APP.say('保存　C:\\Users\\wasa\\Documents\\UM-center\\um982_20261227_120000.csv'); }, [rec, recEnd]);
+    await sleep(200);
+    const got = await page.locator('#sb > span:visible').evaluateAll((a) => a.map((n) => [n.id, ruler.lack(n), n.getBoundingClientRect().right <= innerWidth, n.clientWidth, n.textContent]));
+    await page.evaluate(() => { APP.sim = false; APP.act('pause'); APP.link.error = ''; APP.link.dropped = 0; APP.rec = { on: false, path: '', bytes: 0 }; APP.recEnd = null; APP.say(''); });
+    A.equal(got.length, 9, JSON.stringify(got));
+    A.equal(got.find((x) => x[0] === 's-rec')[4], want);
+    A.deepEqual(got.filter(([id, lack]) => lack && !/lines|last|say|model/.test(id)), [], 'ステータスバーで，縮まないはずのものが縮んだ［場所，足りない px］');
+    A.ok(got.every((x) => x[2]), JSON.stringify(got));
+    A.ok(got.find((x) => x[0] === 's-say')[3] >= 90, JSON.stringify(got));
+  }
 }
 /* 時系列の段を増やしても，段の字が切れたり重なったりしない */
 async function many(page) {

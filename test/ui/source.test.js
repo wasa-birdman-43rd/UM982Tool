@@ -34,6 +34,9 @@ beforeEach(async () => { await p.evaluate(() => { calls.length = 0; window.auto 
 const pass = (ms) => p.clock.runFor(ms);
 const link = () => p.evaluate(() => ({ ...APP.link }));
 const text = (id) => p.locator(id === 'fake' ? '#fake' : `#s-${id}`).textContent();
+/* 記録の欄 [字, 地の色の印]．画面のPCの時計で，今の時刻 */
+const recCell = () => p.locator('#s-rec').evaluate((n) => [n.hidden ? '' : n.textContent, n.className]);
+const clock = async () => { const d = new Date(await p.evaluate(() => Date.now())); return [d.getHours(), d.getMinutes(), d.getSeconds()].map((v) => String(v).padStart(2, '0')).join(':'); };
 const ev = (fn, arg) => p.evaluate(fn, arg);
 const settle = () => ev(async () => { for (let i = 0; i < 20; i++) await null; });
 const connect = async () => { await ev(() => { window.auto = true; }); await p.keyboard.press('F2'); await p.waitForFunction(() => APP.link.state === 'open'); await ev(() => { window.auto = false; }); };
@@ -44,7 +47,7 @@ test('起動：前回のポートを選ぶだけで，つながない．ポー�
   A.equal((await link()).state, 'closed');
   A.equal(await ev(() => links.length), 0);
   await pass(200);
-  A.deepEqual([await text('port'), await text('fake')], ['未接続', '']);
+  A.deepEqual([await text('port'), await text('fake'), await recCell()], ['未接続', '', ['', '']]); // 起動したときは，記録の終わりを出さない
   await p.click('#port');
   A.deepEqual(await p.locator('.pop span').allTextContents(), ['COM3　USB-SERIAL CH340', 'COM5　CP2102', 'デモ']);
   await p.keyboard.press('Escape');
@@ -319,12 +322,16 @@ test('記録：つないでいるときだけ．始めたら版を聞く', async
   await p.waitForFunction(() => APP.link.state === 'closed' && !APP.src);
   await ev(() => poll([]));
   await pass(110);
-  A.deepEqual([await text('rec'), await text('say')], ['', '保存　C:/log/a.log']);
+  const at = await clock();
+  A.deepEqual([await recCell(), await text('say')], [[`記録終了 ${at}`, 'x'], '保存　C:/log/a.log']); // 利用者が「記録停止」で止めたのでなければ，注意の色
   // 書けなくなって止まったときは，保存とは言わない
   await connect();
+  await pass(3000);
   await ev(() => { APP.say(''); poll([], 50, { rec: { on: true, path: 'C:/log/b.log', bytes: 1 } }); poll([], 50, { error: '記録を止めました．空き容量なし' }); });
+  const full = await clock();
   await pass(110);
-  A.deepEqual([await text('say'), await text('port')], ['', '記録を止めました．空き容量なし']);
+  A.deepEqual([await text('say'), await text('port'), await recCell()], ['', '記録を止めました．空き容量なし', [`記録終了 ${full}`, 'x']]);
+  A.notEqual(full, at);
 });
 test('記録のファイルごとに，版の行が入るまで聞く．分かれたときも，黙っているうちに始めたときも', async () => {
   const sent = () => ev(() => last().sent.splice(0)), rec = (path, lines = [], ms = 50) => ev(([path, lines, ms]) => poll(lines === 'ver' ? [ver('SIM-ESP32')] : lines, ms, { rec: { on: !!path, path, bytes: 1 } }), [path, lines, ms]);
@@ -437,17 +444,116 @@ test('記録を止め終わった直後に押した「記録」は，次の poll
   await p.keyboard.press('F3');
   for (let i = 0; i < 10 && (await did()).length < 2; i++) await run('C:/log/f1.log');
   await pass(110); // 描き直すだけ．poll() は，まだ届かない
-  A.deepEqual([await did(), await text('say'), await text('rec')], [['record true', 'record false'], '保存　C:/log/f.log', '']);
+  A.deepEqual([await did(), await text('say'), (await recCell()).map((s) => s.replace(/\d/g, '0'))], [['record true', 'record false'], '保存　C:/log/f.log', ['記録終了 00:00:00', '']]);
   await p.keyboard.press('F3'); // 止めたあとの poll() は，まだ1度も届いていない
   await settle();
   A.deepEqual(await did(), ['record true', 'record false', 'record true']);
   await run('C:/log/f2.log');
   await pass(110);
-  A.match(await text('rec'), /^記録/);
+  A.match(await text('rec'), /^記録 1 B$/);
   await p.keyboard.press('F3');
   for (let i = 0; i < 10 && (await did()).length < 4; i++) await run('C:/log/f2.log');
   A.deepEqual((await did()).slice(3), ['record false']);
   await run('');
+});
+test('記録が終わったこと：次に記録を始めるまで，何をしても出し続ける．止めたときより前に聞いた結果で，戻らない', async () => {
+  const on = (path, more = {}) => ev(([path, more]) => poll([ver('SIM-ESP32')], 50, { rec: { on: true, path, bytes: 1 }, ...more }), [path, more]);
+  const start = async (path) => { await ev((path) => { api.record = async (on) => { calls.push('record ' + on); return { ok: true, path, bytes: 0, error: '' }; }; }, path); await p.keyboard.press('F3'); await settle(); await on(path); await pass(110); };
+  const stop = async (path, more) => { const n = await ev(() => calls.length); await p.keyboard.press('F3'); for (let i = 0; i < 10 && await ev(() => calls.length) === n; i++) { await on(path, more); await pass(50); await settle(); } };
+  await start('C:/log/g.log');
+  A.deepEqual(await recCell(), ['記録 1 B', '']);
+  await stop('C:/log/g.log');
+  const want = [`記録終了 ${await clock()}`, ''];
+  await pass(110);
+  A.deepEqual([await recCell(), await text('say')], [want, '保存　C:/log/g.log']);
+  await on('C:/log/g.log'); // 止める前に聞いた結果が，あとから届いた
+  await pass(110);
+  A.deepEqual(await recCell(), want);
+  A.equal(await ev(() => APP.rec.on), false);
+  await ev(() => poll());
+  await pass(10000);
+  A.deepEqual([await recCell(), await text('say')], [want, '']); // 知らせは消えても，残る
+  await p.keyboard.press('Space');
+  await pass(110);
+  A.deepEqual(await recCell(), want);
+  await p.keyboard.press('Space');
+  await cut();
+  await ev(() => poll());
+  await pass(110);
+  A.deepEqual(await recCell(), want);
+  await ev(() => APP.act('logOpen'));
+  await p.waitForFunction(() => APP.link.kind === 'log' && APP.link.state === 'open');
+  await pass(110);
+  A.deepEqual(await recCell(), want);
+  await cut();
+  await connect();
+  await pass(110);
+  // 始められなかったら，残る．始まったら，消える
+  await ev(() => { api.record = async () => ({ ok: false, path: '', bytes: 0, error: '記録できません．権限なし' }); });
+  await p.keyboard.press('F3');
+  await settle();
+  await pass(110);
+  A.deepEqual([await recCell(), await text('say')], [want, '記録できません．権限なし']);
+  await start('C:/log/h.log');
+  A.deepEqual(await recCell(), ['記録 1 B', '']);
+  // 線が抜けている間に，利用者が止めた．pollの知らせがあっても，注意の色にしない
+  const lost = { state: 'lost', error: 'COM3が切れました．再接続待ち' };
+  await on('C:/log/h.log', lost);
+  await stop('C:/log/h.log', lost);
+  await ev((lost) => poll([], 50, lost), lost);
+  await pass(110);
+  A.deepEqual([(await recCell())[0].slice(0, 5), (await recCell())[1], await text('port')], ['記録終了 ', '', 'COM3が切れました．再接続待ち']);
+  await ev(() => poll());
+  // 止める命令がPythonに届いてから返るまでの間に，止まった結果が先に届いた
+  await start('C:/log/i.log');
+  await ev(() => { api.record = () => new Promise((r) => { window.letGo = () => r({ ok: true, path: 'C:/log/i.log', bytes: 1, error: '' }); }); window.letGo = null; });
+  await p.keyboard.press('F3');
+  for (let i = 0; i < 10 && !(await ev(() => !!letGo)); i++) { await on('C:/log/i.log'); await pass(50); await settle(); }
+  await ev(() => poll());
+  await ev(() => letGo());
+  await settle();
+  await pass(110);
+  A.deepEqual([(await recCell())[0].slice(0, 5), (await recCell())[1]], ['記録終了 ', '']);
+  // 止めるのを待っている間（1秒まで）に切断したら，利用者が止めたのではない
+  await start('C:/log/j.log');
+  await ev(() => { api.record = async () => ({ ok: true, path: '', bytes: 0, error: '' }); });
+  await p.keyboard.press('F3');
+  await ev(() => { poll(); poll(); });
+  for (let i = 0; i < 5; i++) { await ev(() => poll()); await pass(50); await settle(); }
+  await pass(110);
+  A.deepEqual([(await recCell())[0].slice(0, 5), (await recCell())[1]], ['記録終了 ', 'x']);
+});
+test('始めた直後に書けなくなり，記録中と一度も聞かないうちに終わっても，終わったことを出す．始める前に聞いた結果では出さない', async () => {
+  const begin = async (path) => { await ev((path) => { api.record = async () => ({ ok: true, path, bytes: 0, error: '' }); }, path); await p.keyboard.press('F3'); await settle(); };
+  await ev(() => APP.say(''));
+  await begin('C:/log/l.log');
+  await ev(() => poll()); // 始める前に聞いた結果が，あとから届いた
+  await pass(110);
+  A.deepEqual(await recCell(), ['', '']);
+  await ev(() => poll([], 50, { rec: { on: true, path: 'C:/log/l.log', bytes: 1 } }));
+  await pass(110);
+  A.deepEqual([await recCell(), await text('say')], [['記録 1 B', ''], '']);
+  await ev(() => { poll(); APP.say(''); });
+  await begin('C:/log/m.log');
+  const full = { error: '記録を止めました．空き容量なし' };
+  await ev((full) => { poll([], 50, full); poll([], 50, full); }, full);
+  const at = await clock();
+  await pass(110);
+  A.deepEqual([await recCell(), await text('port')], [[`記録終了 ${at}`, 'x'], full.error]);
+  await ev((full) => poll([], 50, full), full);
+  await pass(3000);
+  A.deepEqual(await recCell(), [`記録終了 ${at}`, 'x']);
+  await ev(() => poll());
+});
+test('記録が終わった時刻は，UTCでなく，PCの時計の時刻', async () => {
+  const s = await p.context().newCDPSession(p);
+  await s.send('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Tokyo' });
+  await ev(() => { poll([], 50, { rec: { on: true, path: 'C:/log/k.log', bytes: 1 } }); poll(); });
+  const utc = await ev(() => Date.now()); // 時計は止まっている
+  await pass(110);
+  A.equal((await recCell())[0], `記録終了 ${new Date(utc + 9 * 3600e3).toISOString().slice(11, 19)}`); // 日本は，UTCより9時間先
+  await s.send('Emulation.setTimezoneOverride', { timezoneId: '' });
+  await s.detach();
 });
 test('今の設定を読む：つないでいるポートが分かるまで，出力の「今の値」を出さない', async () => {
   const now = () => p.locator('#config [data-help="config.GPGGA"] td').nth(1).textContent(), steps = async (n) => { for (let i = 0; i < n; i++) { await pass(50); await settle(); } };
@@ -512,6 +618,30 @@ test('初期化（FRESET）：115200でつなぎ直してから続ける．擬�
   A.deepEqual(await ev(() => out), [{ cmd: 'FRESET', ok: true, text: 'OK' }, { cmd: 'MODE', ok: true, text: 'OK' }]);
   A.equal(await ev(() => links.at(-2).sent.includes('MODE')), false);
   A.equal(await ev(() => last().sent.at(-1)), 'MODE');
+});
+test('初期化（FRESET）：115200以外でつないでいれば，つなぎ直しで記録が終わる．終わったことは，初期化が済んでも残る', async () => {
+  await cut();
+  await connect(); // 230400
+  await ev(() => { window.auto = true; calls.length = 0; });
+  await boardOf(2000, 'SIM-ESP32');
+  A.equal((await link()).baud, 230400);
+  await ev(() => { window.kept = { on: true, path: 'C:/log/h.log', bytes: 1 }; window.realPoll = window.poll; window.poll = (lines, ms, more) => { if (calls.includes('close COM3')) kept = { on: false, path: '', bytes: 0 }; realPoll(lines, ms, { rec: kept, ...more }); }; }); // 閉じると，Pythonの側で記録が終わる
+  await ev(() => poll());
+  await pass(110);
+  A.match((await recCell())[0], /^記録 1 B$/);
+  await ev(() => { window.out = null; APP.order('初期化', ['FRESET', 'MODE']).then((r) => { out = r; }); });
+  await steps(5);
+  await pass(150);
+  A.deepEqual(await ev(() => calls), ['close COM3', 'open COM3 115200']);
+  const [said, look] = await recCell();
+  A.match(said, /^記録終了 \d\d:\d\d:\d\d$/);
+  A.equal(look, 'x');
+  await steps(45);
+  A.deepEqual(await ev(() => out.map((r) => r.ok)), [true, true]);
+  A.equal(await text('say'), '初期化　OK'); // 「保存　場所」は，この知らせに替わっている
+  await steps(200); // 10秒
+  A.deepEqual([await recCell(), await text('say')], [[said, 'x'], '']);
+  await ev(() => { window.poll = realPoll; });
 });
 test('送っている途中で切ったら，残りは別の基板へ送らない', async () => {
   await ev(() => { window.board = null; window.out = null; last().sent.length = 0; APP.run(['A', 'B', 'C']).then((r) => { out = r; }); });

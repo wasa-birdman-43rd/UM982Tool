@@ -4,6 +4,7 @@ const A = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { suite, scene, Ui } = require('./_kit.js');
+const { over } = require('./_record.js');
 
 /* 保存が終わるのを待つ．画面の設定と，ファイルの中身が同じになるまで */
 const kept = async (ui) => ui.until('保存', async () => JSON.stringify(ui.settings()) === await ui.page.evaluate(() => JSON.stringify(APP.set)), true, 3);
@@ -53,7 +54,7 @@ suite(() => {
     await ui.menu('ファイル', 'CSVで書き出す');
     await ui.until('書き出し', ui.saved, (s) => s.length === 2 && s.every((x) => fs.existsSync(x)));
     await ui.press('F3');
-    await ui.until('記録の終わり', async () => (await ui.status()).rec, '');
+    await over(ui);
     await kept(ui);
     A.deepEqual([ui.settings().corr.host, ui.settings().corr.user], [caster.host, 'wasa']);
     await ui.restart();

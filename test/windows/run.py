@@ -1,9 +1,9 @@
 """Windowsの試験の入口．本物のexeの画面を動かし，合否と測った値を，GitHub Actionsの注釈に出す．
 
-    python test/windows/run.py dist/UM982Tool.exe            test/windows/ の *.js を全部（_ で始まるものは除く）
-    python test/windows/run.py dist/UM982Tool.exe connect    名前で選ぶ．いくつでも
+    python test/windows/run.py dist/UM-center.exe            test/windows/ の *.js を全部（_ で始まるものは除く）
+    python test/windows/run.py dist/UM-center.exe connect    名前で選ぶ．いくつでも
 
-exeの代わりに命令を動かすときは，exeの場所を書かずに，環境変数 UM982TOOL_EXE に入れる．台の使い方は _exe.js の先頭．
+exeの代わりに命令を動かすときは，exeの場所を書かずに，環境変数 UM_CENTER_EXE に入れる．台の使い方は _exe.js の先頭．
 名前が .alone.js で終わるものは，ほかが終わってから1つずつ動かす（時間やメモリ，一番前の窓を見るため）．
 """
 
@@ -103,7 +103,7 @@ def main(argv):
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding='utf-8', errors='replace', line_buffering=True)
     if argv and argv[0].lower().endswith('.exe'):
-        os.environ['UM982TOOL_EXE'] = str(Path(argv.pop(0)).resolve(strict=True))
+        os.environ['UM_CENTER_EXE'] = str(Path(argv.pop(0)).resolve(strict=True))
     scripts = [path for path in sorted(HERE.glob('*.js')) if not path.name.startswith('_') and (not argv or path.name.partition('.')[0] in argv)]
     if not scripts:
         raise SystemExit(__doc__)

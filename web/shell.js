@@ -33,6 +33,7 @@
      APP.num(値, 小数の桁)  nullなら —
      APP.deg(値, 小数の桁)  方位．丸めて360になるときは0
      APP.limit(項目, 範囲)  入れた値が範囲外だと知らせる．範囲が空なら，その知らせを消す
+     APP.recEnd        最後の記録の終わり．{time:'時:分:秒' PCの時刻, byHand 利用者が止めたか}．記録中と，まだ記録していないときは null
      APP.clock(t)      補正データの時計の t を，PCの時計の時刻（UTC）の文字にする
      APP.rich(文)      バッククォートの中を等幅にした要素の並び
      APP.folds(文)     「最後に|届いた時刻」のように，折り返してよいところに | を入れた文を，要素の並びにする
@@ -76,7 +77,7 @@ const events = {}, panes = new Map(), settings = { version: 1, port: null, baud:
 const APP = {
   rx: null, t: 0, mon: null, tc: 0, src: null, api: null, poller: null,
   link: { kind: null, name: '', state: 'closed', opens: 0, port: null, baud: null, since: null, error: '', dropped: 0, ended: false },
-  rec: NOREC, corr: CLOSED, sim: false, base: null, set: settings, frozen: false,
+  rec: NOREC, recEnd: null, corr: CLOSED, sim: false, base: null, set: settings, frozen: false,
   corrAt: CLOSED, view: null, diag: [], pick: 'UNIHEADINGA', manualAt: '', corrConfig: null, unsent: () => 0,
 };
 const DAY = 86400e3;
@@ -292,6 +293,12 @@ function toggleLink() {
 function hello() { askedAt = performance.now(); APP.send('VERSIONA'); }
 /* 記録のファイルが始まるたびに，版を聞く．版の行がないと，開いたときに，擬似UM982の記録だと分からない．来るまで，frame() が聞き直す */
 function sign(path) { if (path === logged) return; logged = path; bare = APP.tc; asked = 0; if (serialOpen()) hello(); }
+/* 記録の始まりと終わり．終わったことは，次に始めるまで，ステータスバーに出し続ける．byHandは，利用者が「記録停止」で止めたか．偽なら注意の色にする */
+let halting = false; // 「止める」をPythonに渡して，返事を待っている間
+let finished = []; // 最後に終わった記録のファイル
+let begun = null; // 始めたあと，まだ poll() で記録中と聞いていない記録．{path, at: 始めたときの polls}
+function startRec(path) { APP.recEnd = null; finished = []; begun = path ? { path, at: polls } : null; }
+function endRec(byHand, ...files) { finished.push(...files); APP.recEnd ||= { time: new Date().toTimeString().slice(0, 8), byHand }; }
 const receiving = () => APP.rx.last !== null && APP.t - APP.rx.last < UM.STALE;
 
 function receive(lines, t) {
@@ -316,9 +323,16 @@ function onStatus(p) {
   APP.tc = p.now;
   polls++;
   if (p.rec) {
-    if (APP.rec.on && !p.rec.on && !p.error) APP.say(`保存　${APP.rec.path}`); // 切断などで終わったときも，置き場所を知らせる
-    APP.rec = p.rec;
-    if (p.rec.on) sign(p.rec.path); // 90 MBを超えて分かれた
+    const rec = p.rec.on && finished.includes(p.rec.path) ? NOREC : p.rec; // 止める前に聞いた結果が，止めたあとに届くことがある
+    const was = APP.rec.on ? APP.rec.path : begun && polls > begun.at + 1 ? begun.path : ''; // 始めたあとの1つ目は，始める前に聞いた結果のことがある
+    if (was && !rec.on) {
+      if (!p.error) APP.say(`保存　${was}`); // 切断などで終わったときも，置き場所を知らせる
+      endRec(halting, was);
+      begun = null;
+    }
+    if (rec.on && !APP.rec.on) startRec();
+    APP.rec = rec;
+    if (rec.on) sign(rec.path); // 90 MBを超えて分かれた
   }
   if (p.corr && !corrBusy) { // 頼んでいる間に届くのは，頼む前の状態．前の失敗を，また出さない
     const { state: before, error: had } = APP.corr, kept = p.corr.state === 'closed' && !p.corr.error ? APP.corr.error : p.corr.error;
@@ -480,9 +494,11 @@ const ACTS = {
       if (canSend() && bare !== null && receiving() && performance.now() - askedAt >= 500) hello(); // frame() が聞き直すのは3秒おき．順番を待つと，次の1秒に間に合わない
       await until(() => bare === null || !receiving(), 1000); // 版の行が入る前に終えない
     }
+    halting = !on;
     const r = await call('record', on);
-    if (!on) { stopping = false; if (r.ok) APP.rec = { on: false, path: '', bytes: 0 }; } // 次の poll() を待たない．待つ間に押した「記録」が，また「止める」になる
-    if (!r.ok) APP.say(r.error); else if (on) sign(r.path); else if (r.path) APP.say(`保存　${r.path}`);
+    halting = false;
+    if (!on) { stopping = false; if (r.ok) { endRec(!!r.path, APP.rec.path, r.path); APP.rec = NOREC; } } // 次の poll() を待たない．待つ間に押した「記録」が，また「止める」になる．pathが空なら，止める前に終わっていた
+    if (!r.ok) APP.say(r.error); else if (on) { startRec(r.path); sign(r.path); } else if (r.path) APP.say(`保存　${r.path}`);
   } },
   csv: { label: 'CSVで書き出す', can: () => isLog() || APP.rx.rows.length > 0, run: async () => {
     const name = isLog() && APP.src.name, sim = isFake(fakeText()), rows = name ? await APP.src.rows() : APP.rx.rows;
@@ -543,7 +559,7 @@ const ACTS = {
 
   manual: { label: '使い方', key: 'F1', can: () => has('manual'), run: (at) => { APP.manualAt = at || ''; if (maxed !== 'manual') peek = { back: maxed }; maxed = 'manual'; place(); } },
   hints: { label: 'ヒントを出す', check: () => settings.hints, run: () => { settings.hints = !settings.hints; unhint(); APP.save(); } },
-  about: { label: '版の情報', run: async () => { const r = APP.api ? await call('info') : {}; await dialog('版の情報', `UM982Tool　${r.version || '—'}`, ['閉じる']); } },
+  about: { label: '版の情報', run: async () => { const r = APP.api ? await call('info') : {}; await dialog('版の情報', `UM-center　${r.version || '—'}\nWASA電装班の自作ソフト．u-blox，Unicoreとは関係ありません`, ['閉じる']); } },
   console: { can: () => has('console'), run: () => { show('console'); requestAnimationFrame(() => { const i = document.querySelector('#cmd input'); if (i) i.focus(); }); } },
 };
 const label = (a) => (typeof a.label === 'function' ? a.label() : a.label);
@@ -963,7 +979,8 @@ function drawStatus() {
   const rows = judge(rx, APP.t, link, APP.corr), hit = rows.find((r) => r.st === 'bad') || rows.find((r) => r.st === 'warn');
   set('diag', hit ? hit.note : '', hit ? (hit.st === 'bad' ? 'bad' : 'x') : '');
   set('paused', isLog() ? (link.ended ? '再生終了' : playing() ? '' : '一時停止') : APP.frozen ? '一時停止' : '');
-  set('rec', APP.rec.on ? `記録 ${size(APP.rec.bytes)}` : '');
+  const { rec, recEnd: over } = APP;
+  set('rec', rec.on ? `記録 ${size(rec.bytes)}` : over ? `記録終了 ${over.time}` : '', !rec.on && over && !over.byHand ? 'x' : '');
   if (said && performance.now() - saidAt > 6000) said = '';
   set('say', said);
   if (APP.src && APP.src.kind === 'log') logSim = APP.src.sim; else if (link.kind !== 'log') logSim = false;

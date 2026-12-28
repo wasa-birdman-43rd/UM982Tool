@@ -19,7 +19,7 @@ const EACH = 5000; // ms．1つの押し方の効き目を待つ長さ
 const isBox = (one) => one.class === '#32770';
 const ways = new Set();
 
-const main = async (exe) => (await exe.win('windows')).find((one) => one.title === 'UM982Tool' && !isBox(one));
+const main = async (exe) => (await exe.win('windows')).find((one) => one.title === 'UM-center' && !isBox(one));
 /* その窓が出した，知らせや保存の窓 */
 const from = async (exe, owner) => (await exe.win('windows')).find((one) => isBox(one) && one.owner === owner);
 

@@ -3,6 +3,7 @@
 const A = require('node:assert/strict');
 const fs = require('node:fs');
 const { suite, scene, sleep, UM } = require('./_kit.js');
+const { over } = require('./_record.js');
 
 const OK = ['正常', '正常', '正常', '正常', '正常', '—'];
 const READ = ['VERSIONA', 'MODE', 'CONFIG', 'UNILOGLIST'];
@@ -201,11 +202,14 @@ suite(() => {
     await ui.menu('受信機', '基板に保存'); // 保存してあっても，初期化で消える
     await ui.answer('基板に保存');
     await ui.until('保存', c.said, '基板に保存　OK');
+    await ui.press('F3');
+    await ui.until('記録', async () => (await ui.status()).rec, (s) => /^記録 \d/.test(s));
     await ui.menu('受信機', '初期化');
     await ui.until('確認', ui.asking, UM.danger('FRESET').text);
     await ui.answer('初期化');
     await ui.until('つなぎ直し', port, `${device} 115200`);
     await ui.until('初期化', c.said, '初期化　OK');
+    const ended = await over(ui, false); // つなぎ直すときに，記録は終わる
     A.deepEqual(await c.now(), { ...BASIC, ...Object.fromEntries(KEYS.slice(0, 8).map((key) => [key, '出さない'])) });
     A.equal(await ui.text('#baud'), baud === '自動' ? '自動' : '115200'); // 次につなぐときも，今の速度で
     await ui.until('設定の保存', ui.settings, (x) => x && x.baud === (baud === '自動' ? 'auto' : 115200));
@@ -214,6 +218,7 @@ suite(() => {
     await ui.until('基本の出力', c.said, '基本の出力　OK');
     A.deepEqual(await c.now(), BASIC);
     await ui.until('初期化のあとの診断', ui.states, OK);
+    A.equal(await over(ui, false), ended); // 出し続ける
     A.match((await ui.status()).lines, /エラー [0-3]$/); // 速度が合わない間の，化けた行だけ
     await steady();
   });
@@ -259,7 +264,7 @@ suite(() => {
     const [place] = await ui.until('書き出し', ui.saved, (s) => s.length === 1 && fs.existsSync(s[0]));
     await ui.until('保存した場所', c.said, `保存　${place}`);
     const orders = ['CONFIG SIGNALGROUP 3 6', 'CONFIG HEADING LENGTH 50 2', 'CONFIG HEADING OFFSET 12.5 0', 'MODE ROVER SURVEY', 'GPGGA 0.1', 'GPRMC 1', 'UNLOG GPGST', 'UNIHEADINGA 0.1', 'GPGSV 1', 'GPGSVH 1', 'AGCA 1', 'FREQJAMSTATUSA 1'];
-    A.equal(fs.readFileSync(place, 'utf8'), ['# UM982Tool 設定', ...orders, ''].join('\r\n'));
+    A.equal(fs.readFileSync(place, 'utf8'), ['# UM-center 設定', ...orders, ''].join('\r\n'));
 
     // 別の値にしてから，読み込んで戻す
     await c.fill('HEADING_OFFSET', '-30');

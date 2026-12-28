@@ -82,7 +82,7 @@ function sections() {
 function make() {
   const items = sections(), ITEMS = '画面の項目';
   return `${[
-    '# UM982Toolの使い方',
+    '# UM-centerの使い方',
     '画面の「使い方」（`F1`）と同じ中身．前半は使い方の章，後半は画面の項目の説明．',
     '公開の資料と偽データだけで作り，試したもの．本物のUM982，本物のCOMポート，本物の配信局，Windows 10と11のPCでは，まだ確かめていない．',
     'このファイルは`web/help.js`から作る．ここは直さず，`web/help.js`を直して，`node tools/manual.js`で作り直す．',

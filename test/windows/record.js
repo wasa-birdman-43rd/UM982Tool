@@ -23,7 +23,7 @@ suite(() => {
     const place = await record(exe, async () => {
       await sleep(1000);
       const now = await exe.page.evaluate(() => APP.rec.path), copy = path.join(exe.root, '記録の写し.log');
-      A.equal(path.dirname(now), path.join(exe.documents, 'UM982Tool'));
+      A.equal(path.dirname(now), path.join(exe.documents, 'UM-center'));
       const grown = (least) => exe.until('記録が延びる', async () => fs.readFileSync(now).length, (n) => n > least); // 決まった時間だけ待つと，混んだPCでは，まだ届いていないことがある
       await grown(5000);
       const first = fs.readFileSync(now);

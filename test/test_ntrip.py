@@ -983,7 +983,7 @@ class Commands(Case):
     TEXTS = (
         b'FRESET\r\n',
         b'# memo\r\nCONFIG HEADING LENGTH 100 2\r\nSAVECONFIG\r\n',
-        '# UM982Tool 設定\r\nMODE ROVER SURVEY\r\nUNLOG GPGGA\r\nCONFIG SIGNALGROUP 3 6\r\n'.encode(),
+        '# UM-center 設定\r\nMODE ROVER SURVEY\r\nUNLOG GPGGA\r\nCONFIG SIGNALGROUP 3 6\r\n'.encode(),
         b'{"error":"login failed wasa:himitsu-9713"}\r\nSAVECONFIG\r\n',
     )
 

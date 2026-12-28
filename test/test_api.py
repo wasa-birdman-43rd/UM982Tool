@@ -53,7 +53,7 @@ class ApiCase(unittest.TestCase):
         self.addCleanup(self.link.close)
         self.addCleanup(self.corr.close)
         self.api = Api(self.link, self.corr, Store(self.folder / 'config'), self.window)
-        patch = mock.patch.object(api_module, 'log_folder', lambda: self.folder / 'ドキュメント' / 'UM982Tool')
+        patch = mock.patch.object(api_module, 'log_folder', lambda: self.folder / 'ドキュメント' / 'UM-center')
         patch.start()
         self.addCleanup(patch.stop)
 
@@ -93,7 +93,7 @@ class ConnectedTest(ApiCase):
         self.assertEqual(board.line.recv(100), b'VERSIONA\r\n')
 
         rec = self.api.record(True)
-        self.assertEqual((rec['ok'], Path(rec['path']).parent), (True, self.folder / 'ドキュメント' / 'UM982Tool'))
+        self.assertEqual((rec['ok'], Path(rec['path']).parent), (True, self.folder / 'ドキュメント' / 'UM-center'))
         board.send(f'{GGA}\r\n\xff\xfe\r\n')
         got = self.poll(lambda now: len(now['lines']) == 2)
         self.assertEqual((got['lines'], got['state'], got['rec']['on']), ([GGA, '\xff\xfe'], 'open', True))

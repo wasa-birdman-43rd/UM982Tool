@@ -21,7 +21,7 @@ sys.path[:0] = [str(HERE), str(HERE.parent / 'tools')]
 import version  # noqa: E402
 from check import annotate  # noqa: E402
 
-EXE = 'UM982Tool.exe'
+EXE = 'UM-center.exe'
 # 擬似UM982．名前 → 起動の部分がある番地と，ESPの種類の番号（esptoolの IMAGE_CHIP_ID）
 ESP = {'fake_um982-esp32.bin': (0x1000, 0), 'fake_um982-esp32s3.bin': (0x0, 9)}
 FILES = [EXE, *ESP]
@@ -162,7 +162,7 @@ def draft(folder):
             '--repo', os.environ['GITHUB_REPOSITORY'],
             '--draft', *(['--prerelease'] if version.is_rc(number) else []),
             '--target', os.environ['GITHUB_SHA'],
-            '--title', f'UM982Tool {tag}',
+            '--title', f'UM-center {tag}',
             '--notes-file', folder / NOTES,
         ).strip()  # fmt: skip
     except SystemExit as error:

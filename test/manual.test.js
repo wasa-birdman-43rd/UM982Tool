@@ -78,10 +78,10 @@ test('はじめに，作り方と，確かめていないことと，目次が�
 
 test('目次：全部の見出しに1つずつ，順に並び，どのリンクもたどれる', () => {
   /* 番号の付き方：小文字にし，記号を除く．答えは先に決めておく */
-  const slug = (s) => s.toLowerCase().replace(/[，：]/g, '');
-  A.deepEqual(['記録，再生，CSV', '2点の差：差の表', 'RTCM'].map(slug), ['記録再生csv', '2点の差差の表', 'rtcm']);
+  const slug = (s) => s.toLowerCase().replace(/[，：]/g, ''); // 「-」は残る
+  A.deepEqual(['記録，再生，CSV', '2点の差：差の表', 'RTCM', 'UM-centerの使い方'].map(slug), ['記録再生csv', '2点の差差の表', 'rtcm', 'um-centerの使い方']);
   const heads = ALL.map((s) => s.title), ids = heads.map(slug);
-  for (const s of heads) A.match(s, /^[\p{L}\p{N}，：]+$/u, s); // ほかの記号を使うなら，上の番号の付き方も直す
+  for (const s of heads) A.match(s, /^[\p{L}\p{N}，：-]+$/u, s); // ほかの記号を使うなら，上の番号の付き方も直す
   A.equal(new Set(ids).size, ids.length, `見出しの番号の重なり ${ids.filter((x, i) => ids.indexOf(x) !== i)}`);
   const links = (list) => list.flatMap((s) => [...s.matchAll(/\[([^\]]*)\]\(([^)]*)\)/g)].map((m) => m.slice(1))), from = LINES.indexOf('## 目次') + 1, to = LINES.findIndex((s, i) => i > from && s[0] === '#');
   A.deepEqual(links(LINES.slice(from, to)).map((x) => x[1]), ids.slice(2).map((x) => `#${x}`));

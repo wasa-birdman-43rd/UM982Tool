@@ -62,7 +62,7 @@ class StoreCase(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.folder = Path(folder.name) / '鳥人間 電装班' / 'UM982Tool'
+        self.folder = Path(folder.name) / '鳥人間 電装班' / 'UM-center'
         self.file = self.folder / 'settings.json'
 
     def patch(self, target, name, *value, **options):
@@ -82,23 +82,23 @@ class FolderTest(StoreCase):
     def test_config_folder(self):
         self.windows()
         with mock.patch.dict(os.environ, {'APPDATA': '/Users/昌樹/AppData/Roaming'}):
-            self.assertEqual(store.config_folder(), Path('/Users/昌樹/AppData/Roaming/UM982Tool'))
+            self.assertEqual(store.config_folder(), Path('/Users/昌樹/AppData/Roaming/UM-center'))
         with mock.patch.dict(os.environ), mock.patch.object(Path, 'home', return_value=Path('/Users/昌樹')):
             os.environ.pop('APPDATA', None)
-            self.assertEqual(store.config_folder(), Path('/Users/昌樹/AppData/Roaming/UM982Tool'))
+            self.assertEqual(store.config_folder(), Path('/Users/昌樹/AppData/Roaming/UM-center'))
 
     def test_config_folder_elsewhere(self):
         self.patch(sys, 'platform', 'linux')
         self.patch(Path, 'home', return_value=Path('/home/wasa'))
-        self.assertEqual(store.config_folder(), Path('/home/wasa/.config/UM982Tool'))
-        self.assertEqual(store.log_folder(), Path('/home/wasa/Documents/UM982Tool'))
+        self.assertEqual(store.config_folder(), Path('/home/wasa/.config/UM-center'))
+        self.assertEqual(store.log_folder(), Path('/home/wasa/Documents/UM-center'))
 
     def test_moved_documents(self):
         """「ドキュメント」をOneDriveへ移したPC．"""
         moved = r'C:\Users\昌樹\OneDrive - 早稲田\ドキュメント'
         fake = self.windows(moved)
         self.assertEqual(store.documents_folder(), Path(moved))
-        self.assertEqual(store.log_folder(), Path(moved) / 'UM982Tool')
+        self.assertEqual(store.log_folder(), Path(moved) / 'UM-center')
         # {FDD39AD0-238F-46AF-ADB4-6C85480369C7} は，前の3つの組だけが逆順に並ぶ
         self.assertEqual(fake.number, bytes.fromhex('D09AD3FD 8F23 AF46 ADB4 6C85480369C7'))
         self.assertEqual(fake.asked[:2], ['shell32', 'ole32'])
@@ -115,8 +115,8 @@ class FolderTest(StoreCase):
     def test_no_home(self):
         self.patch(sys, 'platform', 'linux')
         self.patch(Path, 'home', side_effect=RuntimeError)
-        self.assertEqual(store.config_folder().name, 'UM982Tool')
-        self.assertEqual(store.log_folder().name, 'UM982Tool')
+        self.assertEqual(store.config_folder().name, 'UM-center')
+        self.assertEqual(store.log_folder().name, 'UM-center')
 
 
 class LoadTest(StoreCase):
@@ -138,7 +138,7 @@ class LoadTest(StoreCase):
                 self.assertEqual(Store(self.folder).load(), {'version': 1})
 
     def test_refused_once(self):
-        """Windowsで，もう1つのUM982Toolが置き換えている最中．"""
+        """Windowsで，もう1つのUM-centerが置き換えている最中．"""
         self.write(b'{"baud": 9600}')
         self.patch(store, 'PAUSE', 0.001)
         self.patch(Path, 'read_bytes', side_effect=[PermissionError(errno.EACCES, SECRET), b'{"baud": 9600}'])

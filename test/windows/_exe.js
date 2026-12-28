@@ -1,4 +1,4 @@
-/* Windowsの試験の台．本物のexe（dist/UM982Tool.exe）を起動し，その画面を外から動かす．
+/* Windowsの試験の台．本物のexe（dist/UM-center.exe）を起動し，その画面を外から動かす．
 
    const { suite, scene } = require('./_exe.js');
    suite(() => {
@@ -9,8 +9,8 @@
      });
    });
 
-   動かし方    python test/windows/run.py dist/UM982Tool.exe          全部．Actionsでは注釈に出す
-               python test/windows/run.py dist/UM982Tool.exe connect  test/windows/connect.js だけ
+   動かし方    python test/windows/run.py dist/UM-center.exe          全部．Actionsでは注釈に出す
+               python test/windows/run.py dist/UM-center.exe connect  test/windows/connect.js だけ
    ほかと同時に動かすと値が変わる場面（時間，メモリ，キーと一番前の窓）は，名前の終わりを .alone.js にする．ほかが終わってから，1つずつ動く．
    場面は180秒まで．長いものは scene の設定に limit:ミリ秒 を足す．画面の大きさをそろえて見るときは size:[幅, 高さ]（CDPの上書き．窓の大きさは変わらない）．
 
@@ -18,7 +18,7 @@
    1. 場面ごとに，日本語と空白の入ったフォルダ（exe.root）を作る
    2. _rig.py を1つ起動する．擬似UM982，配信局，Win32の操作はこの中
    3. 次の環境変数で，exeを起動する
-        UM982TOOL_DEBUG_PORT  空いている番号．画面を外から動かす口（CDP）が，127.0.0.1のその番号に開く
+        UM_CENTER_DEBUG_PORT  空いている番号．画面を外から動かす口（CDP）が，127.0.0.1のその番号に開く
         APPDATA               exe.appdata（設定の置き場所）
         TEMP，TMP             exe.temp（_MEI* と，WebView2の一時フォルダができる）
         PYTHON で始まるもの   消す
@@ -28,8 +28,8 @@
         ・口を開いているのが，起動したexeの子孫か
         ・ページの場所が，そのexeが exe.temp に展開した web/index.html か
         ・画面の隅に塗った色が，そのexeの窓の画素に出るか（決まっていない色で2回）
-   環境変数 UM982TOOL_EXE に命令を入れると，dist/UM982Tool.exe の代わりにそれを起動する．手元のLinuxで，台だけを確かめるため
-        UM982TOOL_EXE="python app/main.py" python test/windows/run.py     （PyQt6とXvfbが要る．窓の操作は使えない）
+   環境変数 UM_CENTER_EXE に命令を入れると，dist/UM-center.exe の代わりにそれを起動する．手元のLinuxで，台だけを確かめるため
+        UM_CENTER_EXE="python app/main.py" python test/windows/run.py     （PyQt6とXvfbが要る．窓の操作は使えない）
 
    ==== 後始末 ====
    場面が終わると，×と同じ操作で閉じ，終わるまで15秒待つ．終わらなければ，その場面は失敗にして，強制終了する．
@@ -47,7 +47,7 @@
      exe.pid          起動したプロセス（exeは，自分を展開してから，本体をもう1つ起動する）
      exe.pids()       それと子孫のうち，今動いているもの．WebView2も入る．閉じたあとに呼べば，残ったもの
      exe.memory()     その全部の，自分だけが使っている量（プライベート バイト）の合計[バイト]．共有の分を二重に数えない
-     exe.root  exe.appdata  exe.temp  exe.documents  exe.logs（ドキュメント\UM982Tool）
+     exe.root  exe.appdata  exe.temp  exe.documents  exe.logs（ドキュメント\UM-center）
      exe.win(名前, …)  _win.py の関数．processes() commands()（起動の命令） windows(every) children(hwnd) front() minimize() restore() maximize() activate() close()
                       press('Ctrl+L') write('文字') click(x,y) pixel(x,y) picture(場所, screen)．hwndを省くと，ツールの窓
                       stop(pid) 1つだけ強制終了  end_task() タスクの終了と同じ合図．保存と開く窓は _dialog.js，閉じたあとに残るものは _after.js
@@ -94,7 +94,7 @@ const quiet = async (job) => { try { return await Promise.race([job(), later(500
 
 /* 起動する命令 [プログラム, …引数] */
 function command() {
-  const text = process.env.UM982TOOL_EXE || path.join(ROOT, 'dist/UM982Tool.exe');
+  const text = process.env.UM_CENTER_EXE || path.join(ROOT, 'dist/UM-center.exe');
   if (fs.existsSync(text)) return [path.resolve(text)];
   return text.split(/\s+/).map((part) => (/[\\/]/.test(part) && fs.existsSync(part) ? path.resolve(part) : part));
 }
@@ -126,7 +126,7 @@ class Exe extends Ui {
     try {
       await this.partner(path.join(__dirname, '_rig.py'), WINDOWS ? {} : { HOME: this.root });
       this.documents = this.ready.documents;
-      this.logs = path.join(this.documents, 'UM982Tool');
+      this.logs = path.join(this.documents, 'UM-center');
       await this.start();
     } catch (e) { explain(e, await this.brief()); throw e; }
   }
@@ -140,7 +140,7 @@ class Exe extends Ui {
     this.output = '';
     this.app = spawn(program, rest, {
       cwd: this.root,
-      env: environment({ UM982TOOL_DEBUG_PORT: String(this.port), ...(WINDOWS ? { APPDATA: this.appdata, TEMP: this.temp, TMP: this.temp } : { HOME: this.root, TMPDIR: this.temp }) }),
+      env: environment({ UM_CENTER_DEBUG_PORT: String(this.port), ...(WINDOWS ? { APPDATA: this.appdata, TEMP: this.temp, TMP: this.temp } : { HOME: this.root, TMPDIR: this.temp }) }),
       stdio: ['ignore', ...(WINDOWS ? ['ignore', 'ignore'] : ['pipe', 'pipe'])],
     });
     this.over = new Promise((done) => {
@@ -274,7 +274,7 @@ class Exe extends Ui {
   win(name, ...args) { return this.ask('win', name, ...args); }
   async pids() { return (await this.win('processes')).map((p) => p.pid); }
   async memory() { return (await this.win('processes')).reduce((sum, p) => sum + p.private, 0); }
-  get settingsFile() { return WINDOWS ? path.join(this.appdata, 'UM982Tool/settings.json') : super.settingsFile; }
+  get settingsFile() { return WINDOWS ? path.join(this.appdata, 'UM-center/settings.json') : super.settingsFile; }
   settings() { try { return super.settings(); } catch { return null; } } // exeが置き換えている途中は，読めないことがある
   note(title, value) {
     const line = JSON.stringify({ file: FILE, title, value: typeof value === 'string' ? value : inspect(value, { breakLength: Infinity, depth: 6 }) });

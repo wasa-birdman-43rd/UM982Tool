@@ -12,9 +12,9 @@ import time
 import uuid
 from pathlib import Path
 
-NAME = 'UM982Tool'
+NAME = 'UM-center'
 DOCUMENTS = '{FDD39AD0-238F-46AF-ADB4-6C85480369C7}'  # Windowsの「ドキュメント」の番号（FOLDERID_Documents）
-TRIES, PAUSE = 40, 0.025  # 合わせて1秒．Windowsでは，もう1つのUM982Toolやウイルス対策が読んでいる間，置き換えも読み取りも断られる
+TRIES, PAUSE = 40, 0.025  # 合わせて1秒．Windowsでは，もう1つのUM-centerやウイルス対策が読んでいる間，置き換えも読み取りも断られる
 
 
 # ---- 場所 ----
@@ -55,7 +55,7 @@ def documents_folder():
 
 
 def config_folder():
-    """設定の置き場所．Windowsは %APPDATA%\\UM982Tool，ほかは ~/.config/UM982Tool"""
+    """設定の置き場所．Windowsは %APPDATA%\\UM-center，ほかは ~/.config/UM-center"""
     if sys.platform == 'win32':
         roaming = os.environ.get('APPDATA')
         return (Path(roaming) if roaming else _home() / 'AppData' / 'Roaming') / NAME
@@ -63,7 +63,7 @@ def config_folder():
 
 
 def log_folder():
-    """記録の置き場所．ドキュメント\\UM982Tool"""
+    """記録の置き場所．ドキュメント\\UM-center"""
     return documents_folder() / NAME
 
 
@@ -162,7 +162,7 @@ def _parse(data):
 
 
 class Store:
-    """設定のファイル．どの関数も例外を出さず，別々のスレッドや，2つ起動したUM982Toolから同時に使ってよい．"""
+    """設定のファイル．どの関数も例外を出さず，別々のスレッドや，2つ起動したUM-centerから同時に使ってよい．"""
 
     def __init__(self, folder=None):
         self._folder = Path(folder) if folder else config_folder()
@@ -191,7 +191,7 @@ class Store:
             try:
                 _patient(lambda: os.replace(self._file, self._folder / 'settings.broken.json'))
             except OSError:
-                pass  # もう1つのUM982Toolが先に移した
+                pass  # もう1つのUM-centerが先に移した
             return {'error': '前回の設定を読めません．壊れたファイル'}
 
     def _now(self):
@@ -206,7 +206,7 @@ class Store:
         """設定を書く．パスワードの欄は，どの深さにあっても落とす．{ok, error}
 
         beforeは，この画面が前に読んだか書いた設定．渡すと，そこから変わった欄だけを，今のファイルに重ねる．
-        2つ起動していて，もう1つのUM982Toolがあとから変えた設定を，消さないため．
+        2つ起動していて，もう1つのUM-centerがあとから変えた設定を，消さないため．
         """
         try:
             if not isinstance(settings, dict):

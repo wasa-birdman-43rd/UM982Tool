@@ -21,7 +21,7 @@ from test.needs import ABSENT, WINDOWS  # noqa: E402
 class RunTest(unittest.TestCase):
     def test_tidy_removes_only_what_the_test_made(self):
         with tempfile.TemporaryDirectory() as name:
-            logs = Path(name) / 'UM982Tool'
+            logs = Path(name) / 'UM-center'
             self.assertEqual(run.tidy(logs, run.listing(logs), logs.is_dir()), [])  # 記録のフォルダがまだない
             logs.mkdir()
             (logs / 'um982_old.log').write_text('前からあった')

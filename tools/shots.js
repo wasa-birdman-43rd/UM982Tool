@@ -161,7 +161,7 @@ const STATES = {
     await connect(ui);
     await ui.press('F3');
     await run(ui, 62);
-    await hold(ui, async () => [(await ui.status()).rec !== '', ...await ui.states()], [true, ...OK, '—']);
+    await hold(ui, async () => [/^記録 \d/.test((await ui.status()).rec), ...await ui.states()], [true, ...OK, '—']);
   } },
   log: { reach: async (ui) => { // 記録したものを，そのまま再生する
     await connect(ui);

@@ -25,7 +25,7 @@ class StoreTest(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.folder = Path(folder.name) / '電装班' / 'UM982Tool'  # まだないフォルダ
+        self.folder = Path(folder.name) / '電装班' / 'UM-center'  # まだないフォルダ
         self.file = self.folder / 'settings.json'
 
     def test_nothing_saved(self):

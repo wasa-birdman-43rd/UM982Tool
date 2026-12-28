@@ -4,7 +4,7 @@ const A = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { suite, scene, sleep, UM } = require('./_kit.js');
-const { record, count, rowsOf, pace, HEAD, expected, parse, clock, agree } = require('./_record.js');
+const { over, record, count, rowsOf, pace, HEAD, expected, parse, clock, agree } = require('./_record.js');
 
 const OK = ['正常', '正常', '正常', '正常', '正常', '—'], WEAK = ['正常', '正常', '正常', '注意', '注意', '—'], NONE = ['—', '—', '—', '—', '—', '—'];
 const PLAY = '再生　擬似UM982';
@@ -193,9 +193,11 @@ suite(() => {
     await ui.press('F2'); // 止めずに切っても，ファイルは残り，置き場所が分かる
     const cut = await ui.until('切断したときの知らせ', says(ui), (s) => s.startsWith('保存　'));
     A.ok(fs.statSync(cut.slice(3)).size > 0);
+    const ended = await over(ui, false);
     await sleep(1000); // 次の記録と，名前の時刻を分ける
     await ui.connect();
     await ui.until('診断', ui.states, OK);
+    A.equal(await over(ui, false), ended); // つなぎ直しても残る．次の記録で消えるのは，record() の中で見る
     let half;
     const place = await record(ui, async () => {
       await sleep(1500);

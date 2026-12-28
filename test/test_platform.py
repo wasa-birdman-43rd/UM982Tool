@@ -81,7 +81,7 @@ class FolderTest(Case):
     def files(self, folder):
         """folderの下で，記録，保存，開く，設定，補正データのファイルを一通り．中身は1バイトも変わらない．"""
         folder.mkdir(parents=True, exist_ok=True)
-        self.logs = folder / 'UM982Tool'
+        self.logs = folder / 'UM-center'
         board = self.connect()
         started = self.api.record(True)
         self.assertEqual((started['ok'], started['error']), (True, ''))

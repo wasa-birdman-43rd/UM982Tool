@@ -270,7 +270,7 @@ class _Source:
         extra = f'Ntrip-GGA: {position.decode("ascii")}\r\n' if position else ''
         return (
             f'GET /{path} HTTP/1.1\r\nHost: {self.place}\r\nNtrip-Version: Ntrip/2.0\r\n'
-            f'User-Agent: NTRIP UM982Tool/{__version__}\r\n{self._auth}{extra}Connection: close\r\n\r\n'
+            f'User-Agent: NTRIP UM-center/{__version__}\r\n{self._auth}{extra}Connection: close\r\n\r\n'
         ).encode()
 
 

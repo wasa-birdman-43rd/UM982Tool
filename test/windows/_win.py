@@ -14,7 +14,7 @@ import time
 import zlib
 from pathlib import Path
 
-TITLE = 'UM982Tool'
+TITLE = 'UM-center'
 ANSWER = 5000  # ms．入力欄の文字の読み書きで，相手の窓の返事を待つ長さ．返事が要るのは，ほかに children() の title と，answer()
 
 

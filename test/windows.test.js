@@ -17,15 +17,15 @@ function fake(answers) {
   exe.dismiss = async () => { asked.push('片付け'); };
   return { exe, asked };
 }
-const processes = () => [{ pid: 4321, name: 'UM982Tool.exe' }, { pid: 4322, name: 'msedgewebview2.exe' }];
+const processes = () => [{ pid: 4321, name: 'UM-center.exe' }, { pid: 4322, name: 'msedgewebview2.exe' }];
 const windows = () => [{ hwnd: 1, title: '別の題', class: 'Form', rect: [0, 0, 10, 10], hung: true }];
 
 it('閉じるところで失敗したら，残りを止める前の様子が，失敗の文に入る', async () => {
   const { exe, asked } = fake({ processes, windows });
-  exe.quit = async () => { throw new Error('UM982Toolの窓がない'); };
+  exe.quit = async () => { throw new Error('UM-centerの窓がない'); };
   await A.rejects(exe.close(), (e) => {
     for (const text of [e.message, e.stack]) { // 注釈に出るのは stack の方
-      A.match(text, /^(?:Error: )?UM982Toolの窓がない\nexe：動いている pid 4321\nプロセス：\[ \[ 4321, 'UM982Tool\.exe' \], \[ 4322, 'msedgewebview2\.exe' \] \]\n窓：\[ \[ '別の題', 'Form', '0,0,10,10', '応答なし' \] \]/);
+      A.match(text, /^(?:Error: )?UM-centerの窓がない\nexe：動いている pid 4321\nプロセス：\[ \[ 4321, 'UM-center\.exe' \], \[ 4322, 'msedgewebview2\.exe' \] \]\n窓：\[ \[ '別の題', 'Form', '0,0,10,10', '応答なし' \] \]/);
     }
     return true;
   });

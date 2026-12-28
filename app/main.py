@@ -1,10 +1,10 @@
-"""UM982Toolの起動．窓を1つ開き，web/ のページを表示する．
+"""UM-centerの起動．窓を1つ開き，web/ のページを表示する．
 
     python -m app.main                          通常の起動
     python -m app.main --selftest [出力.json]   窓と，画面とPythonの往復だけを確かめて終わる
 
 --selftest の終了コード：0 = 成功，1 = 失敗，3 = 時間切れ
-環境変数 UM982TOOL_DEBUG_PORT に番号を入れて起動したときだけ，画面を外から動かす口を，このPCの中に開く（試験用）．
+環境変数 UM_CENTER_DEBUG_PORT に番号を入れて起動したときだけ，画面を外から動かす口を，このPCの中に開く（試験用）．
 """
 
 import argparse
@@ -32,13 +32,13 @@ from app.link import Link
 from app.ntrip import Corr
 from app.store import Store, documents_folder, log_folder
 
-TITLE = 'UM982Tool'
+TITLE = 'UM-center'
 SIZE = (1440, 860)
 MIN_SIZE = (1024, 600)
 LOAD_LIMIT = 30  # 秒．画面が出るのを待つ
 SELFTEST_LIMIT = 60  # 秒
 
-DEBUG_PORT = 'UM982TOOL_DEBUG_PORT'
+DEBUG_PORT = 'UM_CENTER_DEBUG_PORT'
 # 最小化したときと，ほかの窓に隠れたときも，画面のタイマーを間引かせない（ふつうは1秒に1回，5分後は1分に1回になる）．
 # --disable-features は1つにまとめる．2つ書くと，片方だけが効くことがある．ElasticOverscroll は，pywebviewが切っているもの．
 BROWSER = (

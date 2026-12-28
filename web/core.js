@@ -261,7 +261,7 @@ const sane = (key, v) => {
   const s = BY_KEY[key];
   return s.type === 'number' ? v === 0 || (v >= s.min && v <= s.max) : s.type === 'read' ? v >= 9600 && v <= 921600 : true;
 };
-const FILE_HEAD = '# UM982Tool 設定';
+const FILE_HEAD = '# UM-center 設定';
 function exportConfig(v) {
   return [FILE_HEAD, ...commands({}, v).list].join('\r\n') + '\r\n';
 }

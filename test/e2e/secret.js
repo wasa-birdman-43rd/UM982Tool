@@ -4,6 +4,7 @@ const A = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { suite, scene, sleep } = require('./_kit.js');
+const { over } = require('./_record.js');
 const { line, fill, to, stages, flow, reason, reasons } = require('./_corr.js');
 
 const CORE = 'Zq7Himitsu9kXw', PASSWORD = `${CORE}&"<あ`, USER = 'wasa';
@@ -63,7 +64,7 @@ suite(() => {
     await ui.menu('ファイル', 'CSVで書き出す');
     await ui.until('書き出し', async () => (await ui.saved()).filter((f) => fs.existsSync(f)).length, 2);
     await ui.press('F3');
-    await ui.until('記録の終わり', async () => (await ui.status()).rec, '');
+    await over(ui);
 
     // 切れる，つなげない，認証の失敗，マウントポイントなし
     const why = await reasons(ui), refused = `127.0.0.1:${c.port}に接続できません．ポート番号，配信局の停止`;

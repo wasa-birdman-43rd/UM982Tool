@@ -19,7 +19,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / 'packaging')]
 import version  # noqa: E402
 
 COMMIT = '0123456789abcdef0123456789abcdef01234567'
-FILES = ['UM982Tool.exe', 'fake_um982-esp32.bin', 'fake_um982-esp32s3.bin']
+FILES = ['UM-center.exe', 'fake_um982-esp32.bin', 'fake_um982-esp32s3.bin']
 URL = 'https://github.example/o/r/releases/tag/untagged-1'
 FAKE_GH = f'''
 import hashlib, json, os, sys
@@ -139,7 +139,7 @@ class VersionTest(Copy):
         code = "from app.api import Api; from app.main import main; print(Api(None, None, None).info()); main(['--version'])"
         env = {**self.env, 'PATH': os.environ.get('PATH', '')}
         out = subprocess.run([sys.executable, '-c', code], cwd=self.root, env=env, capture_output=True, text=True, encoding='utf-8', timeout=60)
-        self.assertEqual(out.stdout, "{'version': '2.3.4-rc.5'}\nUM982Tool 2.3.4-rc.5\n", out.stderr)
+        self.assertEqual(out.stdout, "{'version': '2.3.4-rc.5'}\nUM-center 2.3.4-rc.5\n", out.stderr)
         self.assertIn("'2.3.4-rc.5'", version.windows_info(self.number()))
 
     def test_repository_number(self):
@@ -160,7 +160,7 @@ class VersionTest(Copy):
             fixed, (language, strings), translation = eval(version.windows_info(number), names)
             self.assertEqual(fixed, {'filevers': numbers, 'prodvers': numbers, 'flags': flags})
             self.assertEqual((language, translation), ('041104B0', ('Translation', [0x0411, 0x04B0])))
-            self.assertEqual((strings['FileVersion'], strings['ProductVersion'], strings['OriginalFilename']), (number, number, 'UM982Tool.exe'))
+            self.assertEqual((strings['FileVersion'], strings['ProductVersion'], strings['OriginalFilename']), (number, number, 'UM-center.exe'))
 
     def test_exe_version(self):
         self.assertEqual(version.exe_version(exe('1.0.0-rc.1')), '1.0.0-rc.1')
@@ -220,11 +220,11 @@ class PackTest(Parts):
     def test_wrong_parts(self):
         app_only = b'\xe9' + bytes(300_000)
         cases = (
-            ('UM982Tool.exe：ない', {'exe': None}),
+            ('UM-center.exe：ない', {'exe': None}),
             ('fake_um982-esp32.bin：ない', {'esp32': None}),
             ('fake_um982-esp32s3.bin：ない', {'esp32s3': None}),
-            ('UM982Tool.exe：版の情報が9.9.9', {'exe': exe('9.9.9')}),
-            ('UM982Tool.exe：版の情報がNone', {'exe': b'MZ' + bytes(500)}),
+            ('UM-center.exe：版の情報が9.9.9', {'exe': exe('9.9.9')}),
+            ('UM-center.exe：版の情報がNone', {'exe': b'MZ' + bytes(500)}),
             ('fake_um982-esp32.bin：起動の部分が', {'esp32': ESP32S3}),
             ('fake_um982-esp32s3.bin：起動の部分が', {'esp32s3': ESP32}),
             ('fake_um982-esp32.bin：大きさが300001バイト', {'esp32': app_only}),
@@ -257,6 +257,11 @@ class PackTest(Parts):
         """「変更点」は，書き換え忘れても，うそにならない1行だけ"""
         text = (ROOT / 'packaging/release.md').read_text(encoding='utf-8')
         self.assertRegex(text.split('## 変更点\n')[1].split('\n## ')[0], r'^\n（ここに，.*と書く）\n$')
+
+    def test_who_made_it(self):
+        """作った所と，関係のない会社を，変更点より前に書く"""
+        text = (ROOT / 'packaging/release.md').read_text(encoding='utf-8')
+        self.assertIn('\nWASA電装班の自作ソフト．u-blox，Unicoreとは関係ありません．\n', text.split('## 変更点')[0])
 
     def test_links_in_the_notes(self):
         """説明から開く見出しが，本当にあること"""
@@ -356,7 +361,7 @@ class GitHubTest(Parts):
                 self.assertEqual(
                     args,
                     ['release', 'create', tag, *files, '--repo', 'o/r', '--draft', *rc, '--target', COMMIT]
-                    + ['--title', f'UM982Tool {tag}', '--notes-file', notes],
+                    + ['--title', f'UM-center {tag}', '--notes-file', notes],
                 )
                 listed = dict(line.split('  ')[::-1] for line in (self.folder / 'SHA256SUMS.txt').read_text().splitlines())
                 self.assertEqual({Path(name).name: value for name, value in seen.items() if name not in files[3:] + [notes]}, listed)
@@ -383,7 +388,7 @@ class GitHubTest(Parts):
             path.write_bytes(path.read_bytes().replace(COMMIT.encode(), b'f' * 40))
 
         cases = (
-            ('UM982Tool.exe：SHA-256がSHA256SUMS.txtと違う', lambda: (self.folder / FILES[0]).write_bytes(exe('1.0.0-rc.1') + b'x')),
+            ('UM-center.exe：SHA-256がSHA256SUMS.txtと違う', lambda: (self.folder / FILES[0]).write_bytes(exe('1.0.0-rc.1') + b'x')),
             ('SHA256SUMS.txt：まとめた仕事の控え（', both),
             ('fake_um982-esp32s3.bin：ない', (self.folder / FILES[2]).unlink),
             ('SHA256SUMS.txt：ない', (self.folder / 'SHA256SUMS.txt').unlink),

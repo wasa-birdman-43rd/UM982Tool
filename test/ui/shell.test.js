@@ -178,7 +178,7 @@ test('コンソールに直接打った危険な命令は，確認を出さず�
 test('版の情報と，画面の中の例外', async () => {
   await p.locator('#menu span').nth(6).click();
   await p.click('.pop >> text=版の情報');
-  A.equal(await p.locator('#ask p').textContent(), 'UM982Tool　—');
+  A.equal(await p.locator('#ask p').textContent(), 'UM-center　—\nWASA電装班の自作ソフト．u-blox，Unicoreとは関係ありません');
   await p.keyboard.press('Enter');
   A.equal(await p.locator('#ask').count(), 0);
   A.deepEqual(ui.errors, []);

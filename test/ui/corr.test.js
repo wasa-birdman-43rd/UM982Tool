@@ -340,7 +340,7 @@ test('2台目のシリアルとファイル：渡す設定', async () => {
   await press('browse');
   A.equal(await line('path').locator('input').first().inputValue(), 'C:/log/base.rtcm3');
   // 長い場所は，終わりのファイル名が見える
-  await ev(() => { document.querySelector('#p-corr [data-help="corr.path"] input').value = 'C:/Users/wasa/Documents/UM982Tool/2026/base.rtcm3'; });
+  await ev(() => { document.querySelector('#p-corr [data-help="corr.path"] input').value = 'C:/Users/wasa/Documents/UM-center/2026/base.rtcm3'; });
   await drawn();
   A.ok(await line('path').locator('input').first().evaluate((n) => n.scrollWidth > n.clientWidth && n.scrollLeft >= n.scrollWidth - n.clientWidth - 1));
   await line('rate').locator('input').fill('0');

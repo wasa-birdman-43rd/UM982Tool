@@ -40,7 +40,7 @@ function scan(...folders) {
 suite(() => {
   scene('つなぐ，記録，設定の保存，閉じる，強制終了', async (exe) => {
     const caster = await exe.caster({ version: 2, user: USER, password: PASSWORD }), board = await exe.board({ first: [...exe.BASIC, 'CONFIG HEADING LENGTH 50 2'] });
-    const here = path.join(exe.root, '保存した設定'), look = () => scan(exe.root, exe.logs), beside = `${process.env.UM982TOOL_EXE}.WebView2`; // besideは，一時フォルダを使えなかったWebView2が使う場所
+    const here = path.join(exe.root, '保存した設定'), look = () => scan(exe.root, exe.logs), beside = `${process.env.UM_CENTER_EXE}.WebView2`; // besideは，一時フォルダを使えなかったWebView2が使う場所
     fs.mkdirSync(here);
     const short = (scanned) => ({ ファイル: scanned.files, MB: scanned.MB, 読めない: scanned.unread.map(([at, code]) => `${code} ${path.relative(exe.root, at)}`) });
     const none = (what, scanned) => { exe.note(what, short(scanned)); A.deepEqual(scanned.found, [], `${what}に，パスワードがある`); A.equal(fs.existsSync(beside), false, beside); return scanned; };

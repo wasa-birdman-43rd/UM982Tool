@@ -154,7 +154,7 @@ class WindowTest(MainCase):
         self.assertEqual(self.run_main(gui), 0)
         window = gui.window
         self.assertEqual(self.given.call_args.args, ('edgechromium',))  # PYWEBVIEW_GUI で別のものにさせない
-        self.assertEqual((window.title, window.initial_width, window.initial_height), ('UM982Tool', 1440, 860))
+        self.assertEqual((window.title, window.initial_width, window.initial_height), ('UM-center', 1440, 860))
         self.assertEqual((window.min_size, window.maximized, window.initial_x), ((1024, 600), False, None))
         self.assertTrue(window.resizable and window.text_select)
         page = urlsplit(window.real_url)
@@ -290,7 +290,7 @@ class DialogTest(MainCase):
         self.assertEqual(set(main.OPEN_TYPES), {'log', 'config', 'rtcm'})
 
     def test_dialogs(self):
-        logs = self.folder / 'Documents' / 'UM982Tool'
+        logs = self.folder / 'Documents' / 'UM-center'
         other = self.folder / '電装班'
         other.mkdir()
 
@@ -436,7 +436,7 @@ class PasswordTest(MainCase):
                 call(window, 'poll')
                 if config in (good, bad, mixed):  # 画面が保存する形．番号の欄には，数しか入らない
                     call(window, 'save', {'corr': config})
-                    saved.append((self.folder / '.config' / 'UM982Tool' / 'settings.json').read_text(encoding='utf-8'))
+                    saved.append((self.folder / '.config' / 'UM-center' / 'settings.json').read_text(encoding='utf-8'))
             call(window, 'corr_open')  # 引数が足りない
             call(window, 'corr_open', good, good)  # 多い
             with mock.patch.object(window._js_api._corr, 'open', side_effect=RuntimeError(SECRET)):
@@ -594,7 +594,7 @@ class ProcessTest(unittest.TestCase):
         self.assertLess(self.ended(process), 2)
         thread.join(5)
         self.assertFalse(live)  # 相手から見て，接続が切れている
-        (log,) = (self.folder / 'Documents' / 'UM982Tool').iterdir()
+        (log,) = (self.folder / 'Documents' / 'UM-center').iterdir()
         kept = log.read_bytes()
         self.assertGreaterEqual(len(kept), 100000)
         self.assertEqual(kept, data[: len(kept)])
@@ -610,7 +610,7 @@ class ProcessTest(unittest.TestCase):
             board.send(GGA + '\r\n')
             time.sleep(0.02)
         self.assertTrue(2.5 < self.ended(process) < 4)
-        (log,) = (self.folder / 'Documents' / 'UM982Tool').iterdir()
+        (log,) = (self.folder / 'Documents' / 'UM-center').iterdir()
         kept = log.read_bytes()
         self.assertTrue(kept)
         self.assertEqual(kept, ((GGA + '\r\n') * 20).encode()[: len(kept)])

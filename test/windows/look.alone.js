@@ -24,7 +24,7 @@ function hands(exe) {
 async function front(exe) {
   if (!WINDOWS) return;
   await exe.win('activate');
-  await exe.until('一番前に出る', async () => (await exe.win('front') || {}).title, 'UM982Tool');
+  await exe.until('一番前に出る', async () => (await exe.win('front') || {}).title, 'UM-center');
   await exe.focus(false);
 }
 

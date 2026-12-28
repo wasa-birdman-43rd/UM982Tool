@@ -4,7 +4,7 @@ const A = require('node:assert/strict');
 const path = require('node:path');
 const { suite, scene, sleep, ROOT } = require('./_exe.js');
 
-const main = async (exe) => (await exe.win('windows')).find((one) => one.title === 'UM982Tool');
+const main = async (exe) => (await exe.win('windows')).find((one) => one.title === 'UM-center');
 const front = (exe) => async () => (await exe.win('front') || {}).hwnd === (await main(exe)).hwnd;
 const manual = (exe) => () => exe.page.locator('#p-manual').isVisible();
 /* F1で使い方を出し，Escで戻す．本物のキーで */
@@ -62,6 +62,6 @@ suite(() => {
     const [ms] = await Promise.all([exe.quit(), sleep(1500).then(() => exe.win('thaw'))]);
     A.ok(ms > 1000, `止めている間に終わった：${ms} ms`);
     // なくなったあとは，見つからない．何があったかが，失敗の文だけで分かる
-    await A.rejects(exe.win('close'), (e) => e.message.includes('UM982Toolの窓がない\n今ある窓：') && new RegExp(`\\[${exe.pid}, '[^']+', '(?!動いている)`).test(e.message));
+    await A.rejects(exe.win('close'), (e) => e.message.includes('UM-centerの窓がない\n今ある窓：') && new RegExp(`\\[${exe.pid}, '[^']+', '(?!動いている)`).test(e.message));
   });
 }, 1);

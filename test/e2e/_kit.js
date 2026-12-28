@@ -120,7 +120,7 @@ class Ui {
     this.size = size;
     this.folder = beside ? beside.folder : fs.mkdtempSync(path.join(os.tmpdir(), 'um982-e2e-'));
     this.guest = !!beside; // フォルダは，1つ目が消す
-    this.logs = path.join(this.folder, 'Documents/UM982Tool');
+    this.logs = path.join(this.folder, 'Documents/UM-center');
     if (settings) this.keepSettings(settings);
     await this.partner(path.join(__dirname, '_bridge.py'), { HOME: this.folder, ...(split && { UM982_SPLIT: String(split) }) });
     await this.show();
@@ -272,7 +272,7 @@ class Ui {
   }
 
   /* ---- ファイル ---- */
-  get settingsFile() { return path.join(this.folder, '.config/UM982Tool/settings.json'); }
+  get settingsFile() { return path.join(this.folder, '.config/UM-center/settings.json'); }
   keepSettings(settings) {
     fs.mkdirSync(path.dirname(this.settingsFile), { recursive: true });
     fs.writeFileSync(this.settingsFile, JSON.stringify(settings));

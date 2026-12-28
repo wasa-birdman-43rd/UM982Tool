@@ -4,6 +4,13 @@ const A = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
+/* 記録が終わるのを待つ．終わったことは，次に始めるまで，ステータスバーに残る．返すのは欄の字．
+   byHandは，F3で止めたか．ほかの終わり方（切断，初期化など）は，注意の色（xの印） */
+async function over(ui, byHand = true) {
+  const text = await ui.until('記録の終わり', async () => (await ui.status()).rec, (s) => /^記録終了 \d\d:\d\d:\d\d$/.test(s));
+  A.equal(await ui.page.locator('#s-rec').evaluate((n) => n.className), byHand ? '' : 'x');
+  return text;
+}
 /* F3で記録し，workの間を残す．返すのは，ファイルの場所 */
 async function record(ui, work) {
   await ui.press('F3');
@@ -11,8 +18,12 @@ async function record(ui, work) {
   const place = await ui.page.evaluate(() => APP.rec.path);
   A.match(path.relative(ui.logs, place), /^um982_\d{8}_\d{6}\.log$/);
   await work();
+  const before = Date.now();
   await ui.press('F3');
-  await ui.until('記録の終わり', async () => [(await ui.status()).rec, (await ui.status()).say], ['', `保存　${place}`]);
+  const text = await over(ui), now = [];
+  for (let t = before; t < Date.now() + 1000; t += 1000) now.push(`記録終了 ${new Date(t).toTimeString().slice(0, 8)}`);
+  A.ok(now.includes(text), `${text}．PCの時計は ${now}`);
+  await ui.until('保存の知らせ', async () => (await ui.status()).say, `保存　${place}`);
   return place;
 }
 /* 受けた行数．ステータスバーの値 */
@@ -101,4 +112,4 @@ function agree(cells, want, what) {
   });
 }
 
-module.exports = { record, count, rowsOf, pace, HEAD, expected, parse, clock, agree };
+module.exports = { over, record, count, rowsOf, pace, HEAD, expected, parse, clock, agree };
