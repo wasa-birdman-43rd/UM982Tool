@@ -19,6 +19,15 @@ const breaks = (list) => list.slice(1).map((ms, i) => [list[i], ms]).filter(([a,
 const gga = (text) => text.split('\r\n').slice(0, -1).filter((line) => line.startsWith('$GNGGA,') && /\*..$/.test(line)).map((line) => clock(line.split(',')[1]));
 const press = (exe, id) => exe.page.locator(`[data-help="static.${id}"]`).click();
 
+/* 戻すのは1つずつ．窓はどちらも画面いっぱいなので，同時に戻すと，あとから前に出た窓が，先に戻した窓を隠す */
+let last = Promise.resolve();
+function turn() {
+  const before = last;
+  let over;
+  last = new Promise((done) => { over = done; });
+  return before.then(() => over);
+}
+
 async function away(exe, name, hide, back, hidden) {
   const board = await exe.board({ first: TEN }), note = (title, value) => exe.note(`${name}　${title}`, value);
   await exe.connect(board);
@@ -40,13 +49,15 @@ async function away(exe, name, hide, back, hidden) {
     looks.push({ 秒: Math.round((Date.now() - from) / 1000), ...(WINDOWS ? await exe.win('exposure') : {}) });
     await sleep(Math.min(5000, SECONDS * 250));
   }
-  const to = Date.now();
+  const over = await turn(), to = Date.now();
   let shown = {};
-  if (WINDOWS) {
-    await exe.win(back);
-    for (let i = 0; i < 20 && hidden(shown = await exe.win('exposure')); i++) await sleep(50); // 戻るまで，少しかかることがある
-  }
-  await sleep(2000);
+  try {
+    if (WINDOWS) {
+      await exe.win(back);
+      for (let i = 0; i < 20 && hidden(shown = await exe.win('exposure')); i++) await sleep(50); // 戻るまで，少しかかることがある
+    }
+    await sleep(2000);
+  } finally { over(); }
   await exe.attach();
 
   // 測ったもの．落ちても読めるように，先に全部残す
