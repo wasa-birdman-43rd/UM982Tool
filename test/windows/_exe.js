@@ -240,12 +240,12 @@ class Exe extends Ui {
 
   async quit() {
     const began = Date.now();
-    if (WINDOWS) {
-      const answer = await this.win('close');
-      if (answer === null || answer > 100) this.note('閉じる前に，窓が返事をするまでのms', answer ?? '500を超えた');
-    } else await this.page.evaluate(() => { APP.api.quit(); }).catch(() => {}); // 返事の前に窓が閉じることがある．終わったかは，下で見る
+    let answer = 0;
+    if (WINDOWS) answer = await this.win('close'); else await this.page.evaluate(() => { APP.api.quit(); }).catch(() => {}); // 返事の前に窓が閉じることがある．終わったかは，下で見る
     await this.ended();
-    return Date.now() - began;
+    const ms = Date.now() - began;
+    if (answer === null || answer > 100) this.note('閉じる前に，窓が返事をするまでのms', `${answer ?? '500を超えた'}（閉じ終わるまで ${ms}）`); // 長く固まっていても，15秒で閉じれば合格になるため，長さも残す
+    return ms;
   }
   async ended() {
     await this.detach().catch(() => {}); // exeが先に終わっていることがある
