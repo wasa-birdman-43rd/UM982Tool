@@ -30,12 +30,12 @@ suite(() => {
     await ui.until('Fix', async () => (await stages(ui)).解[0], 'RTK Fix', 15);
     const all = await past(), drawn = (fix) => all.find((p) => p[1] === fix)[0];
     A.deepEqual(fixes(all), ['単独測位', 'RTK Float', 'RTK Fix']);
-    // 長さは，基板のところで測る．画面で測ると，補正データが来たことを描くのが遅れただけで，短く出る．画面は，基板が出したあと，次に変わるまでに替わる
+    // 長さは，基板のところで測る．画面で測ると，補正データが来たことを描くのが遅れただけで，短く出る．画面は，基板が出したあと，2秒のうちに替わる
     const began = await fed(board), float = await turned(board, 5), fix = await turned(board, 4);
     near(float - began, 4.8, 7, 'Floatまで');
     near(fix - began, 9.8, 12, 'Fixまで');
-    near(drawn('RTK Float'), float, fix, 'Floatと出た時刻');
-    A.ok(drawn('RTK Fix') >= fix, `Fixと出た時刻　${drawn('RTK Fix')}（${fix}から）`);
+    near(drawn('RTK Float'), float, float + 2, 'Floatと出た時刻');
+    near(drawn('RTK Fix'), fix, fix + 2, 'Fixと出た時刻');
     await ui.until('Fixの診断', ui.states, [...OK, '正常']);
     A.match((await ui.values())[5], /^[0-2]\.\d s$/);
 
