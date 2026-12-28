@@ -106,9 +106,9 @@ suite(() => {
     await same('信号の組');
     A.equal(await send.isEnabled(), true); // 変えた印は残る
 
-    // 「基板に保存」を選ぶと，1回だけ
+    // 「基板に保存」を選ぶと，1回だけ．送っていない信号の組は入らないことを，確認に書く
     await ui.menu('受信機', '基板に保存');
-    await ui.until('確認', ui.asking, UM.danger('SAVECONFIG').text);
+    await ui.until('確認', ui.asking, `${UM.danger('SAVECONFIG').text}\n送っていない新しい値 1件は入らない`);
     await ui.answer('基板に保存');
     await ui.until('保存', async () => (await ui.status()).say, '基板に保存　OK');
     want = [...want, 'SAVECONFIG'];

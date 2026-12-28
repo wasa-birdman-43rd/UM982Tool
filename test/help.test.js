@@ -34,7 +34,7 @@ const GUIDES = [
   ['エラーは2%まで，途切れは3秒未満（仮）', [TITLE, BAD, LINK], ['diag.link']],
   ['エラーは，直近300行の2%まで（仮）', [TITLE, BAD, ['web/core.js', 'WINDOW = 300;']], ['status.lines']],
   ['3秒以上で「受信なし」（仮）', [TITLE, LINK], ['status.last']],
-  ['ふだんは60前後．アンテナの回路が開くと110くらい（資料の要約）', [['docs/UM982.md', 'ふだんは60前後で，アンテナの回路が開くと110くらいまで上がることがある（検索，公式資料）']], ['message.AGCA', 'nav.agcMain', 'nav.agcSub']],
+  ['ふだんは60前後．つながっていないか，線が切れていると110くらい（資料の要約）', [['docs/UM982.md', 'ふだんは60前後．つながっていないか，線が切れていると110くらい，妨害電波があると10くらいになることがある（原文 7.5.7）']], ['message.AGCA', 'nav.agcMain', 'nav.agcSub']],
 ];
 
 /* ---- 画面 ---- */
@@ -287,23 +287,48 @@ test('使い方の文が，動きと合っている', () => {
   has('manual.sub', /`GPGSVH`を見る．ないか，灰色で周期が「—」なら，副アンテナの出力が止まっている/);
   // 補正データの「受信待ち」は，注意．待っても直らない
   A.equal(UM.diagnose(part, { now: 6000, state: 'open', since: 0, corr: { state: 'open', kind: 'ntrip', bytes: 0, rate: 0 } })[5].st, 'warn');
-  has('manual.look', /補正データの行に黄色で出る「受信待ち」は[^\n]*待っても直らない/);
+  has('manual.look', /補正データの行に黄色で出る「受信待ち」は[^\n]*「位置待ち」なら，基板が測位すれば流れ始める．ほかは，待っても直らない/);
   // 基線長と許容差は，組でないと送れない．決めていない基板では「—」で，ファイルにも入らない
   A.deepEqual(UM.commands({}, { 'HEADING.LENGTH': 50 }), { list: [], need: ['HEADING.TOL'] });
   A.doesNotMatch(UM.exportConfig({ 'OUT.GPGGA': 0.2 }), /LENGTH/);
-  has('manual.config', /「基線長」と「基線長の許容差」は，まだ決めていない[^．]*ときも「—」/, /片方だけでは「送る」を押せない/, /「—」だった基線長と許容差はファイルに入らず/, /足す向き（正負）は，実機で確かめていない/);
+  has('manual.config', /「基線長」と「基線長の許容差」は，まだ決めていない[^．]*ときも「—」．決めてあっても，ファームの版によっては，基板が答えない/, /「OK（今の値は不明）」なら/, /許容差に0より大きい値を入れて送る/, /片方だけでは「送る」を押せない/, /「—」だった基線長と許容差はファイルに入らず/, /足す向き（正負）は，実機で確かめていない/);
   has('config.HEADING_LENGTH', /許容差と組で送る/);
-  has('manual.unsure', /方位の補正とピッチの補正を足す向き/);
-  has('manual.trouble', /「基線長」と「基線長の許容差」だけが「—」なのは[^．]*故障ではない/);
+  has('manual.unsure', /方位の補正とピッチの補正を足す向きと，画面の方位（`UNIHEADINGA`）に効くか/, /「信号の組」を変えたときに，保存していないほかの設定が残るか/, /もう1台のUM982を基準局にする手順/);
+  has('manual.trouble', /「基線長」と「基線長の許容差」だけが「—」なのは[^．]*基板が答えない版[^．]*故障ではない/);
+  has('config.HEADING_TOL', /0より大きい値/);
+  has('config.now', /基板が答えない版/);
+  has('config.reply', /「OK（今の値は不明）」/); // 動きは test/ui/after.test.js
   has('corr.list', /つないでいる間は入らないので，先に切断する/);
   has('manual.record', /補正データの受け取りと，送った命令は，記録に入らない/);
   has('manual.static', /デモ，ログ，基板の間で替えるか，別のログを開くと，結果は消える．基板を別の基板に替えたときは残る/); // 動きは test/ui/measure.test.js
   for (const id of ['static.pane', 'static.stop', 'twopoint.pane']) has(id, /別のログを開く/);
+  // 静止試験は，切断とログの終わりで止まり，途切れただけなら続く（動きは test/ui/after.test.js）
+  has('manual.static', /「切断」を押すか，ログが終わりまで来ると，そこで止まり[^\n]*線が抜けただけなら続き，その間は「欠落」に数える/);
+  for (const id of ['static.pane', 'twopoint.pane']) has(id, /切断か，ログの終わりで止まる/);
+  has('static.miss', /線が抜けていた間も入る/);
+  // 記録は，切断で終わる．ログからのCSVは，ログと同じ名前
+  has('manual.record', /「切断」を押すと，記録も終わる．つなぎ直したら，もう一度`F3`を押す/, /ログと同じ名前/);
+  has('manual.start', /ポートの番号が変わっても，同じ基板と分かれば追いかけ/);
   has('manual.twopoint', /楕円体から140 mの高さで/);
   // F5は，前に変えた周期も，決まった値に戻す
   A.deepEqual(['GPGGA', 'UNIHEADINGA', 'GPGST'].map((n) => UM.BASIC.find((x) => x.startsWith(`${n} `))), ['GPGGA 0.2', 'UNIHEADINGA 0.1', 'GPGST 1']);
   A.equal(UM.BASIC.length, 8);
   has('menu.basic', /位置は5 Hz，方位は10 Hz，ほかは1 Hzで，前に変えた周期もこの値になる/);
+  // F5は，前から出ているほかの出力を止めない
+  A.equal(UM.BASIC.some((x) => x.startsWith('UNLOG')), false);
+  has('manual.trouble', /「メッセージ」に，使わない出力[^\n]*`UNLOG AGRICA`[^\n]*`F5`は，前から出ている出力を止めない/);
+  // 引数のないRESETは，再起動だけ．信号の組は，それだけが自動で保存される．判定は0なし，1あり，2強い（docs/UM982.md．公式マニュアルR1.13）
+  for (const id of ['menu.reset', 'manual.danger']) A.doesNotMatch([HELP[id].text || HELP[id].what].flat().filter((s) => /`RESET`|再起動する．/.test(s) && !/FRESET/.test(s)).join('\n'), /衛星の情報/, id);
+  has('manual.danger', /基板が信号の組だけを自動で保存し，再起動する．保存していないほかの設定は，消える見込み/);
+  has('config.SIGNALGROUP', /Build10979以降/, /ほかの設定は，先に保存する/);
+  has('manual.config', /「信号の組」（はじめは`4 5`）/);
+  has('nav.jam', /1（あり）か2（強い）/);
+  // 基準局：位置は再起動のたびに変わり，RTCMを出す命令が別に要る（同じ資料）
+  has('config.MODE', /再起動のたびに計算し直す/);
+  has('manual.corr', /だけでは，補正データは出ない[^\n]*`RTCM1006 COM2 10`[^\n]*`RTCM1074 COM2 1`[^\n]*再起動のたびに計算し直す/);
+  // 擬似UM982の作りものの位置を，本物の配信局へ送らない
+  has('manual.corr', /擬似UM982につないでいるときは，作りものの位置が送られるので，本物の配信局では「送らない」にする/);
+  has('corr.gga', /擬似UM982の位置は作りものなので，本物の配信局へは送らない/);
   // 補正データの「切断」は，つなぎ直しを続けていて，欄を変えられない．抜けるには「切断」を押す（動きは test/ui/corr.test.js）
   has('corr.error', /「切断」の間は，自動でつなぎ直しを続ける．[^．]*先に「切断」ボタンを押す/);
   has('corr.caster', /「切断」は，つながらず，つなぎ直している印/);

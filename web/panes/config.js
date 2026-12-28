@@ -4,7 +4,7 @@
 const { el, text } = APP;
 const rows = {}, next = {}, wrong = new Set(); // nextは変えた分だけ．{項目:値}．wrongは，送れない値が入っている項目
 const MOST = 100; // 出す「読まない行」の数．関係のない大きいファイルを開いたときに，画面が止まらないように
-let body, head, list, buttons, now = {}, done = null, ignored = [], busy = false, drawn = '';
+let body, head, list, buttons, now = {}, done = null, ignored = [], busy = false, drawn = '', told = null; // toldは，doneを出したときの，基板の設定の入れ物
 
 const isOut = (s) => s.key.startsWith('OUT.');
 const help = (key) => `config.${key.replace('OUT.', '').replace('.', '_')}`;
@@ -55,28 +55,35 @@ function undo() {
   ignored = [];
   update();
 }
-/* 送って，読み直す．OKが返って，読み直した値も合ったものだけ，新しい値から消す */
+/* 今つないでいる基板の設定の入れ物．切ったとき，つなぎ直したとき，基板が起動し直したときに，別のものになる */
+const board = () => (APP.src && APP.link.state === 'open' ? APP.rx.cfg : null);
+/* 出力の一覧は，OKのあとに届く．少し遅れても待つ */
+async function listed(keys) {
+  for (let i = 0; i < 30 && APP.link.state === 'open' && keys.some((k) => isOut({ key: k }) && !known(UM.values(APP.rx.cfg)[k])); i++) await new Promise((r) => setTimeout(r, 50));
+}
+/* 送って，読み直す．OKが返ったものは，新しい値から消す．読み直した値が違っていたら残す */
 async function send() {
-  const { list: cmds, need } = plan(), src = APP.src;
+  const { list: cmds, need } = plan();
   if (!cmds.length || need.length || wrong.size || busy) return;
   busy = true;
   update();
   try {
-    for (const c of cmds) { const d = UM.danger(c); if (d && !(await APP.ask(d.text, '送る'))) return; }
-    if (APP.src !== src) return;
+    for (const c of cmds) { const d = UM.danger(c); if (d && !(await APP.sure('設定', d.text, '送る'))) return; }
     done = cmds.map((c) => [c, '送信中', true]);
-    const want = { ...next }, result = await APP.order('設定', [...cmds, ...UM.READ]);
+    const want = { ...next }, result = await APP.order('設定', [...cmds, ...UM.READ]), keysOf = (r) => Object.keys(UM.importConfig(r.cmd).values);
+    await listed(result.slice(0, cmds.length).filter((r) => r.ok).flatMap(keysOf));
     now = UM.values(APP.rx.cfg);
     done = [];
     ignored = [];
     result.forEach((r, i) => {
-      const keys = i < cmds.length ? Object.keys(UM.importConfig(r.cmd).values) : [], miss = r.ok && keys.some((k) => known(now[k]) && known(want[k]) && now[k] !== want[k]);
-      if (i < cmds.length || !r.ok) done.push([r.cmd, miss ? '反映なし' : r.text, r.ok && !miss]);
+      const keys = i < cmds.length ? keysOf(r) : [], miss = r.ok && keys.some((k) => known(now[k]) && known(want[k]) && now[k] !== want[k]);
+      const blank = r.ok && !miss && keys.some((k) => !known(now[k])); // OKでも，今の値を教えない基板がある
+      if (i < cmds.length || !r.ok) done.push([r.cmd, miss ? '反映なし' : blank ? `${r.text}（今の値は不明）` : r.text, r.ok && !miss]);
       if (r.ok && !miss) for (const k of keys) if (next[k] === want[k]) drop(k);
     });
     const bad = done.filter((r) => !r[2]);
     if (bad.length && bad.every((r) => r[1] === '反映なし')) APP.say(`設定　${bad.length}件反映なし`);
-  } finally { busy = false; update(); }
+  } finally { busy = false; told = board(); update(); }
 }
 function load({ values, ignored: rest }) {
   undo();
@@ -88,6 +95,7 @@ function load({ values, ignored: rest }) {
   update();
 }
 function update() {
+  if (!busy && told !== board()) { told = board(); done = null; } // 前の接続の返事を，今の基板のもののように見せない
   now = APP.src && APP.link.state === 'open' ? UM.values(APP.rx.cfg) : {};
   for (const k of Object.keys(next)) if (next[k] === now[k]) drop(k); // 今と同じになったものは，変えないの意味
   text(head, APP.can('read') && !Object.keys(now).length ? '今の値　未読' : '今の値'); // 読んでいないので—なのか，読んでも分からないので—なのかを分ける
@@ -128,7 +136,9 @@ APP.pane({
     list = el('tbody');
     body.append(el('div', { class: 'bar' }, Object.values(buttons)), table,
       el('table', { id: 'cmds', class: 'fix' }, el('thead', null, el('tr', null, el('th', { 'data-help': 'config.commands' }, '送る命令'), el('th', { class: 'new', 'data-help': 'config.reply' }, '返事'))), list));
+    APP.unsent = () => { const have = UM.values(APP.rx.cfg); return Object.keys(next).filter((k) => next[k] !== have[k]).length + wrong.size; };
     APP.on('config', load);
+    APP.on('line', (name) => { if (APP.frozen && /^(COMMAND|CONFIG|MODE|UNILOGLIST|DEVICENAME)$/i.test(name)) update(); }); // 表示の一時停止中でも，読んだ値と返事は出す
   },
   draw() { update(); },
 });

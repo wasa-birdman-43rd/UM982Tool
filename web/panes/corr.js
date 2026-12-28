@@ -19,7 +19,7 @@ const STAGES = [['caster', '配信局', 'B/s'], ['pc', 'PC', '枠'], ['um982', '
 const LIST = [['mount', 'マウントポイント', '', 112], ['dist', '距離 [km]', 'r', 68], ['format', '形式', '', 76], ['nav', '衛星系', '', 150], ['name', '名前', '', null]]; // 狭い枠では，1つの基準局を2行に書く（style.css）
 const WHOLE = 1029; // バイト．RTCMの枠の最大．これを超えて届いても枠が1つも読めなければ，RTCMではない
 const set = { ...START }, inputs = {}, lines = {}, stages = {};
-let body, table, error, away, caption, roll, box, open, listing, password = '', found = null, fetching = false, picked = [];
+let body, table, error, away, caption, roll, box, open, listing, password = '', found = null, fetching = false, picked = [], measured = 0;
 
 const face = (id, options) => (options.find(([v]) => v === set[id]) || [0, String(set[id])])[1];
 /* 接続に渡す設定．足りない欄があれば，その番号を返す */
@@ -36,7 +36,11 @@ function changed(save = true) {
   if (save) { APP.set.corr = { ...set }; APP.save(); }
   update();
 }
-function put(id, v) { set[id] = v; changed(); }
+function put(id, v) {
+  if ((id === 'host' || id === 'port') && v !== set[id] && found) { found = null; drawList(); } // 前の一覧は，別の配信局のもの
+  set[id] = v;
+  changed();
+}
 /* 保存してあった設定を入れる．形の合わない欄は使わない */
 function restore() {
   const s = APP.set.corr || {};
@@ -83,30 +87,39 @@ async function fetchList() {
   reveal();
   const { host, port, user } = set, r = await APP.call('corr_list', { kind: 'ntrip', host, port, mount: '', user, password, gga: 0 });
   fetching = false;
-  found = { rows: r.ok && Array.isArray(r.list) ? r.list : [], error: r.error || '', host };
+  // 「名前:パスワード@…」と書く人がいる．題に出すのは，書式の合うアドレスだけ
+  found = host !== set.host || port !== set.port ? null : { rows: r.ok && Array.isArray(r.list) ? r.list : [], error: r.error || '', host: (/^(?:http:\/\/|ntrip:\/\/)?([\w.-]+)\/*$/.exec(host) || [0, '—'])[1] };
   drawList();
   reveal();
 }
 /* 低い枠では，一覧は下に隠れる．題が一番上に来るまで送る */
 function reveal() { body.scrollTop = caption.offsetTop; }
 function drawList() {
-  const g = APP.rx.fresh(APP.rx.gga, APP.t), rows = found ? found.rows.map((m) => ({ ...m, dist: g && m.lat != null && m.lon != null ? RTCM.distance({ lat: m.lat, lon: m.lon }, g.lat, g.lon) : null })) : [];
-  rows.sort((a, b) => (a.dist ?? Infinity) - (b.dist ?? Infinity) || (a.mount < b.mount ? -1 : 1));
-  caption.replaceChildren(...(fetching ? ['配信局の一覧　取得中'] : !found ? ['配信局の一覧　—'] : [`配信局の一覧　${found.host}　`, el('span', null, `${rows.length} 件`), found.error ? `　${found.error}` : '']));
+  caption.replaceChildren(...(fetching ? ['配信局の一覧　取得中'] : !found ? ['配信局の一覧　—'] : [`配信局の一覧　${found.host}　`, el('span', null, `${found.rows.length} 件`), found.error ? `　${found.error}` : '']));
   caption.classList.toggle('bad', !!found && !!found.error);
-  picked = rows.map((m) => {
-    const tr = el('tr', { onclick: () => { if (inputs.mount.disabled) return; inputs.mount.value = m.mount; put('mount', m.mount); } }, LIST.map(([id, , cls]) => el('td', { class: cls || null }, id === 'dist' ? num(m.dist == null ? null : m.dist / 1000, 1) : APP.folds((m[id] || '—').replaceAll('+', '+|')))));
-    return { tr, mount: m.mount };
-  });
+  picked = (found ? found.rows : []).map((m) => {
+    const cells = Object.fromEntries(LIST.map(([id, , cls]) => [id, el('td', { class: cls || null }, id === 'dist' ? '' : (m[id] || '—').split(/(?<=\+)/).flatMap((x, i) => (i ? [el('wbr'), x] : [x])))])); // 衛星系は「+」のあとで折る
+    const tr = el('tr', { onclick: () => { if (inputs.mount.disabled) return; inputs.mount.value = m.mount; put('mount', m.mount); } }, Object.values(cells));
+    return { tr, mount: m.mount, lat: m.lat, lon: m.lon, far: cells.dist, dist: null };
+  }).sort((a, b) => (a.mount < b.mount ? -1 : 1));
   box.replaceChildren(...picked.map((p) => p.tr));
+  measure(APP.rx.fresh(APP.rx.gga, APP.t));
   update();
+}
+/* 今の位置からの距離と，近い順の並び．位置が分からない間は，距離だけを—にする */
+function measure(g) {
+  measured = performance.now();
+  for (const p of picked) { p.dist = g && p.lat != null && p.lon != null ? RTCM.distance(p, g.lat, g.lon) : null; text(p.far, num(p.dist == null ? null : p.dist / 1000, 1)); }
+  if (!g) return;
+  const next = [...picked].sort((a, b) => (a.dist ?? Infinity) - (b.dist ?? Infinity) || (a.mount < b.mount ? -1 : 1));
+  if (next.some((p, i) => p !== picked[i])) box.append(...next.map((p) => p.tr));
+  picked = next;
 }
 
 /* ---- 表示 ---- */
 /* 配信局の行の状態．つながっていても，データが来ていなければ「受信中」とは書かない（直近5秒の速さが0．ntrip.py の rate）．
    基準点を作る配信局は，位置を1つ受け取るまで流さない．送る設定なのに，まだ測位していないあいだは「位置待ち」 */
-function source(g) {
-  const { corr } = APP;
+function source(corr, g) {
   if (corr.state !== 'open' || corr.rate) return STATE[corr.state] || '—';
   return set.kind === 'ntrip' && set.gga && !corr.bytes && !(g && g.q) ? '位置待ち' : '受信待ち';
 }
@@ -164,8 +177,8 @@ APP.pane({
     APP.on('corr', (what) => { if (what === 'setup') focus('kind'); else if (what === 'lack') missing(); else if (what === 'list') fetchList(); else update(); });
   },
   draw(rx, t) {
-    const { corr, mon, tc } = APP, g = rx.fresh(rx.gga, t), nothing = !mon.frames && !mon.bad, rest = corr.state === 'open' && corr.rate ? '' : 'O'; // 今は流れていないところは灰色
-    stage('caster', source(g), corr.state === 'closed' ? null : num(corr.rate, 0), corr.age, corr.state === 'lost' ? 'B' : corr.state === 'closed' ? 'O' : '');
+    const { corrAt: corr, mon, tc } = APP, g = rx.fresh(rx.gga, t), nothing = !mon.frames && !mon.bad, rest = corr.state === 'open' && corr.rate ? '' : 'O'; // 今は流れていないところは灰色
+    stage('caster', source(corr, g), corr.state === 'closed' ? null : num(corr.rate, 0), corr.age, corr.state === 'lost' ? 'B' : corr.state === 'closed' ? 'O' : '');
     const other = nothing && !rest && mon.bytes > WHOLE; // 通信速度の間違い，RTCMではない形式
     stage('pc', other ? 'RTCMなし' : nothing ? '—' : mon.bad ? `CRCエラー ${mon.bad}` : '正常', nothing ? null : mon.frames, mon.last == null ? null : (tc - mon.last) / 1000, other || mon.bad ? 'W' : rest);
     const stuck = !!corr.error && corr.state === 'open';
@@ -176,6 +189,7 @@ APP.pane({
     const why = stuck && corr.error === '未接続' ? '基板：未接続' : corr.error, fresh = !!why && (error.hidden || error.textContent !== why); // 送り先の返事は，そのままでは，配信局のことと紛れる
     text(error, why);
     error.hidden = !why;
+    if (picked.length && performance.now() - measured >= 1000) measure(g); // 毎秒1回まで
     update();
     if (fresh) error.scrollIntoView({ block: 'nearest' }); // 低い枠では，下に隠れている
   },

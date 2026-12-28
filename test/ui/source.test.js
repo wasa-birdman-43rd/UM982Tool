@@ -241,7 +241,7 @@ test('ログの操作：一時停止，1行送り，倍率，位置．命令と�
   await p.locator('#menu span').first().click();
   await p.click('.pop >> text=CSVで書き出す');
   await p.waitForFunction(() => window.saved);
-  A.match(await ev(() => calls.at(-1)), /^save_file um982_\d{8}_\d{6}\.csv$/);
+  A.equal(await ev(() => calls.at(-1)), 'save_file um982_x.csv'); // ログと同じ名前
   A.match(await ev(() => saved), /^\ufeffUTC,/);
   await cut();
   await ev(() => { window.logIsSim = true; });

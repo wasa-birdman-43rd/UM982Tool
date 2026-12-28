@@ -60,8 +60,8 @@ APP.pane({
     layout();
     const h = rx.fresh(rx.hdg, t);
     now = h && h.ok ? h : null;
-    const put = (key, v, n) => text(cells[key], v == null ? '—' : v.toFixed(n)), gap = UM.baseDiff(now, APP.base);
-    put('hdg', now && now.hdg, 1);
+    const put = (key, v, n) => text(cells[key], APP.num(v, n)), gap = UM.baseDiff(now, APP.base);
+    text(cells.hdg, APP.deg(now && now.hdg, 1));
     put('sigma', now && now.hs, 2);
     put('pitch', now && now.pitch, 1);
     put('pitchSigma', now && now.ps, 2);

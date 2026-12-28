@@ -191,7 +191,7 @@ test('CSVで書き出す：再生中は，ログの全部の行', async () => {
   await menu(0, 'CSVで書き出す');
   await until('保存', () => ev(() => saved.length));
   const [name, text] = await ev(() => saved.pop());
-  A.match(name, /^um982_\d{8}_\d{6}\.csv$/);
+  A.equal(name, 'a.csv'); // ログの名前（a.log）から作る．いつのデータか分かるように
   const lines = text.split('\r\n');
   A.equal(lines.length, 3);
   A.match(lines[0], /^\ufeffUTC,/);
