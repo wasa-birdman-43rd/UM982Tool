@@ -124,6 +124,30 @@ class MainCase(unittest.TestCase):
 
 
 class WindowTest(MainCase):
+    def test_cache_folder(self):
+        """WebView2の一時フォルダは，閉じた直後に消せなくても，残さない．ActionsのWindowsで，WebView2が3秒で終わらず，残った．"""
+        seen, remove = [], main.shutil.rmtree
+
+        def busy(folder, ignore_errors=False):
+            seen.append(Path(folder))
+            if len(seen) > 2:  # はじめの2回は，まだ開いている
+                remove(folder, ignore_errors)
+
+        def work(window):
+            (Path(webview._state['storage_path']) / 'EBWebView').mkdir(parents=True)
+
+        self.patch(main.shutil, 'rmtree', busy)
+        self.assertEqual(self.run_main(Gui(work)), 0)
+        self.assertEqual((len(seen), seen[0].exists()), (3, False))
+
+        # いつまでも消せなくても，終わる
+        folder = self.folder / 'busy'
+        folder.mkdir()
+        self.patch(main.shutil, 'rmtree', lambda *args, **options: None)
+        began = time.monotonic()
+        main.sweep(folder, 0.3)
+        self.assertLess(time.monotonic() - began, 2)
+
     def test_window(self):
         self.patch(main, 'work_area', return_value=None)
         gui = Gui()
@@ -496,7 +520,7 @@ class ProcessTest(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
-        env = {**os.environ, 'HOME': folder.name, 'USERPROFILE': folder.name, 'PYTHONUTF8': '1'}
+        env = {**os.environ, **dict.fromkeys(('HOME', 'USERPROFILE', 'TMPDIR', 'TEMP', 'TMP'), folder.name), 'PYTHONUTF8': '1'}
         process = subprocess.Popen(
             [sys.executable, __file__, 'child', mode, *args], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE
         )

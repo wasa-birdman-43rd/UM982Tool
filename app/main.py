@@ -14,7 +14,10 @@ import logging
 import os
 import platform
 import re
+import secrets
+import shutil
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -241,6 +244,14 @@ def watch(window):
         show_error('画面を開けません．WebView2ランタイムの応答なし')
 
 
+def sweep(folder, limit=3):
+    """WebView2の一時フォルダを消す．pywebviewは，WebView2の終わりを3秒待って1回しか試さないので，遅いPCでは残る．limitは秒．"""
+    end = time.monotonic() + limit
+    while folder.exists() and time.monotonic() < end:
+        shutil.rmtree(folder, ignore_errors=True)
+        time.sleep(0.1)
+
+
 def run():
     """通常の起動．戻らずに，プロセスを終える．"""
     # WebView2がないと，pywebviewは古いIEの部品で開こうとして，画面が崩れる．その前に止める．
@@ -264,7 +275,11 @@ def run():
             **placement(work_area()),
         )
         window.events.closed += ending.start
-        webview.start(watch, (window,), gui='edgechromium')  # 窓が閉じるまで戻らない
+        cache = Path(tempfile.gettempdir(), f'{TITLE}-{secrets.token_hex(8)}')  # pywebviewが作る
+        try:
+            webview.start(watch, (window,), gui='edgechromium', storage_path=str(cache))  # 窓が閉じるまで戻らない
+        finally:
+            sweep(cache)
     except Exception as error:
         show_error(f'画面を開けません．{type(error).__name__}')
         ending.finish(1)

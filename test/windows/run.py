@@ -24,7 +24,7 @@ import check  # noqa: E402
 
 from app.store import log_folder  # noqa: E402
 
-AT_ONCE = 3  # 同時に動かすファイルの数．runnerはCPUが2つ
+AT_ONCE = 2  # 同時に動かすファイルの数．runnerはCPUが2つ．3にすると，exeが4つ重なり，閉じるのが2倍遅くなった
 LIMIT = 900  # 秒．1つのファイル
 ROOM = 3800  # 注釈1件に入れるバイト数．GitHubは約4 KBで切る
 

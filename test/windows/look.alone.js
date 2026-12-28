@@ -12,7 +12,11 @@ function hands(exe) {
     key: (name) => (WINDOWS ? exe.win('press', name) : page.keyboard.press(NAMES[name] || name)),
     write: (text) => (WINDOWS ? exe.win('write', text) : page.keyboard.type(text)),
     /* 場所は，要素の真ん中か，左の端から x の所 */
-    async over(sel, x) { const at = await spot(sel, x); if (WINDOWS) await exe.win('move', ...at); else await page.mouse.move(...at); },
+    async over(sel, x) {
+      const at = await spot(sel, x);
+      if (WINDOWS) await exe.win('move', ...at); else await page.mouse.move(...at);
+      await exe.until(`${sel}に乗る`, () => page.locator(sel).first().evaluate((n) => n.matches(':hover')), true); // 続けて動かすと，ブラウザが1つにまとめ，途中の場所が画面に届かない
+    },
     async click(sel, x, right = false) { const at = await spot(sel, x); if (WINDOWS) await exe.win('click', ...at, null, right); else await page.mouse.click(...at, { button: right ? 'right' : 'left' }); },
   };
 }
