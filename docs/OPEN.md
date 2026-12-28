@@ -134,7 +134,7 @@
 |---|---|---|
 | 記録が90 MBを超えて分かれた直後の数十msに止めるか，約0.1秒のうちに切断か終了をすると，2つ目のファイルに版の行が入らず，擬似UM982の記録が「再生」とだけ出る．0バイトのファイルが残ることもある | 「記録」で止めるときは，分かれたかを確かめ，版の行を待ってから止める（5回続けて，版の行が入った）．止める命令が届くまでの間と，切断，終了では待たない | 起きることがあれば，新しいファイルの版の行が届くまで，止める命令をPythonの側でも断る |
 | 版が`1.0.0-dev`のまま | 「版の情報」に，そのまま出る．リリースの番号の管理は，段階7で作る | 段階7で，番号を1か所にまとめ，`v1.0.0-rc.1`から付ける |
-| GitHubの画面での，`README.md`，`docs/MANUAL.md`，`docs/HANDOFF.md`の見え方 | 手元の変換（pandocと自作のCSS）で見ただけ．リンクの先は，見出しの番号の付き方を台本でまねて，全部あることを見た | pushしたあと，GitHubで開いて見る |
+| GitHubの画面での，`README.md`，`docs/MANUAL.md`，`docs/HANDOFF.md`の見え方 | GitHubがHTMLにしたものをAPIで取り，表，記号の残り，節へのリンク193本に崩れと切れがないことを見た．見た目は，自作のCSSで一部を見ただけで，GitHubの画面そのものは見ていない | GitHubで開いて見る |
 | [HANDOFF.md](HANDOFF.md)のPowerShellの命令（読めない行を書き出す`node -e`も），`Re-run all jobs`と`Run workflow`，`claude --teleport` | Windowsでは1つも打っていない．部品の導入と試験の命令はActionsの`check.yml`と，`claude`は公式の説明と照らしただけ．Python 3.12.10とWinLibsのページは，この環境から開けない．`node -e`は，Linuxのシェルで動いた | 手元のWindowsで，書いた順に打つ |
 | g++のないWindowsでは，`check.py --windows`の段2で，`test/contract/test_fake.py`と`test/test_check.py`が落ちる見込み（Linuxで，g++をないことにして見た） | 手元では`--only 1`を使うように，[HANDOFF.md](HANDOFF.md)に書いた | 困ると言われたら，g++がないときに，理由を出して除く形にする |
 | ESPがないと，PC用の擬似UM982を，人が画面から触る方法がない | ポートの一覧には，COMポートだけが出る．画面の確認はデモで代える | 要ると言われたら，`socket://`のアドレスを入れる欄を足す |
