@@ -3,10 +3,16 @@
 #   pip install --no-deps -r packaging/requirements-windows.txt
 #   pyinstaller --noconfirm packaging/UM982Tool.spec
 # できるもの：dist/UM982Tool.exe
+import runpy
 from pathlib import Path
 
 HERE = Path(SPECPATH)
 ROOT = HERE.parent
+
+# 版の情報（プロパティの「詳細」）．番号は app/__init__.py から取る
+tool = runpy.run_path(str(HERE / 'version.py'))
+info = Path(workpath) / 'version_info.txt'
+info.write_text(tool['windows_info'](tool['current']()), encoding='utf-8')
 
 a = Analysis(
     [str(HERE / 'launch.py')],
@@ -30,5 +36,6 @@ exe = EXE(
     name='UM982Tool',
     console=False,
     icon='NONE',
+    version=str(info),
     upx=False,
 )

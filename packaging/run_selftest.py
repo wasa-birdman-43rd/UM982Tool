@@ -5,6 +5,7 @@
 
 exeは，リポジトリの外の，日本語と空白の入ったフォルダへ写したものでも試す．
 利用者名やデスクトップの名前が日本語のPCで，展開先を読めなくなることがあるため．
+版の番号が，動いたツールと，exeのプロパティの「詳細」の両方で，app/__init__.py と同じことも見る．
 """
 
 import json
@@ -17,7 +18,8 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / 'tools'))
+sys.path[:0] = [str(ROOT / 'tools'), str(ROOT / 'packaging')]
+import version  # noqa: E402
 from check import annotate, digest, kill_tree  # noqa: E402
 
 LIMIT = 120  # 秒．--selftest 自身は60秒で終わる
@@ -48,6 +50,17 @@ def in_folder(result, env):
     return Path(result['base_dir']).resolve().is_relative_to(Path(env.get('TEMP') or tempfile.gettempdir()).resolve())
 
 
+def properties(exe):
+    """Windowsが読んだ，exeの版の情報．製品バージョンの文字と，ファイルバージョンの4つの数字．"""
+    code = (
+        '$v = (Get-Item -LiteralPath $env:PLACE).VersionInfo; $v.ProductVersion;'
+        " ($v.FileMajorPart, $v.FileMinorPart, $v.FileBuildPart, $v.FilePrivatePart) -join '.'"
+    )
+    command = ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', code]
+    done = subprocess.run(command, env={**os.environ, 'PLACE': str(exe)}, capture_output=True, text=True, errors='replace', timeout=60)
+    return (done.stdout + done.stderr).split()
+
+
 def summary(seconds, result):
     page = result['page']
     trip = result['roundtrip']
@@ -76,6 +89,12 @@ def main(target):
         else:
             exe = Path(target).resolve()
             lines.append(f'exe {exe.stat().st_size / 1e6:.1f} MB')
+            wanted = [version.current(), '.'.join(map(str, version.numbers(version.current())))]
+            if (read := properties(exe)) != wanted:
+                annotate('error', 'exeの版の情報が違う', f'読めたもの {read}\n期待 {wanted}')
+                print(f'exeの版の情報が違う．読めたもの {read}，期待 {wanted}')
+                return 1
+            lines.append('版の情報：製品バージョン {}，ファイルバージョン {}'.format(*read))
             japanese = folder / '鳥人間 電装班'
             (japanese / 'temp').mkdir(parents=True)
             moved = shutil.copy(exe, japanese / exe.name)
@@ -87,6 +106,8 @@ def main(target):
             print(json.dumps(result, ensure_ascii=False, indent=1))
             if result['ok'] and target != 'source' and (not result['frozen'] or not in_folder(result, case_env)):
                 result.update(ok=False, error='exeの中身から，指定したTEMPに展開して動いた，という証拠がない')
+            if result['ok'] and result['version'] != version.current():
+                result.update(ok=False, error=f'版の番号が {result["version"]}．期待は {version.current()}')
             if code != 0 or not result['ok']:
                 text = f'終了コード {code}，{seconds:.1f}秒\n' + digest(json.dumps(result, ensure_ascii=False, indent=1), 12000)
                 annotate('error', f'{label}の --selftest が失敗', text)
