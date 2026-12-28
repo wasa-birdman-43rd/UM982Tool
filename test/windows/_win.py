@@ -376,12 +376,17 @@ if os.name == 'nt':
             units = struct.unpack(f'<{len(data) // 2}H', data)
             self._send([(0, unit, flags) for unit in units for flags in (4, 6)])  # KEYEVENTF_UNICODE，離すとき
 
-        def click(self, x, y, hwnd=None):
-            """窓の内側の1点を，本物のマウスで押す．"""
+        def move(self, x, y, hwnd=None):
+            """カーソルを，窓の内側の1点へ移す．"""
             at = w.POINT(x, y)
             user32.ClientToScreen(hwnd or self._main(), ctypes.byref(at))
             user32.SetCursorPos(at.x, at.y)
-            for flags in (2, 4):  # 左を押す，離す
+            user32.mouse_event(1, 0, 0, 0, 0)  # 場所を移しただけでは，窓に知らせが届かないことがある
+
+        def click(self, x, y, hwnd=None, right=False):
+            """窓の内側の1点を，本物のマウスで押す．"""
+            self.move(x, y, hwnd)
+            for flags in (8, 16) if right else (2, 4):  # 押す，離す
                 user32.mouse_event(flags, 0, 0, 0, 0)
 
         # ---- 本物の画面の画素 ----
