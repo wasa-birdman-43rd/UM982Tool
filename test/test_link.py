@@ -816,13 +816,21 @@ class PtyTest(PtyCase):
 
     def test_unplug_and_new_number(self):
         """シリアル番号があれば，別の名前で戻っても追う．"""
-        other, board, plugged = self.board(), self.board(230400), []
+        other, board, plugged, looked = self.board(), self.board(230400), [], threading.Event()
         link = self.link()
-        link.ports = lambda: [{'device': b.name, 'name': '', 'id': number} for b, number in plugged]
+
+        def ports():
+            found = [{'device': b.name, 'name': '', 'id': number} for b, number in plugged]
+            looked.set()
+            return found
+
+        link.ports = ports
         plugged[:] = [(other, '10C4:EA60:XX99'), (board, '10C4:EA60:AB12')]
         self.assertTrue(link.open(board.name, 230400)['ok'])
         plugged.clear()
+        looked.clear()
         state = self.pull(link, board)
+        self.assertTrue(looked.wait(5))  # 切れたあと，はじめに一覧を見るまでに挿したものは，前からいた隣の基板とみなされる
         self.assertEqual((state['port'], state['error']), (board.name, f'{board.name}が切れました．再接続待ち'))
         back = self.board(230400)
         plugged[:] = [(other, '10C4:EA60:XX99'), (back, '10C4:EA60:AB12')]

@@ -137,6 +137,23 @@ test('切断したあとも時計は進み，3秒で値が消える', async () =
   await pass(800);
   A.equal(await lat.textContent(), '—');
 });
+test('自動判定に3秒より長くかかっても，つながった直後に「受信なし」を出さない', async () => {
+  await ev(() => { link.now = APP.t; }); // 上で進めたのは，画面の時計だけ
+  await p.keyboard.press('F2');
+  await p.waitForFunction(() => APP.link.state === 'opening');
+  for (let i = 0; i < 4; i++) { await ev(() => poll([], 1000)); await pass(50); }
+  await ev(() => { last().done({ ok: true, baud: 230400, error: '' }); }); // 開けたという返事が，次の poll() より先に届く
+  await p.waitForFunction(() => APP.link.state === 'open');
+  await pass(110);
+  A.deepEqual([...(await ev(() => [APP.diag[0].st, APP.diag[0].text])), await text('diag')], ['off', '受信待ち', '']);
+  await ev(() => { Object.assign(link, { state: 'open', baud: 230400 }); link.opens++; poll(); poll([], 2900); });
+  await pass(110);
+  A.equal(await text('diag'), '');
+  await ev(() => poll([], 200)); // つながってから3秒
+  await pass(110);
+  A.equal(await text('diag'), '通信：受信なし');
+  await cut();
+});
 test('一時停止のまま切断しても，Spaceと再生ボタンで止めた値から戻せる', async () => {
   const lat = p.locator('#p-nav [data-help="nav.lat"] td').first();
   for (const back of ['Space', 'play']) {
@@ -343,6 +360,45 @@ test('記録のファイルごとに，版の行が入るまで聞く．分か�
   A.deepEqual(await ev(() => calls), ['record false']);
   await rec('');
   await pass(110);
+});
+test('分かれた直後に記録を止めても，新しいファイルに版の行が入ってから終える', async () => {
+  const rec = (name, ver) => ev(([name, v]) => poll([v ? ver('SIM-ESP32') : gga()], 50, { rec: { on: true, path: `C:/log/${name}.log`, bytes: 1 } }), [name, ver]);
+  await ev(() => { calls.length = 0; api.record = async (on) => { calls.push('record ' + on); return { ok: true, path: on ? 'C:/log/d1.log' : 'C:/log/d2.log', bytes: 0, error: '' }; }; });
+  await p.keyboard.press('F3');
+  await p.waitForFunction(() => calls.length);
+  await rec('d1', true);
+  await pass(110);
+  await ev(() => { calls.length = 0; last().sent.length = 0; });
+  await p.keyboard.press('F3'); // もう分かれているが，画面はまだ知らない
+  await pass(40);
+  A.deepEqual(await ev(() => calls), []);
+  for (let i = 0; i < 4; i++) { await rec('d2'); await pass(50); }
+  A.deepEqual(await ev(() => [calls, last().sent]), [[], ['VERSIONA']]);
+  await rec('d2', true);
+  await pass(50);
+  await settle();
+  A.deepEqual(await ev(() => calls), ['record false']);
+  await ev(() => poll());
+  await pass(110);
+});
+test('今の設定を読む：つないでいるポートが分かるまで，出力の「今の値」を出さない', async () => {
+  const now = () => p.locator('#config [data-help="config.GPGGA"] td').nth(1).textContent(), steps = async (n) => { for (let i = 0; i < n; i++) { await pass(50); await settle(); } };
+  await ev(() => { APP.act('layout', 'conf'); });
+  for (const [answer, before, want] of [ // 一覧にあるのは，つないでいないCOM2の出力だけ
+    [['<LOGLIST COM1 11 89.000000 FINE 2451 51547000.000000 0 18 11', '<\t1', '<\tGPGGA COM2 0.1'], 'OK', '出さない'],
+    [[], 'PARSING FAILD NO MATCHING FUNC  LOGLIST', '10'], // 断る版では，決められない．docs/OPEN.md
+  ]) {
+    await cut();
+    await connect();
+    await ev(() => { last().sent.length = 0; window.board = (t) => { if (t !== 'LOGLIST') setTimeout(() => poll([UM.reply(`$command,${t},response: OK`), ...(t === 'UNILOGLIST' ? ['#UNILOGLIST,89,GPS,FINE,2451,51547000,0,0,18,11;', '1', 'GPGGA COM2 0.1'] : [])]), 10); }; APP.act('read'); });
+    for (let i = 0; i < 40 && (await ev(() => last().sent.at(-1))) !== 'LOGLIST'; i++) await steps(1);
+    await steps(4);
+    A.deepEqual([await ev(() => last().sent.at(-1)), await now()], ['LOGLIST', '—']);
+    await ev(([text, lines]) => poll([UM.reply(`$command,LOGLIST,response: ${text}`), ...lines]), [before, answer]);
+    await steps(25);
+    A.equal(await now(), want);
+  }
+  await ev(() => { window.board = null; APP.act('layout', 'std'); });
 });
 test('run：1つずつ送り，返事を待つ．返事がなければ1秒で次へ．同時に呼んでも混ざらない', async () => {
   await ev(() => { last().sent.length = 0; window.board = (t) => { if (t !== 'B') setTimeout(() => poll([UM.reply(`$command,${t},response: ${t === 'C' ? 'PARSING FAILD' : 'OK'}`)]), 60); }; window.out = null; Promise.all([APP.run(['A', 'B']), APP.run(['C'])]).then((r) => { out = r; }); });

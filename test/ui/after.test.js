@@ -151,6 +151,27 @@ test('擬似UM982で測った結果は，版の分からない基板につない
   await until('捨てた', async () => (await still())[0] === '—');
   A.deepEqual([await mark('static'), await mark('twopoint'), await cell('count')], [[], [], '—']);
 });
+test('つないだ直後に始めた測定は，あとから前と違う種類の基板だと分かっても続く．途切れて別の基板に替わったら捨てる', async () => {
+  await both();
+  await ev(() => { window.board = false; }); // 版は，下で渡すものだけ
+  await link();
+  await ev(() => { tell({ opens: 1 }); src.feed('ok', 1); src.lines([version('R4.10Build11833')]); }); // 前は本物
+  await cut();
+  await link();
+  await ev(() => { tell({ opens: 2 }); src.feed('ok', 1); src.lines([]); });
+  await press('static.start');
+  await press('twopoint.startA');
+  await ev(() => { src.feed('ok', 5); src.lines([version('SIM-ESP32')]); src.feed('ok', 5); });
+  await until('擬似', async () => (await fake()) === '擬似UM982');
+  await press('static.stop');
+  await press('twopoint.stopA');
+  A.deepEqual([await still(), await cell('count')], [['0:00:10', '100', '0', '50', '0'], '50']);
+  await press('static.start');
+  await press('twopoint.startB');
+  await ev(() => { src.feed('ok', 5); tell({ opens: 2, state: 'lost' }); src.lines([], 1000); tell({ opens: 3 }); src.feed('ok', 1); src.lines([version('R4.10Build11833')]); });
+  await until('捨てた', async () => (await still())[0] === '—');
+  A.deepEqual([await cell('count'), await cell('count', 2)], ['—', '—']);
+});
 test('静止試験：計算に時間がかかるときは，間隔をあける．かかった時間の20倍', async () => {
   await both();
   await link();

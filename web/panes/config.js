@@ -59,7 +59,7 @@ function undo() {
 const board = () => (APP.src && APP.link.state === 'open' ? APP.rx.cfg : null);
 /* 出力の一覧は，OKのあとに届く．少し遅れても待つ */
 async function listed(keys) {
-  for (let i = 0; i < 30 && APP.link.state === 'open' && keys.some((k) => isOut({ key: k }) && !known(UM.values(APP.rx.cfg)[k])); i++) await new Promise((r) => setTimeout(r, 50));
+  for (let i = 0; i < 30 && APP.link.state === 'open' && keys.some((k) => isOut({ key: k }) && !known(APP.values()[k])); i++) await new Promise((r) => setTimeout(r, 50));
 }
 /* 送って，読み直す．OKが返ったものは，新しい値から消す．読み直した値が違っていたら残す */
 async function send() {
@@ -72,7 +72,7 @@ async function send() {
     done = cmds.map((c) => [c, '送信中', true]);
     const want = { ...next }, result = await APP.order('設定', [...cmds, ...UM.READ]), keysOf = (r) => Object.keys(UM.importConfig(r.cmd).values);
     await listed(result.slice(0, cmds.length).filter((r) => r.ok).flatMap(keysOf));
-    now = UM.values(APP.rx.cfg);
+    now = APP.values();
     done = [];
     ignored = [];
     result.forEach((r, i) => {
@@ -96,7 +96,7 @@ function load({ values, ignored: rest }) {
 }
 function update() {
   if (!busy && told !== board()) { told = board(); done = null; } // 前の接続の返事を，今の基板のもののように見せない
-  now = APP.src && APP.link.state === 'open' ? UM.values(APP.rx.cfg) : {};
+  now = APP.src && APP.link.state === 'open' ? APP.values() : {};
   for (const k of Object.keys(next)) if (next[k] === now[k]) drop(k); // 今と同じになったものは，変えないの意味
   text(head, APP.can('read') && !Object.keys(now).length ? '今の値　未読' : '今の値'); // 読んでいないので—なのか，読んでも分からないので—なのかを分ける
   for (const { s, tr, cur, input } of Object.values(rows)) {
@@ -136,7 +136,7 @@ APP.pane({
     list = el('tbody');
     body.append(el('div', { class: 'bar' }, Object.values(buttons)), table,
       el('table', { id: 'cmds', class: 'fix' }, el('thead', null, el('tr', null, el('th', { 'data-help': 'config.commands' }, '送る命令'), el('th', { class: 'new', 'data-help': 'config.reply' }, '返事'))), list));
-    APP.unsent = () => { const have = UM.values(APP.rx.cfg); return Object.keys(next).filter((k) => next[k] !== have[k]).length + wrong.size; };
+    APP.unsent = () => { const have = APP.values(); return Object.keys(next).filter((k) => next[k] !== have[k]).length + wrong.size; };
     APP.on('config', load);
     APP.on('line', (name) => { if (APP.frozen && /^(COMMAND|CONFIG|MODE|UNILOGLIST|DEVICENAME)$/i.test(name)) update(); }); // 表示の一時停止中でも，読んだ値と返事は出す
   },

@@ -26,6 +26,7 @@
      APP.redraw()      表示の一時停止中でも，止めた時点の値で1回描き直す．枠の中で見るものを選んだあとに呼ぶ
      APP.corrAt        表に出す補正データの状態．一時停止中は止めた時点のもの．ボタンの字と使えるかどうかは，今の APP.corr で決める
      APP.sure(題, 文, 押すボタン)  確認．出している間に接続が替わったら，知らせて偽を返す
+     APP.values()      今の値の {項目:値}．まだ分からないものは，入っていない
      APP.unsent()      設定の枠にある，まだ送っていない新しい値の数
      APP.call(名前, …引数)  Pythonの関数．例外も {ok:false,error} にする
      APP.order(題, 命令)  APP.run で送り，結果をステータスバーに出す
@@ -38,7 +39,7 @@
      APP.titles()      枠の [id, 題] の並び
      APP.focusTip()    キーで移った先のヘルプを出し直す．フォーカスを動かさずに中の行を選ぶ部品（aria-activedescendant を持つもの）が，選んだあとに呼ぶ
      APP.on の config（設定ファイルを読んだ．{values,ignored}），corr の引数（'state' 'list' 'setup' 欄へ移る 'lack' 足りない欄へ移る），load（保存した設定を読んだ），
-       source（値の出どころが別のものになった．前の受信元でためた結果は，ここで捨てる） */
+       source（値の出どころが別のものになった．前の受信元でためた結果は，ここで捨てる．引数が真なら，つないだあとで分かった．APP.link.since から後の結果は，今の基板のもの） */
 (function (root) {
 'use strict';
 
@@ -202,6 +203,7 @@ let starting = Promise.resolve(), ending = Promise.resolve(), first = false, see
 let port = null, ports = []; // ツールバーで選んでいるポート．{demo:true} はデモ
 let asked = 0, askedAt = 0; // VERSIONA を送り直した回数と時刻
 let opens = null; // poll() で最後に見た，開いた回数
+let polls = 0; // poll() の結果が来た回数
 let logged = '', bare = null; // 版を聞いた記録のファイルと，まだ版の行が入っていないときの，聞いた時刻
 const live = () => APP.src && APP.link.state === 'open';
 const canSend = () => live() && APP.link.kind !== 'log';
@@ -210,10 +212,10 @@ const playing = () => isLog() && APP.src.state.playing && !APP.src.state.ended;
 
 /* 値の出どころ．ログは名前まで，基板は擬似かどうかまで見る（つなぎ直しでポートの名前は変わることがある） */
 let origin = null;
-function comeFrom(kind, name, sim) {
+function comeFrom(kind, name, sim, late = false) {
   const o = origin;
   origin = { kind, name, sim: sim ?? (o && o.kind === kind && o.name === name ? o.sim : null) };
-  if (o && (o.kind !== kind || o.name !== name || (o.sim !== null && o.sim !== origin.sim))) emit('source');
+  if (o && (o.kind !== kind || o.name !== name || (o.sim !== null && o.sim !== origin.sim))) emit('source', late);
 }
 function wipe(at) { APP.rx.reset(); seenVer = null; emit('reset', at); } // atは，ログの位置を移す先（0〜1）
 function setLink(change) {
@@ -258,11 +260,13 @@ async function connect(make) {
   const src = make(), r = await begin(src);
   if (my !== session) return;
   if (!r.ok) { APP.src = null; setLink({ state: 'closed', error: r.error || '' }); return; }
-  if (src.kind === 'serial') { if (APP.link.state === 'opening') setLink({ state: 'open', baud: r.baud ?? APP.link.baud }); return; }
+  if (src.kind === 'serial') { opened(r.baud); return; }
   setLink({ state: 'open', opens: APP.link.opens + 1 });
   asked = 0;
   if (src.kind === 'demo') hello();
 }
+/* 開けたという返事が，次の poll() より先に来た．「受信なし」までの3秒に，速度を判定していた時間を入れない */
+function opened(baud) { if (APP.link.state === 'opening') setLink({ state: 'open', baud: baud ?? APP.link.baud, since: APP.t }); }
 async function disconnect() {
   ++session;
   APP.sim = false;
@@ -299,13 +303,14 @@ function receive(lines, t) {
     seenVer = APP.rx.ver;
     if (seenVer.t > bare) bare = null;
     APP.sim = seenVer.sim;
-    if (APP.src && APP.src.kind === 'serial') comeFrom('serial', '', APP.sim);
+    if (APP.src && APP.src.kind === 'serial') comeFrom('serial', '', APP.sim, true);
   }
 }
 const CORR = '補正データ　'; // 補正データの知らせの始まり
 /* poller から毎回来る poll() の結果 */
 function onStatus(p) {
   APP.tc = p.now;
+  polls++;
   if (p.rec) {
     if (APP.rec.on && !p.rec.on && !p.error) APP.say(`保存　${APP.rec.path}`); // 切断などで終わったときも，置き場所を知らせる
     APP.rec = p.rec;
@@ -370,12 +375,22 @@ async function until(get, ms) {
   }
 }
 let queue = Promise.resolve();
-APP.run = (cmds) => { const my = session, job = queue.then(() => runAll(cmds, my)); queue = job.catch(() => {}); return job; };
+APP.run = (cmds) => { const my = session, job = queue.then(() => runAll(cmds, my)).finally(() => { if (listing) { listing = false; dirty = true; } }); queue = job.catch(() => {}); return job; };
+let listing = false; // 出力の一覧を読んでいる．終わったら，表示の一時停止中でも描き直す
+/* 今の値．一覧を読んでいる間，つないでいるポートが分からなければ，出力は入れない．ほかのポートの値かもしれない */
+APP.values = () => {
+  const v = UM.values(APP.rx.cfg);
+  if (listing && !portKnown()) for (const [name] of UM.OUTPUTS) delete v[`OUT.${name}`];
+  return v;
+};
+const portKnown = () => !!APP.rx.port || APP.link.kind !== 'serial'; // デモのポートは1つだけ
 async function runAll(cmds, my) {
   const out = [];
   for (const cmd of cmds) {
     if (my !== session) { out.push({ cmd, ok: false, text: '切断' }); continue; }
-    const mark = APP.rx.replies.at(-1), sent = await APP.send(cmd), same = cmd.trim().toUpperCase();
+    const same = cmd.trim().toUpperCase(), mark = APP.rx.replies.at(-1);
+    if (same === 'UNILOGLIST') listing = true;
+    const sent = await APP.send(cmd);
     if (!sent.ok) { out.push({ cmd, ok: false, text: sent.error }); continue; }
     const hit = await until(() => {
       const list = APP.rx.replies;
@@ -394,12 +409,12 @@ async function runAll(cmds, my) {
   return out;
 }
 /* 出力の一覧の行は，OKのあとに届く．つないでいるポートが分からなければ，そろっても決まらないので，LOGLISTで聞く（マニュアルにない命令．断られたら，決まらないものは「—」のまま）．
-   1つのポートの出力だけが載っているときも聞く．つないでいるのは，出力のない，ほかのポートかもしれない．デモのポートは1つだけ */
+   1つのポートの出力だけが載っているときも聞く．つないでいるのは，出力のない，ほかのポートかもしれない */
 async function outputs(my) {
-  const got = () => UM.OUTPUTS.map(([name]) => APP.rx.cfg['OUT.' + name]), all = () => got().every(Boolean), known = () => APP.rx.port || APP.link.kind !== 'serial';
+  const got = () => UM.OUTPUTS.map(([name]) => APP.rx.cfg['OUT.' + name]), all = () => got().every(Boolean);
   await until(() => my !== session || all(), 1000);
-  if (my !== session || (all() && (known() || got().every((x) => !x.value)))) return;
-  if ((await APP.send('LOGLIST')).ok) await until(() => my !== session || (all() && known()), 1000);
+  if (my !== session || (all() && (portKnown() || got().every((x) => !x.value)))) return;
+  if ((await APP.send('LOGLIST')).ok) await until(() => my !== session || (all() && portKnown()), 1000);
 }
 /* 再起動した基板が戻るまで待つ */
 async function comeBack(danger, my) {
@@ -412,7 +427,7 @@ async function comeBack(danger, my) {
     const r = await begin(SRC.serial(APP.poller, device, 115200));
     if (my !== session) return false;
     if (!r.ok) { APP.src = null; setLink({ state: 'closed', error: r.error || '' }); return false; }
-    if (APP.link.state === 'opening') setLink({ state: 'open', baud: 115200 });
+    opened(115200);
   }
   const before = APP.rx.ver;
   await wait(1000);
@@ -450,8 +465,11 @@ const closed = () => !APP.src && APP.link.state !== 'opening';
 const ACTS = {
   logOpen: { label: 'ログを開く', run: async () => { const f = await APP.openFile('log'); if (f.ok) await connect(() => SRC.log(f.text, f.name)); } },
   record: { label: () => (APP.rec.on ? '記録停止' : '記録開始'), key: 'F3', can: () => serialOpen() || (!!APP.api && APP.rec.on), run: async () => {
-    const on = !APP.rec.on;
-    if (!on) await until(() => bare === null || !receiving(), 1000); // 版の行が入る前に終えない
+    const on = !APP.rec.on, seen = polls;
+    if (!on) {
+      await until(() => polls > seen + 1, 200); // 押してから聞いた結果まで待つ．たった今，次のファイルに分かれたかもしれない
+      await until(() => bare === null || !receiving(), 1000); // 版の行が入る前に終えない
+    }
     const r = await call('record', on);
     if (!r.ok) APP.say(r.error); else if (on) sign(r.path); else if (r.path) APP.say(`保存　${r.path}`);
   } },
@@ -466,7 +484,7 @@ const ACTS = {
     if (f.ok) { show('config'); emit('config', UM.importConfig(f.text)); }
   } },
   configSave: { label: '設定ファイルを保存', can: () => APP.link.state === 'open' && Object.keys(APP.rx.cfg).length > 0, run: async () => {
-    const text = UM.exportConfig(UM.values(APP.rx.cfg)), r = await APP.saveFile('um982_config.txt', text);
+    const text = UM.exportConfig(APP.values()), r = await APP.saveFile('um982_config.txt', text);
     const lack = UM.SETTINGS.filter((s) => s.type !== 'read').length - Object.keys(UM.importConfig(text).values).length; // 基板から読めていない項目は，ファイルに入らない
     if (r.ok) APP.say(`保存　${r.path}${lack ? `　—の項目 ${lack}` : ''}`);
   } },
