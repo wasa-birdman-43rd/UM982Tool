@@ -40,8 +40,11 @@ async function away(exe, name, hide, back, hidden) {
     await sleep(Math.min(5000, SECONDS * 250));
   }
   const to = Date.now();
-  if (WINDOWS) await exe.win(back);
-  const shown = WINDOWS ? await exe.win('exposure') : {}; // すぐ見る．あとから，ほかの場面の窓が前に出ることがある
+  let shown = {};
+  if (WINDOWS) {
+    await exe.win(back);
+    for (let i = 0; i < 20 && hidden(shown = await exe.win('exposure')); i++) await sleep(50); // 戻るまで，少しかかることがある
+  }
   await sleep(2000);
   await exe.attach();
 

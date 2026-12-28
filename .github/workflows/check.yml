@@ -64,7 +64,7 @@ jobs:
   windows:
     needs: linux
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -95,6 +95,10 @@ jobs:
           python packaging/annotated.py npm -- npm.cmd install --prefix "$RUNNER_TEMP/node" --no-audit --no-fund playwright@1.63.0
       - name: 画面の試験
         run: python test/windows/run.py dist/UM982Tool.exe
+      # 既定の文字コードのままで通ることも見るので，PYTHONUTF8は決めない．上が落ちても動かし，1回で両方の結果を見る
+      - name: Windowsでも動く試験
+        if: ${{ !cancelled() }}
+        run: python tools/check.py --windows
       - uses: actions/upload-artifact@v7
         if: always()
         with:

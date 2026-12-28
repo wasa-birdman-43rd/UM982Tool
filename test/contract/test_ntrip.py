@@ -13,6 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / 'test')]
+from app.link import now_ms  # noqa: E402
 from app.ntrip import Corr  # noqa: E402
 from caster import Caster  # noqa: E402
 
@@ -202,15 +203,15 @@ class CorrTest(CorrCase):
             line = server.accept()[0]
             with line:
                 line.sendall(b'\xd3\x00\x13abc')
-                before = time.monotonic() * 1000
+                before = now_ms()
                 state, copy = self.until(lambda s: s['sent'] == 6)  # 枠の続きが来なくても，待ち続けずに流す
                 self.assertEqual((state['kind'], state['name'], copy, self.written), ('serial', device, b'\xd3\x00\x13abc', b'\xd3\x00\x13abc'))
                 line.sendall(b'x')
                 times = []
                 while not times:
                     times = [t for t, _ in self.corr.poll()[1]]
-                    self.assertLess(time.monotonic() * 1000 - before, 5000)
-                self.assertTrue(before <= times[0] <= time.monotonic() * 1000)  # link.pyの行と同じ時計
+                    self.assertLess(now_ms() - before, 5000)
+                self.assertTrue(before <= times[0] <= now_ms())  # link.pyの行と同じ時計
 
     def test_frames_are_not_split(self):
         """枠の途中で渡すと，基板への命令がそこに割り込んで，枠も命令も壊れる．"""

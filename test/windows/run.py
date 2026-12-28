@@ -24,7 +24,8 @@ import check  # noqa: E402
 
 from app.store import log_folder  # noqa: E402
 
-AT_ONCE = 3  # 同時に動かすファイルの数
+AT_ONCE = 2  # 同時に動かすファイルの数．runnerはCPUが2つ．一番長い hidden.js が動いている間に，ほかが終わる
+FIRST = 'hidden.js'  # はじめに動かすもの
 LIMIT = 900  # 秒．1つのファイル
 ROOM = 3800  # 注釈1件に入れるバイト数．GitHubは約4 KBで切る
 
@@ -108,7 +109,7 @@ def main(argv):
 
         alone = [path for path in scripts if path.name.endswith('.alone.js')]
         with ThreadPoolExecutor(AT_ONCE) as pool:
-            results = list(pool.map(job, [path for path in scripts if path not in alone]))
+            results = list(pool.map(job, sorted((path for path in scripts if path not in alone), key=lambda path: path.name != FIRST)))
         results += [job(path) for path in alone]
         measured = [json.loads(line) for line in notes.read_text(encoding='utf-8').splitlines()] if notes.is_file() else []
     made = tidy(logs, before, existed)
@@ -122,15 +123,15 @@ def main(argv):
     photos = sorted((ROOT / 'artifacts' / 'windows').glob('*.png'))
     if not failed and (faults := [f'{path.name}：{fault}' for path in photos if (fault := check.image_fault(path))]):
         failed.append(['画像', '\n'.join(faults)])
-    for name, body in failed[:8]:  # 注釈は，1段に10件まで
-        check.annotate('error', name, cut(body))
-    if len(failed) > 8:
-        check.annotate('error', 'ほかに失敗', cut('\n'.join(name for name, _ in failed[8:])))
+    for number, (name, body) in enumerate(failed[:18]):  # 注釈は，1つの段に，種類ごとに10件まで
+        check.annotate('error' if number < 9 else 'warning', name, cut(body))
+    if len(failed) > 18:
+        check.annotate('error', 'ほかに失敗', cut('\n'.join(name for name, _ in failed[18:])))
 
     done = [f'{result.name}　{"，".join(passes(result.out))}' for result in results]
     values = [f'{one["file"]}　{one["title"]}：{one["value"]}' for one in measured]
     seconds = f'{time.monotonic() - started:.0f}秒'
-    lines = [f'全部で{seconds}', '通った場面', *done, '測った値', *values, f'画像 {len(photos)}枚　消した記録 {len(made)}件']
+    lines = [f'全部で{seconds}　CPU {os.cpu_count()}', '通った場面', *done, '測った値', *values, f'画像 {len(photos)}枚　消した記録 {len(made)}件']
     print('\n'.join([*lines, *made]))
     for number, page in enumerate(pages(lines), 1):
         if number <= 9:

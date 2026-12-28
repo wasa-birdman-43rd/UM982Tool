@@ -9,9 +9,11 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE / 'windows')]
+sys.path[:0] = [str(HERE.parent), str(HERE / 'windows')]
 import _win  # noqa: E402
 import run  # noqa: E402
+
+from test.needs import ABSENT, WINDOWS  # noqa: E402
 
 
 class RunTest(unittest.TestCase):
@@ -53,7 +55,7 @@ class RunTest(unittest.TestCase):
         self.assertLess(max(len(page.encode()) for page in found), 4000)
 
 
-@unittest.skipIf(sys.platform != 'linux', 'Windowsの側は，test/windows/connect.js が確かめる')
+@unittest.skipIf(WINDOWS, ABSENT + 'sh，sleep，/proc')  # Windowsの側は，test/windows/connect.js が確かめる
 class ProcessTest(unittest.TestCase):
     def test_orphans_are_found_and_only_ours_are_killed(self):
         other = subprocess.Popen(['sleep', '60'])
