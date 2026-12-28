@@ -96,14 +96,24 @@ class RunTest(unittest.TestCase):
 
 @unittest.skipIf(WINDOWS, ABSENT + 'sh，sleep，/proc')  # Windowsの側は，test/windows/connect.js が確かめる
 class ProcessTest(unittest.TestCase):
+    def parent(self, win):
+        """sleepを起動した親．標準入力を閉じると，親だけが終わる．"""
+        parent = subprocess.Popen(['sh', '-c', 'sleep 60 & read x'], stdin=subprocess.PIPE)
+        end = time.monotonic() + 20
+        while (parent.pid, 'sleep') not in win._snapshot().values() and time.monotonic() < end:
+            time.sleep(0.02)
+        return parent
+
     def test_orphans_are_found_and_only_ours_are_killed(self):
         other = subprocess.Popen(['sleep', '60'])
-        parent = subprocess.Popen(['sh', '-c', 'sleep 60 & sleep 0.5'])  # 先に終わる親．子だけが残る
         win = _win.make()
+        parent = self.parent(win)
         try:
             win.follow(parent.pid)
-            parent.wait()
-            time.sleep(0.3)
+            end = time.monotonic() + 20
+            while len(win._runs[-1]) < 2 and time.monotonic() < end:  # こまめに見る側が，子を見つけるまで
+                time.sleep(0.02)
+            parent.communicate()  # 先に終わる親．子だけが残る
             self.assertEqual([one['name'] for one in win.processes()], ['sleep'])
             self.assertEqual(list(win.commands().values()), ['sleep 60'])
             win.kill()
@@ -116,13 +126,10 @@ class ProcessTest(unittest.TestCase):
 
     def test_what_became_of_each_process(self):
         """窓が見つからないときの文に足す，プロセスの様子．"""
-        parent = subprocess.Popen(['sh', '-c', 'sleep 60 & read x'], stdin=subprocess.PIPE)  # 標準入力を閉じると，親だけが終わる
         win = _win.make()
+        parent = self.parent(win)
         try:
             self.assertEqual(win._fates(), [])  # まだ何も追っていない
-            end = time.monotonic() + 10
-            while (parent.pid, 'sleep') not in win._snapshot().values() and time.monotonic() < end:
-                time.sleep(0.02)
             win.follow(parent.pid)
             self.assertEqual([rest for _, *rest in win._fates()], [['sh', '動いている'], ['sleep', '動いている']])
             parent.communicate()

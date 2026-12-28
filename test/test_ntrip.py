@@ -15,6 +15,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -26,6 +27,7 @@ from caster import Caster, chunk, epoch, hang_up  # noqa: E402
 
 from app import ntrip  # noqa: E402
 from app.ntrip import Corr  # noqa: E402
+from test.contract.test_ntrip import Clock  # noqa: E402
 from test.needs import needs_pty  # noqa: E402
 from test.test_link import Windows  # noqa: E402
 
@@ -256,7 +258,11 @@ class Reply(Case):
             (b'HTTP/1.1 401 Unauthorized\r\n\r\n', '認証の失敗'),
         ):
 
-            def reply(line, _, count, refusal=refusal):
+            told = threading.Event()  # 断られたことを，画面の側が見た
+
+            def reply(line, _, count, refusal=refusal, told=told):
+                if count == 5:
+                    told.wait(20)
                 line.sendall(b'ICY 200 OK\r\n\r\n' + REF if count in (1, 5) else refusal)
                 if count == 5:
                     stay(line)
@@ -267,6 +273,7 @@ class Reply(Case):
                 self.start(self.config(script.port))
                 seen = []
                 self.until(lambda s: seen.append((s['state'], s['error'])) or word in s['error'])
+                told.set()
                 state, _ = self.until(lambda s: seen.append((s['state'], s['error'])) or s['sent'] == 2 * len(REF))
                 self.assertEqual((state['state'], state['error'], len(script.requests), self.written), ('open', '', 5, REF * 2))
                 self.assertEqual({s for s, error in seen if word in error}, {'lost'})
@@ -409,23 +416,41 @@ class Trouble(Case):
         self.assertEqual((state['state'], state['error']), ('lost', '127.0.0.1:2101から応答なし．アドレス，ポート番号，ネットワーク'))
 
     def test_the_wait_grows_and_starts_over(self):
+        """待つ長さは，頼んだ値で見る．本当に待っていることは，つながった時刻で見る．"""
         self.corr.RETRY, self.corr.STEADY = (0.1, 0.2, 0.4), 0.3
+        clock, waits, ends = Clock(self), [], []
+
+        class Event(threading.Event):
+            def wait(self, timeout=None):
+                waits.append(timeout)
+                return super().wait(timeout)
+
+        patch = mock.patch.object(ntrip, 'threading', types.SimpleNamespace(**{**vars(threading), 'Event': Event}))
+        patch.start()
+        self.addCleanup(patch.stop)
 
         def reply(line, _, count):
             if count == 2:  # 少し流して，すぐ切る．2台で互いに切り合うときも，この形
                 line.sendall(b'ICY 200 OK\r\n\r\n' + REF)
             if count == 5:  # 続けて流してから切る
                 line.sendall(b'ICY 200 OK\r\n\r\n')
+                run = self.corr._run
                 for _ in range(8):
+                    bytes_ = run.bytes + len(REF)
                     line.sendall(REF)
-                    time.sleep(0.05)
+                    while run.bytes < bytes_:  # 1つずつ，届いてから時計を進める
+                        time.sleep(0.002)
+                    clock.now += 0.05
+            ends.append(time.perf_counter())  # このあと切る
 
         script = self.script(reply)
         self.start(self.config(script.port))
         self.until(lambda s: len(script.times) >= 7)
-        gaps = [b - a for a, b in zip(script.times, script.times[1:])]
-        for gap, want in zip(gaps, (0.1, 0.2, 0.4, 0.4, 0.4 + 0.1, 0.2)):  # 続けて流れたら，最初の間に戻す
-            self.assertTrue(want - 0.01 < gap < want + 0.15, gaps)
+        want = [0.1, 0.2, 0.4, 0.4, 0.1, 0.2]  # 続けて流れたら，最初の間に戻す
+        self.assertEqual(waits[:6], want)
+        gaps = [b - a for a, b in zip(ends, script.times[1:])]
+        for gap, wait in zip(gaps, want):
+            self.assertGreater(gap, wait - 0.02, gaps)
 
     def test_cut_in_the_middle_of_a_frame(self):
         """途中で切れた枠は捨て，次の接続の枠とつなげない．"""
@@ -455,25 +480,19 @@ class Trouble(Case):
 
     def test_waiting_for_the_position_is_not_silence(self):
         """位置を送るまで流さない配信局．測位するまで切らずに待ち，無音は送ったときから数える．"""
-        got = []
-
-        def reply(line, *_):
-            line.sendall(b'ICY 200 OK\r\n\r\n')
-            line.settimeout(10)
-            while line.recv(4096):
-                got.append(time.monotonic())
-
+        asked = []  # 位置を見に来た時刻
+        self.corr._gga = lambda: asked.append(time.monotonic()) or self.gga
         self.corr.SILENCE, self.gga = 0.2, None
-        script = self.script(reply)
+        script = self.script(say(b'ICY 200 OK\r\n\r\n'))
         self.start(self.config(script.port, gga=5))
         self.until(lambda s: s['state'] == 'open')
         time.sleep(0.5)
         state, _ = self.corr.poll()
         self.assertEqual((state['state'], state['error'], len(script.requests)), ('open', '', 1))
-        self.gga = GGA
+        count, self.gga = len(asked), GGA
         state, _ = self.until(lambda s: s['state'] == 'lost')
         self.assertEqual(state['error'], 'TESTから0.2秒データなし．再接続待ち')
-        self.assertGreater(time.monotonic() - got[0], 0.15)
+        self.assertGreater(time.monotonic() - asked[count], 0.15)
 
     def test_silence_after_data_without_position(self):
         """位置がなくても流れた配信局が黙ったら，切れたとみる．"""
@@ -483,12 +502,20 @@ class Trouble(Case):
         self.assertEqual(state['error'], 'TESTから0.2秒データなし．再接続待ち')
 
     def test_silence_counts_from_the_last_byte(self):
+        """時計は，届いたのを見てから試験が進める．"""
         self.corr.SILENCE = 0.4
-        caster = self.caster(period=0.1)
-        self.start(self.config(caster.port))
+        clock, script = Clock(self), self.script(say(b'ICY 200 OK\r\n\r\n'))
+        self.start(self.config(script.port))
         self.until(lambda s: s['state'] == 'open')
-        time.sleep(1)
-        self.assertEqual((self.corr.poll()[0]['state'], len(caster.requests)), ('open', 1))
+        for number in range(10):
+            script.lines[0].sendall(REF)
+            self.until(lambda s: s['bytes'] == (number + 1) * len(REF))
+            clock.now += 0.1
+            time.sleep(0.06)  # 何も届かない回が，1回はある
+        self.assertEqual((self.corr.poll()[0]['state'], len(script.requests)), ('open', 1))
+        clock.now += 0.31
+        state, _ = self.until(lambda s: s['state'] == 'lost')
+        self.assertEqual(state['error'], 'TESTから0.4秒データなし．再接続待ち')
 
     def test_open_twice(self):
         first, second = self.caster(), self.caster()
@@ -497,8 +524,7 @@ class Trouble(Case):
         self.start(self.config(second.port))
         state, _ = self.until(lambda s: s['bytes'])
         self.assertEqual(state['state'], 'open')
-        time.sleep(0.15)
-        self.assertEqual(len(first._lines), 0)  # 前の接続は残らない
+        self.until(lambda _: not first._lines)  # 前の接続は残らない
 
     def test_close_leaves_nothing(self):
         caster = self.caster()
@@ -565,7 +591,9 @@ class Partner(Case):
         """途中で切れた枠が混ざっても，流れは続く．切れた枠1つにつき，失う正しい枠は，続きと取り違えた分だけ．"""
         for version in (1, 2):
             caster, sent = self.caster(mode='broken', version=version, period=0.02), []
-            with mock.patch('caster.epoch', lambda *args: sent.append(epoch(*args)) or sent[-1]):
+            # 基板へ書く側の番が遅れると，たまった分を捨てる（別の試験で見る）．ここでは捨てさせず，切れた枠で失う分だけを数える
+            kept = mock.patch.multiple(ntrip, QUEUE=10**9, LATE=10**9)
+            with kept, mock.patch('caster.epoch', lambda *args: sent.append(epoch(*args)) or sent[-1]):
                 self.written = b''
                 self.start(self.config(caster.port))
                 self.until(lambda s: s['sent'] > 20000)
@@ -605,19 +633,21 @@ class Position(Case):
     """位置（GGA）の送信．"""
 
     def test_interval_and_line_ends(self):
-        got = []
+        got, clock = [], Clock(self)
 
         def reply(line, *_):
             line.sendall(b'ICY 200 OK\r\n\r\n')
-            line.settimeout(5)
+            line.settimeout(20)
             while part := line.recv(4096):
-                got.append((time.monotonic(), part))
+                got.append(part)
 
         self.start(self.config(self.script(reply).port, gga=0.3))
-        self.until(lambda _: len(got) >= 4)
-        self.assertEqual({part for _, part in got}, {GGA + b'\r\n'})
-        for (a, _), (b, _) in zip(got, got[1:]):
-            self.assertTrue(0.28 < b - a < 0.6, b - a)
+        for number in range(1, 5):
+            self.until(lambda _: len(got) >= number)
+            clock.now += 0.29
+            time.sleep(0.12)  # 時計を見るのは0.05秒ごと
+            self.assertEqual(got, [GGA + b'\r\n'] * number)
+            clock.now += 0.02
 
     def test_only_a_real_position(self):
         """測位していない行，化けた行，例外は，まだないものとして1秒ごとに見る．"""
@@ -813,11 +843,12 @@ class Board(Case):
 
     def test_stuck(self):
         """書き込みが戻らなくても，受信，写し，切断は止まらない．たまった分は古い枠から捨てる．"""
-        gate, calls = threading.Event(), []
+        gate, calls, done = threading.Event(), [], []
 
         def sink(data):
             calls.append(data)
-            gate.wait(10)
+            gate.wait(20)
+            done.append(data)
             return {'ok': True, 'error': ''}
 
         self.addCleanup(gate.set)
@@ -830,9 +861,8 @@ class Board(Case):
         ntrip.NOTICE = 500
         self.assertIn('遅れ', state['error'])
         self.assertTrue(caster.sent.startswith(copy))
-        started = time.monotonic()
         self.assertTrue(self.corr.poll())
-        self.assertLess(time.monotonic() - started, 0.1)
+        self.assertEqual(done, [])  # ここまでのpoll()は，書き終わるのを待っていない
         gate.set()
         self.until(lambda s: s['sent'] > ntrip.QUEUE and not s['error'])
         self.corr.close()
@@ -892,8 +922,7 @@ class Board(Case):
         self.until(lambda s: s['bytes'] > 1000)
         self.assertEqual(len(calls), 1)
         gate.set()
-        state, _ = self.until(lambda s: s['sent'] > 1000)
-        self.assertEqual(state['sent'], sum(map(len, calls[1:])))  # 前の接続の分は数えない
+        self.until(lambda s: s['sent'] > 1000 and s['sent'] == sum(map(len, calls[1:])))  # 前の接続の分は数えない．渡している途中の分は，まだ数に入っていない
 
 
     def test_late_reader_does_not_cut_a_frame(self):
@@ -1051,10 +1080,11 @@ class Table(Case):
         rows = [b'STR;M%05d;name;RTCM 3.2;1004(1);2;GPS;NET;USA;40.00;%d.00;0;0;X;none;N;N;9600;\r\n' % (i, i % 180) for i in range(30000)]
         head = b'SOURCETABLE 200 OK\r\nContent-Type: text/plain\r\n\r\n'
         end = b'ENDSOURCETABLE\r\n'
-        started = time.monotonic()
+        self.corr.LIST = 60  # 読むのにかかる長さは，計算の量で見る．ほかの仕事で混んでいても変わらない
+        started = time.process_time()
         result = self.rows(say(head + b''.join(rows) + end))  # 約2.4 MB．相手は閉じない
         self.assertEqual((result['ok'], result['error'], len(result['list'])), (True, '', 30000))
-        self.assertLess(time.monotonic() - started, 5)
+        self.assertLess(time.process_time() - started, 5)
         few = b''.join(rows[:6])
         chunks = chunk(few[:100]) + chunk(few[100:]) + b'0\r\n\r\n'
         for reply, count in (
@@ -1198,16 +1228,18 @@ class SecondSerial(Case):
     @needs_pty
     def test_half_a_frame(self):
         master, _ = self.plug()
+        clock = Clock(self)
         self.start(self.config_)
         self.until(lambda s: s['state'] == 'open')
         os.write(master, REF[:10])
         state, copy = self.until(lambda s: s['bytes'] == 10)
         self.assertEqual((state['sent'], self.written, copy), (0, b'', REF[:10]))  # 写しは待たせない
-        time.sleep(0.4)  # 間のあとに枠の始まりが届いたら，前の枠は途中で切れたとみて捨てる．つなげない
+        clock.now += 0.4  # 間のあとに枠の始まりが届いたら，前の枠は途中で切れたとみて捨てる．つなげない
         for i in range(len(REF)):
             os.write(master, REF[i : i + 1])
-            time.sleep(0.03)
-        self.until(lambda s: s['bytes'] == 35 and s['sent'] == 25)
+            self.until(lambda s: s['bytes'] == 11 + i)
+            clock.now += 0.03
+        self.until(lambda s: s['sent'] == 25)
         self.assertEqual(self.calls, [REF])
 
     def test_socket_loses_nothing_at_the_start(self):
@@ -1323,12 +1355,16 @@ class File(Case):
         self.start({'kind': 'file', 'path': str(self.path), 'rate': rate, 'loop': loop})
 
     def test_rate(self):
-        began = time.monotonic()
+        clock = Clock(self)
         self.file(RTCM * 4, rate=1000)
-        time.sleep(1)
-        state = self.corr.poll()[0]
-        self.assertAlmostEqual(state['bytes'], 1000 * (time.monotonic() - began), delta=150)
-        self.assertAlmostEqual(state['rate'], state['bytes'] / 5)  # 直近5秒の平均
+        self.assertTrue(clock.read.wait(20))  # 流し始めた
+        for seconds in (0.25, 0.75, 1):
+            clock.now += seconds
+            bytes_ = round(1000 * (clock.now - 1000))
+            self.until(lambda s: s['bytes'] >= bytes_)
+            clock.settle()
+            state = self.corr.poll()[0]
+            self.assertEqual((state['bytes'], state['rate']), (bytes_, bytes_ / 5))  # 直近5秒の平均
         self.assertEqual((state['state'], state['kind'], state['name']), ('open', 'file', '基準局 1.rtcm3'))
 
     def test_loop(self):
@@ -1352,11 +1388,16 @@ class File(Case):
 
     def test_end_without_a_board(self):
         """基板へ書けないまま流し終えても，errorは空．sentは0のまま．"""
+        clock = Clock(self)
         self.corr = self.make(lambda _: {'ok': False, 'error': '接続していません'})
         self.file(REF * 20, rate=2000)
-        self.until(lambda s: s['error'] == '接続していません')
+        self.assertTrue(clock.read.wait(20))  # 流し始めた
+        clock.now += 0.1
+        _, first = self.until(lambda s: s['error'] == '接続していません')
+        clock.settle()
+        clock.now += 1
         state, copy = self.until(lambda s: s['state'] == 'closed')
-        self.assertEqual((state['error'], state['sent'], copy[-3:]), ('', 0, REF[-3:]))
+        self.assertEqual((state['error'], state['sent'], first + copy), ('', 0, REF * 20))
 
     def test_slow_board_loses_nothing(self):
         def sink(data):
@@ -1373,8 +1414,7 @@ class File(Case):
     def test_copies_are_limited(self):
         data = b''.join(b'%08d' % i + REF for i in range(50000))  # 1.65 MB
         self.file(data, rate=1e9)
-        time.sleep(0.2)
-        end = time.monotonic() + 8
+        end = time.monotonic() + 60
         while self.corr._run.state != 'closed' and time.monotonic() < end:
             time.sleep(0.02)
         state, copies = self.corr.poll()

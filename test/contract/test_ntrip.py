@@ -8,11 +8,14 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / 'test')]
+from app import ntrip  # noqa: E402
 from app.link import now_ms  # noqa: E402
 from app.ntrip import Corr  # noqa: E402
 from caster import Caster  # noqa: E402
@@ -20,6 +23,36 @@ from caster import Caster  # noqa: E402
 GGA = b'$GNGGA,055234.00,4004.73879510,N,11614.19821957,E,1,28,0.7,61.8089,M,-8.4923,M,,*50'
 SECRET = 'himitsu-9713'
 REF = bytes.fromhex('D300133ED7D30202980EDEEF34B4BD62AC0941986F33360B98')  # RTCMの1005の例．中に D3 02 02 がある
+
+
+class Clock:
+    """app/ntrip.py の時計の代わり．試験が進める．混んだ機械で，試験や受信の番が遅れても，結果が変わらない．"""
+
+    def __init__(self, case):
+        self.now = 1000.0  # 秒
+        self.read = threading.Event()  # 受信の側が時刻を見た
+        self._looks = 0  # 受信の側が時刻を見た回数
+        fake = types.SimpleNamespace(monotonic=self._monotonic, sleep=time.sleep)
+        for name, value in (('time', fake), ('now_ms', lambda: self.now * 1000)):
+            patch = mock.patch.object(ntrip, name, value)
+            patch.start()
+            case.addCleanup(patch.stop)
+
+    def _monotonic(self):
+        now = self.now
+        if threading.current_thread().name == 'corr-in':
+            self._looks += 1
+            self.read.set()
+        return now
+
+    def settle(self):
+        """ファイルを流す側が，今の時刻までの分を流し終え，次に時刻を見るまで待つ．
+
+        流したあとに時刻を2回見て，基板を待った長さを引く．その間に時計を進めると，進めた分が流れない．そのあと，流す分がないのを見て，また時刻を見る．
+        """
+        goal, end = self._looks + 4, time.monotonic() + 20
+        while self._looks < goal and time.monotonic() < end:
+            time.sleep(0.005)
 
 
 class CorrCase(unittest.TestCase):
@@ -185,10 +218,20 @@ class CorrTest(CorrCase):
             path = Path(folder) / '補正.rtcm3'
             data = b'# memo\r\nFRESET\r\n' + REF * 40 + REF[:6]  # 1022バイト．枠でない文字と，途中で終わる枠
             path.write_bytes(data)
-            started = time.monotonic()
+            clock = Clock(self)
             self.start({'kind': 'file', 'path': str(path), 'rate': 1024, 'loop': False})
-            state, copy = self.until(lambda s: s['state'] == 'closed')  # 流し終えたら閉じる
-            self.assertAlmostEqual(time.monotonic() - started, 1, delta=0.5)
+            self.assertTrue(clock.read.wait(20))  # 流し始めた
+            clock.now += 0.5
+            state, first = self.until(lambda s: s['bytes'] >= 512)
+            self.assertEqual((state['state'], state['bytes']), ('open', 512))
+            clock.settle()
+            clock.now += 0.49
+            state, second = self.until(lambda s: s['bytes'] >= 1013)
+            self.assertEqual((state['state'], state['bytes']), ('open', 1013))
+            clock.settle()
+            clock.now += 0.02
+            state, last = self.until(lambda s: s['state'] == 'closed')  # 流し終えたら閉じる
+            copy = first + second + last
             self.assertEqual((state['name'], state['error'], state['bytes'], state['sent']), ('補正.rtcm3', '', len(data), 1000))
             self.assertEqual((copy, self.written), (data, REF * 40))  # 写しは全部．基板へは枠だけ
             result = self.corr.open({'kind': 'file', 'path': str(Path(folder) / 'nai'), 'rate': 1024, 'loop': False})

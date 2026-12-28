@@ -65,20 +65,51 @@ def rtcm(number, payload=b''):
 STATION = bytes.fromhex('D300133ED7D30202980EDEEF34B4BD62AC0941986F33360B98')  # 1005の例．番号2003
 
 
-class Sim:
+class Host:
+    """動かした擬似UM982の入れ物．"""
+
+    def __init__(self, test, *options, speed=1):
+        self.speed, self._typed = speed, 0
+        self._process = subprocess.Popen(
+            [*program(), '--speed', str(speed), *options],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding='utf-8', errors='replace',
+        )
+        test.addCleanup(self.close)
+        self.ready = self._process.stdout.readline()
+
+    def type(self, text):
+        """入れ物の標準入力に1行書く．"""
+        self._process.stdin.write(text + '\n')
+        self._process.stdin.flush()
+
+    def sync(self):
+        """ここまでに送ったものを入れ物が読み終え，それまでの出力を全部書き終えるのを待つ．入れ物の番がなかなか来なくても，待ち足りないことがない．
+
+        入れ物は，標準入力，通信の順に読み，出力を書く，を繰り返す．知らない入力はエラー出力にそのまま出す．2回続けて出れば，その間に1巡している．
+        """
+        for _ in range(2):
+            self._typed += 1
+            self.type(f'sync {self._typed}')
+            while not (line := self._process.stderr.readline()).endswith(f'sync {self._typed}\n'):
+                if not line:
+                    raise AssertionError('入れ物が終わった')
+
+    def close(self):
+        self._process.kill()
+        self._process.wait()
+        self._process.stdin.close()
+        self._process.stdout.close()
+        self._process.stderr.close()
+
+
+class Sim(Host):
     """動かした擬似UM982と，そこへの1本の接続．"""
 
     def __init__(self, test, *options, speed=1, port=0):
-        self.speed = speed
-        self._process = subprocess.Popen(
-            [*program(), '--tcp', str(port), '--speed', str(speed), *options],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
-        )
-        test.addCleanup(self.close)
-        ready = self._process.stdout.readline()
-        found = re.fullmatch(r'READY socket://127\.0\.0\.1:(\d+)\n', ready)
+        super().__init__(test, '--tcp', str(port), *options, speed=speed)
+        found = re.fullmatch(r'READY socket://127\.0\.0\.1:(\d+)\n', self.ready)
         if not found:
-            raise AssertionError(ready)
+            raise AssertionError(self.ready)
         self.port = int(found[1])
         self.connect()
 
@@ -86,42 +117,47 @@ class Sim:
         if hasattr(self, '_line'):
             self._line.close()
         self._line = socket.create_connection(('127.0.0.1', self.port), seconds)
-        self._rest = b''
-
-    def type(self, text):
-        """入れ物の標準入力に1行書く．"""
-        self._process.stdin.write(text + '\n')
-        self._process.stdin.flush()
+        self._rest, self._lines = b'', []
 
     def close(self):
         if hasattr(self, '_line'):
             self._line.close()
-        self._process.kill()
-        self._process.wait()
-        self._process.stdin.close()
-        self._process.stdout.close()
+        super().close()
 
     def send(self, data):
         self._line.sendall(data if isinstance(data, bytes) else (data + '\r\n').encode())
 
-    def read(self, seconds, stop=None):
-        """擬似UM982の時計でseconds秒ぶんの行．stop(行)が真になったら，そこでやめる．"""
-        lines, end = [], time.monotonic() + seconds / self.speed
+    def _receive(self, seconds):
+        """届いた分を全部，行に分けてためる．seconds秒のうちに何も届かなければ偽．"""
+        self._line.settimeout(max(seconds, 0.001))
+        try:
+            part = self._line.recv(1 << 20)
+        except TimeoutError:
+            return False
+        if not part:
+            raise AssertionError('切れた')
+        *whole, self._rest = (self._rest + part).split(b'\n')
+        self._lines += [raw.decode('latin-1').rstrip('\r') for raw in whole]
+        return True
+
+    def read(self, seconds):
+        """今までに送ったものを擬似UM982が読み終えてから，その時計でseconds秒以上が過ぎるまでに出た行．"""
+        self.sync()
+        end = time.monotonic() + seconds / self.speed
         while (left := end - time.monotonic()) > 0:
-            self._line.settimeout(max(left, 0.001))
-            try:
-                part = self._line.recv(65536)
-            except TimeoutError:
-                break
-            if not part:
-                raise AssertionError('切れた')
-            *whole, self._rest = (self._rest + part).split(b'\n')
-            for raw in whole:
-                line = raw.decode('latin-1').rstrip('\r')
-                lines.append(line)
-                if stop and stop(line):
-                    return lines
+            self._receive(left)
+        self.sync()
+        self._receive(0.02)
+        lines, self._lines = self._lines, []
         return lines
+
+    def skip(self, text):
+        """textの入った行まで読み捨てる．"""
+        while not any(text in line for line in self._lines):
+            if not self._receive(20):
+                raise AssertionError(f'来ない：{text}')
+        while text not in self._lines.pop(0):
+            pass
 
     def ask(self, command, seconds=1):
         """命令を送り，その返事の行（$commandから先）を返す．周期の出力は混ざらない前提．"""
@@ -254,9 +290,8 @@ class FakeTest(unittest.TestCase):
         sim.send('SAVECONFIG')
         sim.send('GPGST 1')
         sim.read(3)
-        sim.send('RESET')
-        sim.read(1, lambda line: 'RESET,response' in line)
-        sim.send('MODE')  # 再起動の間に届いた命令は捨てる
+        sim.send('RESET\r\nMODE')  # 再起動の間に届いた命令は捨てる
+        sim.skip('RESET,response')
         lines = sim.read(8)
         self.assertEqual(lines[0], reply('$devicename,COM1'))
         self.assertTrue(only(lines, 'GGA'))
@@ -318,10 +353,8 @@ class FakeTest(unittest.TestCase):
         sim = Sim(self, speed=20)
         sim.send('UNIHEADINGA 0.1')
         before = sim.read(2)
-        sim.send('SIM CUT')
-        sim.read(1)
-        sim.send('VERSIONA')  # 黙っている間は返事もしない
-        lines = before[-5:] + sim.read(11)
+        sim.send('SIM CUT\r\nVERSIONA')  # 黙っている間は返事もしない
+        lines = before[-5:] + sim.read(12)
         self.assertEqual(only(lines, 'VERSIONA'), [])
         ms = [int(line.split(',')[5]) for line in only(lines, 'UNIHEADINGA')]
         self.assertAlmostEqual(max(b - a for a, b in zip(ms, ms[1:])), 5000, delta=400)
@@ -392,8 +425,14 @@ class FakeTest(unittest.TestCase):
         # Windowsは，断られても0.5秒ごとに2秒まで試し続ける．その間に戻ってつながるので，短く区切る
         with self.assertRaises((ConnectionError, TimeoutError) if WINDOWS else ConnectionError):
             sim.connect(0.3)
-        time.sleep(1.2)
-        sim.connect()
+        end = time.monotonic() + 20
+        while True:
+            try:
+                sim.connect()
+                break
+            except (ConnectionError, TimeoutError):
+                self.assertLess(time.monotonic(), end, '戻らない')
+                time.sleep(0.05)
         self.assertTrue(only(sim.read(1), 'GGA'))  # 電源は切れていないので，頼んだ出力は続いている
         sim.close()
         again = Sim(self, port=sim.port)  # 同じ番号ですぐ起動し直せる
@@ -404,13 +443,8 @@ class FakeTest(unittest.TestCase):
         import termios
         import tty
 
-        process = subprocess.Popen(
-            [*program(), '--pty', '--speed', '5'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True
-        )
-        self.addCleanup(process.stdout.close)
-        self.addCleanup(process.wait)
-        self.addCleanup(process.kill)
-        path = re.fullmatch(r'READY (/dev/\S+)\n', process.stdout.readline())[1]
+        host = Host(self, '--pty', speed=5)
+        path = re.fullmatch(r'READY (/dev/\S+)\n', host.ready)[1]
         port = os.open(path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
         self.addCleanup(os.close, port)
         tty.setraw(port)
@@ -419,9 +453,9 @@ class FakeTest(unittest.TestCase):
             mode = termios.tcgetattr(port)
             mode[4] = mode[5] = speed
             termios.tcsetattr(port, termios.TCSANOW, mode)
-            time.sleep(0.1)
+            host.sync()
             os.write(port, command)
-            time.sleep(0.3)
+            host.sync()
             try:
                 return os.read(port, 4096)
             except BlockingIOError:

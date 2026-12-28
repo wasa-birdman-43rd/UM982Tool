@@ -23,6 +23,7 @@ from app.link import Link  # noqa: E402
 from test.needs import needs_pty  # noqa: E402
 
 GGA = '$GNGGA,055234.00,4004.73879510,N,11614.19821957,E,1,28,0.7,61.8089,M,-8.4923,M,,*50'
+GPS = GGA.replace('$GNGGA', '$GPGGA').replace('*50', '*4E')  # 検査は50に，NとPの違いの1Eを重ねた値
 HDG = (
     '#UNIHEADINGA,89,GPS,FINE,2251,168052600,0,0,18,11;SOL_COMPUTED,NARROW_INT,0.3718,67.0255,-0.7974,0.0000,'
     '0.8065,3.3818,"999",31,21,21,18,3,01,3,f3*ece5bb07'
@@ -79,6 +80,13 @@ class LinkCase(unittest.TestCase):
                 return lines, times, state
             self.assertLess(time.monotonic(), end, f'時間切れ：{lines[-3:]} {state["state"]} {state["error"]}')
             time.sleep(0.01)
+
+    def gga_is(self, link, line, seconds=20):
+        """その行（GGA）が届くまで待つ．poll()は呼ばない．"""
+        end = time.monotonic() + seconds
+        while link.last_gga != line.encode():
+            self.assertLess(time.monotonic(), end, f'時間切れ：{link.last_gga}')
+            time.sleep(0.005)
 
 
 class ShapeTest(LinkCase):
@@ -211,16 +219,16 @@ class ReconnectTest(LinkCase):
         board, link = self.connect()
         opens = link.poll()['opens']
         board.send(GGA + '\r\n')
-        time.sleep(0.2)
+        self.gga_is(link, GGA)
         board.close()
         again = Board(board.port)
         self.addCleanup(again.close)
         again.accept()
-        again.send(HDG + '\r\n')
-        time.sleep(0.3)  # ここまで一度もpoll()を呼ばない（最小化で間があいたとき）
+        again.send(HDG + '\r\n' + GPS + '\r\n')
+        self.gga_is(link, GPS)  # ここまで一度もpoll()を呼ばない（最小化で間があいたとき）
         first, second = link.poll(), link.poll()
         self.assertEqual((first['lines'], first['state'], first['opens']), ([GGA], 'lost', opens))
-        self.assertEqual((second['lines'], second['state'], second['opens']), ([HDG], 'open', opens + 1))
+        self.assertEqual((second['lines'], second['state'], second['opens']), ([HDG, GPS], 'open', opens + 1))
 
     def test_close_stops_reconnecting(self):
         board, link = self.connect()
@@ -347,13 +355,20 @@ class AutoTest(LinkCase):
 
         for pair in pairs:
             self.addCleanup(finish, pair)
-        link, shown = self.link(), [0, 1]
-        link.ports = lambda: [{'device': names[i], 'name': '', 'id': same} for i in shown]
+        link, shown, looks = self.link(), [0, 1], []
+
+        def ports():
+            found = [{'device': names[i], 'name': '', 'id': same} for i in shown]
+            looks.append(found)
+            return found
+
+        link.ports = ports
         self.assertTrue(link.open(names[0], 115200)['ok'])
         shown[:] = [1]
+        before = len(looks)
         finish(pairs[0])  # 抜いた．別の機器（1）は前から挿さっている
-        self.until(link, lambda _, state: state['state'] == 'lost')
-        time.sleep(1.5)
+        # 切れてから，はじめに一覧を見て，そのあと開き直しも試すまで．はじめに見る前に挿したものは，前から挿さっていたとみなされる
+        self.until(link, lambda _, state: len(looks) >= before + 3)
         self.assertEqual(link.poll()['state'], 'lost')
         shown[:] = [1, 2]
         _, _, state = self.until(link, lambda _, state: state['state'] == 'open')

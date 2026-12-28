@@ -56,13 +56,13 @@ def ecef(lat, lon, height):
     return (n + height) * math.cos(lat) * math.cos(lon), (n + height) * math.cos(lat) * math.sin(lon), (n * (1 - e2) + height) * math.sin(lat)
 
 
-def ask(port, path, headers='', seconds=0.6):
-    """1回の要求を送り，相手が閉じるか時間が来るまで読む．"""
+def ask(port, path, headers='', enough=lambda got: False, seconds=20):
+    """1回の要求を送り，相手が閉じるか，enough(届いた分)が真になるか，時間が来るまで読む．"""
     with socket.create_connection(('127.0.0.1', port), 5) as line:
         line.sendall(f'GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nUser-Agent: NTRIP test\r\n{headers}\r\n'.encode())
         line.settimeout(0.1)
         got, end = b'', time.monotonic() + seconds
-        while time.monotonic() < end:
+        while time.monotonic() < end and not enough(got):
             try:
                 part = line.recv(65536)
             except TimeoutError:
@@ -73,6 +73,11 @@ def ask(port, path, headers='', seconds=0.6):
         return got
 
 
+def epochs(count):
+    """count周期ぶん．どの周期も1124で終わる．"""
+    return lambda got: frames(got)[0].count(1124) >= count
+
+
 class CasterTest(unittest.TestCase):
     def test_shape(self):
         self.assertEqual(MODES, ('ok', 'garbled', 'cut', 'broken', 'mute'))
@@ -81,7 +86,7 @@ class CasterTest(unittest.TestCase):
 
     def test_version_1(self):
         with Caster(period=0.05) as caster:
-            got = ask(caster.port, '/TEST')
+            got = ask(caster.port, '/TEST', enough=epochs(1))
             self.assertTrue(got.startswith(b'ICY 200 OK\r\n'), got[:40])
             body = got.split(b'\r\n\r\n', 1)[1] if b'\r\n\r\n' in got else got.split(b'\r\n', 1)[1]
             numbers, _ = frames(body)
@@ -96,12 +101,12 @@ class CasterTest(unittest.TestCase):
         for got, want in zip(station(example), (1114104.5999, -4850729.7108, 3975521.4643)):
             self.assertAlmostEqual(got, want, places=4)
         with Caster(period=0.05) as caster:
-            got = station(ask(caster.port, '/TEST'))
+            got = station(ask(caster.port, '/TEST', enough=epochs(1)))
         self.assertLess(math.dist(got, ecef(35.32, 136.28, 130)), 1)
 
     def test_version_2(self):
         with Caster(version=2, period=0.05) as caster:
-            got = ask(caster.port, '/TEST', 'Ntrip-Version: Ntrip/2.0\r\n')
+            got = ask(caster.port, '/TEST', 'Ntrip-Version: Ntrip/2.0\r\n', enough=lambda got: len(got) > 4000)  # 1周期は約1000バイト
             head, body = got.split(b'\r\n\r\n', 1)
             self.assertTrue(head.startswith(b'HTTP/1.1 200 OK'), head)
             self.assertIn(b'transfer-encoding: chunked', head.lower())
@@ -112,7 +117,7 @@ class CasterTest(unittest.TestCase):
         with Caster(user='u', password='p', period=0.05) as caster:
             self.assertIn(b' 401 ', ask(caster.port, '/TEST').split(b'\r\n')[0])
             token = base64.b64encode(b'u:p').decode()
-            self.assertIn(b' 200 OK', ask(caster.port, '/TEST', f'Authorization: Basic {token}\r\n').split(b'\r\n')[0])
+            self.assertIn(b' 200 OK', ask(caster.port, '/TEST', f'Authorization: Basic {token}\r\n', enough=lambda got: b'\r\n' in got).split(b'\r\n')[0])
 
     def test_table(self):
         with Caster() as caster:
@@ -132,21 +137,21 @@ class CasterTest(unittest.TestCase):
                 line.sendall(b'GET /TEST HTTP/1.0\r\nUser-Agent: NTRIP test\r\n\r\n')
                 line.recv(100)
                 line.sendall(b'$GPGGA,1*00\r\n')
-                end = time.monotonic() + 3
+                end = time.monotonic() + 20
                 while not caster.requests[0]['gga'] and time.monotonic() < end:
                     time.sleep(0.02)
             self.assertEqual(caster.requests[0]['gga'], [b'$GPGGA,1*00'])
 
     def test_bad_modes(self):
         with Caster(mode='broken', period=0.05) as caster:
-            numbers, rest = frames(ask(caster.port, '/TEST').split(b'\r\n\r\n', 1)[1])
+            numbers, rest = frames(ask(caster.port, '/TEST', enough=epochs(3)).split(b'\r\n\r\n', 1)[1])
             self.assertGreater(len(numbers), 3)
             self.assertGreater(rest, 0)
         with Caster(mode='mute') as caster:
             self.assertEqual(ask(caster.port, '/TEST', seconds=0.3), b'')
         with Caster(mode='cut', period=0.05) as caster:
             started = time.monotonic()
-            ask(caster.port, '/TEST', seconds=6)
+            ask(caster.port, '/TEST')
             self.assertAlmostEqual(time.monotonic() - started, 3, delta=1)
 
     def test_command_line(self):
@@ -157,7 +162,7 @@ class CasterTest(unittest.TestCase):
         try:
             line = process.stdout.readline()
             self.assertRegex(line, r'^READY 127\.0\.0\.1:\d+\n$')
-            self.assertTrue(ask(int(line.rsplit(':', 1)[1]), '/TEST', seconds=0.3).startswith(b'ICY 200 OK'))
+            self.assertTrue(ask(int(line.rsplit(':', 1)[1]), '/TEST', enough=lambda got: b'\r\n' in got).startswith(b'ICY 200 OK'))
         finally:
             process.kill()
             process.wait()
