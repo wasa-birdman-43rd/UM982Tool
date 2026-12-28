@@ -2,7 +2,7 @@
 'use strict';
 const A = require('node:assert/strict');
 const path = require('node:path');
-const { suite, scene, ROOT } = require('./_exe.js');
+const { suite, scene, sleep, ROOT } = require('./_exe.js');
 
 const main = async (exe) => (await exe.win('windows')).find((one) => one.title === 'UM982Tool');
 const front = (exe) => async () => (await exe.win('front') || {}).hwnd === (await main(exe)).hwnd;
@@ -49,5 +49,19 @@ suite(() => {
     await exe.until('元に戻る', async () => (await main(exe)).minimized, false);
     await exe.win('maximize');
     await exe.until('最大化', async () => (await main(exe)).maximized, true);
+  });
+
+  // 前は，題を読むのに窓の返事を0.5秒だけ待っていて，忙しい窓を「ない」と取り違えた（実行52316500732．docs/DECISIONS.md の段階7）
+  scene('台：返事をしない窓も見つけ，閉じられる', async (exe) => {
+    const before = await main(exe);
+    await exe.until('ふだんは，返事をする', () => exe.win('answer'), (ms) => ms !== null);
+    await exe.win('freeze');
+    A.equal(await exe.win('answer'), null); // 本当に，返事をしない
+    A.deepEqual(await main(exe), before);
+    A.ok((await exe.win('children', before.hwnd)).some((part) => part.title === null)); // 読めなかったものを，空の文字にしない
+    const [ms] = await Promise.all([exe.quit(), sleep(1500).then(() => exe.win('thaw'))]);
+    A.ok(ms > 1000, `止めている間に終わった：${ms} ms`);
+    // なくなったあとは，見つからない．何があったかが，失敗の文だけで分かる
+    await A.rejects(exe.win('close'), (e) => e.message.includes('UM982Toolの窓がない\n今ある窓：') && new RegExp(`\\[${exe.pid}, '[^']+', '(?!動いている)`).test(e.message));
   });
 }, 1);

@@ -15,22 +15,28 @@ import zlib
 from pathlib import Path
 
 TITLE = 'UM982Tool'
+ANSWER = 5000  # ms．入力欄の文字の読み書きで，相手の窓の返事を待つ長さ．返事が要るのは，ほかに children() の title と，answer()
 
 
 class Processes:
-    """プロセスの側．OSごとの中身は _snapshot，_born，_usage，_command，_stop，owner．"""
+    """プロセスの側．OSごとの中身は _snapshot，_state，_usage，_command，_stop，owner．"""
 
     def __init__(self):
         self._runs = []  # 追っているもの．[{pid: 作られた時刻}, …]．番号は使い回されるので，時刻と組で見分ける
         self._strangers = set()  # 親の番号は合うが，その番号を使い回した別のものの子．[(pid, 作られた時刻)]
+        self._names = {}  # 追っているものの名前．{(pid, 作られた時刻): 名前}．終わったあとに，何だったかを書くため
+        self._missed = []  # _keep が一覧を読めなかった訳
         self._lock = threading.Lock()
         threading.Thread(target=self._keep, daemon=True).start()
 
     def _keep(self):
         while True:  # 途中で親が終わっても子をたどれるように，こまめに見る
             time.sleep(0.2)
-            with self._lock:
-                self._look()
+            try:
+                with self._lock:
+                    self._look()
+            except OSError as error:  # 次の回で見る．操作の側で読めなかったときは，そこで失敗になる
+                self._missed.append(str(error))
 
     def _look(self):
         """子孫を足す．返すのは，今あるもの全部 {pid: (親, 名前)}．"""
@@ -50,7 +56,24 @@ class Processes:
                     else:
                         self._strangers.add((pid, born))
                 run.update(more)
+            for pid, born in run.items():
+                if pid in now:
+                    self._names.setdefault((pid, born), now[pid][1])
         return now
+
+    def _born(self, pid):
+        return self._state(pid)[0]
+
+    def _fates(self):
+        """最後に起動したものと子孫の，今の様子．終わったものも入れる．[[pid, 名前, 様子], …]"""
+        found = []
+        with self._lock:
+            now = self._look()
+            for pid, born in (self._runs[-1] if self._runs else {}).items():
+                when, why = self._state(pid)
+                why = why or ('番号を使い回した別のもの' if when != born else '動いている' if pid in now else '一覧にない')
+                found.append([pid, self._names.get((pid, born), '？'), why])
+        return found
 
     def follow(self, pid):
         with self._lock:
@@ -111,11 +134,12 @@ class Linux(Processes):
                 found[int(place.name)] = (int(parent), text[text.index('(') + 1 : text.rindex(')')])
         return found
 
-    def _born(self, pid):
+    def _state(self, pid):
+        """(作られた時刻, '')．動いていなければ (None, その訳)．"""
         try:
-            return int(Path(f'/proc/{pid}/stat').read_text().rpartition(')')[2].split()[19])
+            return int(Path(f'/proc/{pid}/stat').read_text().rpartition(')')[2].split()[19]), ''
         except OSError:
-            return None
+            return None, '番号がない'
 
     def _usage(self, pid):
         try:
@@ -199,6 +223,9 @@ if os.name == 'nt':
         (kernel32, 'GetExitCodeProcess', w.BOOL, w.HANDLE, P),
         (kernel32, 'TerminateProcess', w.BOOL, w.HANDLE, w.UINT),
         (kernel32, 'CloseHandle', w.BOOL, w.HANDLE),
+        (kernel32, 'OpenThread', w.HANDLE, w.DWORD, w.BOOL, w.DWORD),
+        (kernel32, 'SuspendThread', w.DWORD, w.HANDLE),
+        (kernel32, 'ResumeThread', w.DWORD, w.HANDLE),
         (kernel32, 'CreateFileW', w.HANDLE, w.LPCWSTR, w.DWORD, w.DWORD, P, w.DWORD, w.DWORD, w.HANDLE),
         (kernel32, 'GetCurrentThreadId', w.DWORD),
         (psapi, 'GetProcessMemoryInfo', w.BOOL, w.HANDLE, P, w.DWORD),
@@ -207,6 +234,8 @@ if os.name == 'nt':
         (user32, 'EnumWindows', w.BOOL, EACH, w.LPARAM),
         (user32, 'EnumChildWindows', w.BOOL, w.HWND, EACH, w.LPARAM),
         (user32, 'SendMessageTimeoutW', w.LPARAM, w.HWND, w.UINT, w.WPARAM, P, w.UINT, w.UINT, P),
+        (user32, 'GetWindowTextW', ctypes.c_int, w.HWND, w.LPWSTR, ctypes.c_int),
+        (user32, 'IsHungAppWindow', w.BOOL, w.HWND),
         (user32, 'GetClassNameW', ctypes.c_int, w.HWND, w.LPWSTR, ctypes.c_int),
         (user32, 'GetWindowThreadProcessId', w.DWORD, w.HWND, P),
         (user32, 'IsWindowVisible', w.BOOL, w.HWND),
@@ -277,23 +306,32 @@ if os.name == 'nt':
         def _snapshot(self):
             found, one = {}, Entry(size=ctypes.sizeof(Entry))
             handle = kernel32.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
+            if handle in (None, ctypes.c_void_p(-1).value):  # 読めなかったことを，1つもないことにしない
+                raise ctypes.WinError(ctypes.get_last_error())
             more = kernel32.Process32FirstW(handle, ctypes.byref(one))
+            error = ctypes.get_last_error()
             while more:
                 found[one.pid] = (one.parent, one.name)
                 more = kernel32.Process32NextW(handle, ctypes.byref(one))
             kernel32.CloseHandle(handle)
+            if not found:
+                raise ctypes.WinError(error)
             return found
 
-        def _born(self, pid):
-            """作られた時刻．終わったものはNone．誰かが握っている間は，終わっても番号が残る．"""
+        def _state(self, pid):
+            """(作られた時刻, '')．動いていなければ (None, その訳)．誰かが握っている間は，終わっても番号が残る．"""
 
             def work(handle):
                 code, made, others = w.DWORD(), ctypes.c_uint64(), [ctypes.c_uint64() for _ in range(3)]
-                kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
-                kernel32.GetProcessTimes(handle, ctypes.byref(made), *map(ctypes.byref, others))
-                return made.value if code.value == 259 else None  # STILL_ACTIVE
+                if not (kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) and kernel32.GetProcessTimes(handle, ctypes.byref(made), *map(ctypes.byref, others))):
+                    return None, f'調べられない（エラー {ctypes.get_last_error()}）'
+                return (made.value, '') if code.value == 259 else (None, f'終わった（終了コード {code.value}）')  # 259は STILL_ACTIVE
 
-            return self._with(pid, 0x1000, work)
+            found = self._with(pid, 0x1000, work)
+            if found:
+                return found
+            error = ctypes.get_last_error()
+            return None, '番号がない' if error == 87 else f'開けない（エラー {error}）'  # ERROR_INVALID_PARAMETER
 
         def _usage(self, pid):
             memory = Memory(size=ctypes.sizeof(Memory))
@@ -331,18 +369,30 @@ if os.name == 'nt':
 
         # ---- 窓を調べる ----
 
-        def _text(self, hwnd):
-            text, done = ctypes.create_unicode_buffer(1024), SIZE()
-            user32.SendMessageTimeoutW(hwnd, 0x000D, 1024, text, 2, 500, ctypes.byref(done))  # WM_GETTEXT．固まった窓では待たない
-            return text.value
+        def _ask(self, hwnd, message, number=0, data=None, wait=ANSWER):
+            """窓に送り，返事を待つ．返すのは，返事までのms．waitミリ秒たっても返事がないか，窓がなければ None．"""
+            began = time.perf_counter()
+            if not user32.SendMessageTimeoutW(hwnd, message, number, data, 2, wait, ctypes.byref(SIZE())):  # 2は，固まったとみなされた窓では待たない
+                return None
+            return round((time.perf_counter() - began) * 1000, 1)
+
+        def text(self, hwnd, wait=ANSWER):
+            """部品の文字．相手の返事がないと読めない．読めなければ None．空の '' とは区別する．"""
+            text = ctypes.create_unicode_buffer(1024)
+            return None if self._ask(hwnd, 0x000D, 1024, text, wait) is None else text.value  # WM_GETTEXT
 
         def _window(self, hwnd):
-            name, pid, place = ctypes.create_unicode_buffer(256), w.DWORD(), w.RECT()
+            """窓の様子．相手の返事が要らない読み方だけを使う．忙しい窓を，ないことや題がないことにしないため．
+
+            GetWindowTextWは，ほかのプロセスの窓では，Windowsが持っている題を返し，相手に聞かない．部品の文字は，これでは読めない．
+            """
+            title, name, pid, place = ctypes.create_unicode_buffer(1024), ctypes.create_unicode_buffer(256), w.DWORD(), w.RECT()
+            user32.GetWindowTextW(hwnd, title, 1024)
             user32.GetClassNameW(hwnd, name, 256)
             user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
             user32.GetWindowRect(hwnd, ctypes.byref(place))
             return {
-                'hwnd': hwnd, 'title': self._text(hwnd), 'class': name.value, 'pid': pid.value,
+                'hwnd': hwnd, 'title': title.value, 'class': name.value, 'pid': pid.value, 'hung': bool(user32.IsHungAppWindow(hwnd)),
                 'visible': bool(user32.IsWindowVisible(hwnd)), 'minimized': bool(user32.IsIconic(hwnd)), 'maximized': bool(user32.IsZoomed(hwnd)),
                 'rect': [place.left, place.top, place.right - place.left, place.bottom - place.top],
                 'enabled': bool(user32.IsWindowEnabled(hwnd)), 'owner': user32.GetWindow(hwnd, 4), 'id': user32.GetDlgCtrlID(hwnd),
@@ -351,7 +401,8 @@ if os.name == 'nt':
         def _list(self, start, *first):
             found = []
             back = EACH(lambda hwnd, _: found.append(hwnd) or True)
-            start(*first, back, 0)
+            if not start(*first, back, 0) and not first:  # EnumWindowsだけ．EnumChildWindowsの戻り値は，使わない決まり
+                raise ctypes.WinError(ctypes.get_last_error())
             return found
 
         def admin(self):
@@ -361,16 +412,27 @@ if os.name == 'nt':
         def windows(self, every=False):
             """見えている一番上の段の窓．前にあるものから．exeのものだけ．everyなら，ほかのソフトのものも．
 
-            [{hwnd, title, class, pid, visible, minimized, maximized, rect:[左,上,幅,高さ], enabled, owner, id}]
+            [{hwnd, title, class, pid, hung, visible, minimized, maximized, rect:[左,上,幅,高さ], enabled, owner, id}]
             enabledは，操作を受けるか（上に知らせや保存の窓が出ている間は偽）．ownerは，その窓を出した窓．idは，部品の番号（部品だけ）．
+            hungは，Windowsが「応答なし」とみなしているか（5秒たってから真になる）．
             """
             mine = {one['pid'] for one in self.processes()}
             found = [self._window(hwnd) for hwnd in self._list(user32.EnumWindows) if user32.IsWindowVisible(hwnd)]
             return [one for one in found if every or one['pid'] in mine]
 
-        def children(self, hwnd):
-            """窓の中の部品．知らせの窓の文や，保存の窓のボタンを読むため．"""
-            return [self._window(one) for one in self._list(user32.EnumChildWindows, hwnd)]
+        def children(self, hwnd, wait=500):
+            """窓の中の部品．知らせの窓の文や，保存の窓のボタンを読むため．waitミリ秒で文字を読めなかったものは，titleが None．"""
+            found, silent = [], set()  # silentは，返事をしなかったスレッド．その部品を，1つずつ待たない
+            for one in self._list(user32.EnumChildWindows, hwnd):
+                text = None if user32.GetWindowThreadProcessId(one, None) in silent else self.text(one, wait)
+                if text is None:
+                    silent.add(user32.GetWindowThreadProcessId(one, None))  # 待つ間に部品がなくなったときは0で，ほかの部品は待つ
+                found.append({**self._window(one), 'title': text})
+            return found
+
+        def answer(self, hwnd=None, wait=500):
+            """窓が返事をするまでのms．waitミリ秒でしなければ None．何も起こさない合図（WM_NULL）で見る．"""
+            return self._ask(hwnd or self._main(), 0, wait=wait)
 
         def front(self):
             """一番前の窓．なければNone．"""
@@ -425,7 +487,23 @@ if os.name == 'nt':
             for one in self.windows():
                 if one['title'] == TITLE and one['class'] != '#32770':  # #32770は，知らせの窓と，保存と開く窓
                     return one['hwnd']
-            raise LookupError(f'{TITLE}の窓がない')
+            raise LookupError(f'{TITLE}の窓がない\n{self._report()}')
+
+        def _report(self):
+            """窓が見つからないときの文に足す．起動したものの見える窓と，題が同じ窓，「応答なし」の代わりの窓（Ghost）と，プロセス．"""
+            mine, found, hidden = {one['pid'] for one in self.processes()}, [], 0
+            for one in map(self._window, self._list(user32.EnumWindows)):
+                ours = one['pid'] in mine
+                if ours and one['visible'] or one['title'].startswith(TITLE) or one['class'] == 'Ghost':
+                    answer = self.answer(one['hwnd'])
+                    found.append([
+                        one['title'], one['class'], f'pid {one["pid"]}' + ('' if ours else '（起動したものではない）'), one['rect'],
+                        '見える' if one['visible'] else '見えない', '返事なし' if answer is None else f'返事 {answer} ms', *(['応答なし'] if one['hung'] else []),
+                    ])
+                else:
+                    hidden += ours
+            missed = f'\nプロセスの一覧を読めなかった {len(self._missed)}回：{self._missed[-1]}' if self._missed else ''
+            return f'今ある窓：{found}　起動したものの，ほかの見えない窓 {hidden}\n追っているプロセス：{self._fates()}{missed}'
 
         # ---- 窓を動かす．hwndを省くと，ツールの窓 ----
 
@@ -439,9 +517,11 @@ if os.name == 'nt':
             user32.ShowWindowAsync(hwnd or self._main(), 3)
 
         def close(self, hwnd=None):
-            """右上の×と同じ．"""
-            if not user32.PostMessageW(hwnd or self._main(), 0x0112, 0xF060, 0):  # WM_SYSCOMMAND，SC_CLOSE
-                raise ctypes.WinError(ctypes.get_last_error())
+            """右上の×と同じ．返すのは，その前に見た answer()．返事をしない窓にも，×はあとで届く．"""
+            hwnd = hwnd or self._main()
+            answer = self.answer(hwnd)
+            self._post(hwnd, 0x0112, 0xF060)  # WM_SYSCOMMAND，SC_CLOSE
+            return answer
 
         def end_task(self, hwnd=None):
             """タスクの終了，taskkill（/Fなし）と同じ．×と違い，保存の窓が出ている間も届く．"""
@@ -457,6 +537,16 @@ if os.name == 'nt':
             user32.AttachThreadInput(here, there, False)
             return user32.GetForegroundWindow() == hwnd
 
+        def freeze(self, hwnd=None):
+            """窓のスレッドを止める．忙しくて返事をしない窓の代わり．thaw() で動かす．"""
+            self._frozen = kernel32.OpenThread(0x0002, False, user32.GetWindowThreadProcessId(hwnd or self._main(), None))  # THREAD_SUSPEND_RESUME
+            if not self._frozen or kernel32.SuspendThread(self._frozen) == 0xFFFFFFFF:
+                raise ctypes.WinError(ctypes.get_last_error())
+
+        def thaw(self):
+            kernel32.ResumeThread(self._frozen)
+            kernel32.CloseHandle(self._frozen)
+
         # ---- 保存と開く窓．使うのは _dialog.js ----
 
         def _post(self, hwnd, message, number=0):
@@ -465,10 +555,10 @@ if os.name == 'nt':
 
         def fill(self, hwnd, text):
             """入力欄を，打ったのと同じに書き替える．返すのは，そのあとの文字．"""
-            done = SIZE()
-            user32.SendMessageTimeoutW(hwnd, 0x00B1, 0, -1, 2, 2000, ctypes.byref(done))  # EM_SETSEL．全部を選ぶ
-            user32.SendMessageTimeoutW(hwnd, 0x00C2, 1, ctypes.create_unicode_buffer(text), 2, 2000, ctypes.byref(done))  # EM_REPLACESEL
-            return self._text(hwnd)
+            for message, number, data in ((0x00B1, 0, -1), (0x00C2, 1, ctypes.create_unicode_buffer(text))):  # EM_SETSEL（全部を選ぶ），EM_REPLACESEL
+                if self._ask(hwnd, message, number, data) is None:
+                    raise TimeoutError(f'入力欄が，{ANSWER / 1000:g}秒たっても返事をしない')
+            return self.text(hwnd)
 
         def push(self, hwnd):
             """ボタンを押す．"""

@@ -7,6 +7,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent), str(HERE / 'windows')]
@@ -112,6 +113,39 @@ class ProcessTest(unittest.TestCase):
         finally:
             other.kill()
             other.wait()
+
+    def test_what_became_of_each_process(self):
+        """窓が見つからないときの文に足す，プロセスの様子．"""
+        parent = subprocess.Popen(['sh', '-c', 'sleep 60 & read x'], stdin=subprocess.PIPE)  # 標準入力を閉じると，親だけが終わる
+        win = _win.make()
+        try:
+            self.assertEqual(win._fates(), [])  # まだ何も追っていない
+            end = time.monotonic() + 10
+            while (parent.pid, 'sleep') not in win._snapshot().values() and time.monotonic() < end:
+                time.sleep(0.02)
+            win.follow(parent.pid)
+            self.assertEqual([rest for _, *rest in win._fates()], [['sh', '動いている'], ['sleep', '動いている']])
+            parent.communicate()
+            self.assertEqual([rest for _, *rest in win._fates()], [['sh', '番号がない'], ['sleep', '動いている']])
+        finally:
+            win.end()
+
+    def test_a_list_that_cannot_be_read_is_not_an_empty_list(self):
+        win, real = _win.make(), _win.Linux._snapshot
+        child = subprocess.Popen(['sleep', '60'])
+        try:
+            win.follow(child.pid)
+            with mock.patch.object(_win.Linux, '_snapshot', side_effect=OSError('読めない')):
+                self.assertRaises(OSError, win.processes)
+                time.sleep(0.5)  # こまめに見る側は，止まらない
+            self.assertIn('読めない', win._missed)
+            self.assertEqual([one['pid'] for one in win.processes()], [child.pid])
+            with mock.patch.object(_win.Linux, '_snapshot', autospec=True, side_effect=real) as look:
+                time.sleep(0.5)
+                self.assertTrue(look.called)
+        finally:
+            win.end()
+            child.wait()
 
 
 if __name__ == '__main__':

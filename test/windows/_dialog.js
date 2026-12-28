@@ -3,7 +3,7 @@
    const { main, opened, ways } = require('./_dialog.js');
    await exe.menu('ファイル', 'CSVで書き出す');
    const box = await opened(exe);          出るのを待つ．ツールの窓が出したもので，そのあいだツールの窓は操作を受けないことも確かめる
-   box.name()                              ファイル名の欄の文字
+   box.name()                              ファイル名の欄の文字．窓が返事をしなければ null
    await box.fill('C:\\…\\名前.csv')       ファイル名を入れる
    await box.ok()  await box.cancel()      押して，窓が消えるのを待つ．await box.gone() は，消えていれば真
    const ask = await box.asked()           保存を押して，上書きの確認が出るのを待つ．await ask.yes()  await ask.no()
@@ -41,7 +41,7 @@ class Box {
     const all = (await this.parts()).filter((p) => p.class === 'Edit' && p.visible);
     return all.find((p) => NAME.includes(p.id)) || (all.length === 1 ? all[0] : undefined); // 番号がほかの値でも，1つしかなければそれ
   }
-  async name() { return ((await this.edit()) || {}).title; }
+  async name() { const edit = await this.edit(); return edit && this.exe.win('text', edit.hwnd); }
   /* 場所の欄の文字．「Address: C:\…」の形．確かめには使わない */
   async place() { return (await this.parts()).filter((p) => p.class === 'ToolbarWindow32' && p.visible).map((p) => p.title).find((t) => /[:：]/.test(t)) || ''; }
   async fill(text) { A.equal(await this.exe.win('fill', (await this.edit()).hwnd, text), text); }
@@ -78,7 +78,7 @@ class Ask extends Box {
 }
 
 async function opened(exe, seconds = 15) {
-  const found = await exe.until('保存か開く窓', async () => { const owner = await main(exe); return owner && from(exe, owner.hwnd); }, (one) => !!one, seconds); // 忙しいときは，窓の題が読めないことがある
+  const found = await exe.until('保存か開く窓', async () => { const owner = await main(exe); return owner && from(exe, owner.hwnd); }, (one) => !!one, seconds);
   const box = new Box(exe, found.hwnd);
   await exe.until('ファイル名の欄とボタン', async () => {
     const all = [await box.edit(), await box.button(IDOK), await box.button(IDCANCEL)];

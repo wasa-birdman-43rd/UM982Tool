@@ -33,6 +33,7 @@
 
    ==== 後始末 ====
    場面が終わると，×と同じ操作で閉じ，終わるまで15秒待つ．終わらなければ，その場面は失敗にして，強制終了する．
+   閉じるところで失敗したら，残りを止める前に，そのときの様子（brief）を失敗の文に足す．
    止めるのは，起動したexeと，その子孫だけ．番号と作られた時刻で見分ける（_win.py）．名前でまとめて止めない．
    そのあと exe.root を消す．
 
@@ -50,7 +51,9 @@
      exe.win(名前, …)  _win.py の関数．processes() commands()（起動の命令） windows(every) children(hwnd) front() minimize() restore() maximize() activate() close()
                       press('Ctrl+L') write('文字') click(x,y) pixel(x,y) picture(場所, screen)．hwndを省くと，ツールの窓
                       stop(pid) 1つだけ強制終了  end_task() タスクの終了と同じ合図．保存と開く窓は _dialog.js，閉じたあとに残るものは _after.js
-     exe.quit()       ×で閉じる．プロセスが終わるまでのmsを返す．15秒で終わらなければ失敗
+                      answer() 窓が返事をするまでのms．0.5秒でしなければ null  freeze() thaw() 窓のスレッドを止める，動かす
+                      窓の題，場所，形は，窓が返事をしなくても読める．部品の文字（children の title，text(hwnd)）は，返事がないと読めず，null になる
+     exe.quit()       ×で閉じる．プロセスが終わるまでのmsを返す．15秒で終わらなければ失敗．窓の返事が遅ければ，測った値に残す
      exe.kill()       強制終了
      exe.ended()      口を切り，プロセスが終わるのを待つ．quit()とkill()のほかの方法で終わらせたときに呼ぶ
      exe.start()      同じ設定でもう一度起動する．画面が出るまでのmsを返す．前回のポートが擬似UM982なら，一覧に足してから画面を1回読み直す（起動の直後は，まだ足せていないため）
@@ -86,7 +89,8 @@ const FOLDER = 'artifacts/windows', FILE = path.basename(process.argv[1] || 'exe
 const ATTACH = 60000, LEAVE = 15000; // 画面につながるまでと，閉じ終わるまでに待つ長さ[ms]
 const within = (place, folder) => { const r = path.relative(fs.realpathSync.native(folder), fs.realpathSync.native(place)); return !r.startsWith('..') && !path.isAbsolute(r); };
 const later = (ms) => new Promise((done) => setTimeout(done, ms, null).unref()); // 競争の片方に使う．待っている間に用が済んだら，プロセスを引き止めない
-const quiet = async (job) => { try { return await job(); } catch (e) { return `読めない：${String(e.message).split('\n')[0]}`; } };
+/* 失敗の文に足すものを読む．読めないとき，5秒で返らないとき（画面が固まった）は，そう書く */
+const quiet = async (job) => { try { return await Promise.race([job(), later(5000).then(() => { throw new Error('5秒待っても返らない'); })]); } catch (e) { return `読めない：${String(e.message).split('\n')[0]}`; } };
 
 /* 起動する命令 [プログラム, …引数] */
 function command() {
@@ -236,7 +240,10 @@ class Exe extends Ui {
 
   async quit() {
     const began = Date.now();
-    if (WINDOWS) await this.win('close'); else await this.page.evaluate(() => { APP.api.quit(); }).catch(() => {}); // 返事の前に窓が閉じることがある．終わったかは，下で見る
+    if (WINDOWS) {
+      const answer = await this.win('close');
+      if (answer === null || answer > 100) this.note('閉じる前に，窓が返事をするまでのms', answer ?? '500を超えた');
+    } else await this.page.evaluate(() => { APP.api.quit(); }).catch(() => {}); // 返事の前に窓が閉じることがある．終わったかは，下で見る
     await this.ended();
     return Date.now() - began;
   }
@@ -256,7 +263,7 @@ class Exe extends Ui {
   }
   async close() {
     let failed = null;
-    try { if (this.pid && (WINDOWS || this.page) && !await Promise.race([this.over, false])) await this.quit(); } catch (e) { failed = e; }
+    try { if (this.pid && (WINDOWS || this.page) && !await Promise.race([this.over, false])) await this.quit(); } catch (e) { explain(e, await this.brief()); failed = e; }
     if (this.browser) await this.browser.close().catch(() => {});
     await this.dismiss(); // 残ったプロセスも，ここで止まる
     if (this.root && !this.guest) try { fs.rmSync(this.root, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 }); } catch (e) { this.note('消せないフォルダ', e.message); }
@@ -284,7 +291,7 @@ class Exe extends Ui {
     const parts = [
       ['exe', this.pid ? over || `動いている pid ${this.pid}` : '起動していない'],
       ['プロセス', await quiet(async () => line((await this.win('processes')).map((p) => [p.pid, p.name])))],
-      ['窓', await quiet(async () => line(await Promise.all((await this.win('windows')).map(async (one) => [one.title, one.class, one.rect.join(), ...(one.class === '#32770' ? (await this.win('children', one.hwnd)).map((c) => c.title).filter(Boolean) : [])]))))],
+      ['窓', await quiet(async () => line(await Promise.all((await this.win('windows')).map(async (one) => [one.title, one.class, one.rect.join(), ...(one.hung ? ['応答なし'] : []), ...(one.class === '#32770' ? (await this.win('children', one.hwnd)).map((c) => c.title).filter(Boolean) : [])]))))],
       ['口', await quiet(async () => line((await (await fetch(`http://127.0.0.1:${this.port}/json/list`)).json()).map((t) => [t.type, t.url])))],
       ['ステータスバー', page && await quiet(async () => line(await this.status()))],
       ['診断', page && await quiet(async () => line([await this.states(), await this.values()]))],
