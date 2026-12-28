@@ -236,6 +236,10 @@ const hidden = () => {
 };
 /* 前の行や，状態にするまでに出したものを消す */
 async function clear(p) {
+  await p.evaluate(() => { // 最後のマウスの動き．ヘルプが消えたときに，理由を見る
+    if (!window.pointed) for (const type of ['pointermove', 'pointerleave', 'pointerdown', 'wheel', 'focusin', 'keydown']) document.documentElement.addEventListener(type, (e) => { (window.pointed ||= []).push([Math.round(performance.now()), type, e.clientX, e.clientY]); }, { capture: true, passive: true });
+    window.pointed = [];
+  });
   await p.mouse.move(800, 5); // メニューの右の，何もないところ
   for (let i = 0; i < 5 && await p.locator('.pop, #ask, #p-manual:not([hidden])').count(); i++) await p.keyboard.press('Escape');
   await p.evaluate(() => { document.activeElement.blur(); if (APP.frozen) APP.act('pause'); });
@@ -250,7 +254,7 @@ async function take(ui, rows, folder) {
     await drawn(p);
     A.equal(await p.evaluate(hidden), '', '偽の値だと分かる表示');
     const { data } = await ui.session.send('Page.captureScreenshot', { format: 'png' }); // p.screenshot() は，あとから変えた表示倍率を使わない
-    if (/^(look-)?help-/.test(row.name)) A.ok(await p.locator('#tip').isVisible(), '撮る前に，ヘルプが消えた');
+    if (/^(look-)?help-/.test(row.name)) A.ok(await p.locator('#tip').isVisible(), `撮る前に，ヘルプが消えた．${JSON.stringify(await p.evaluate(() => window.pointed.slice(-8)))}`);
     fs.writeFileSync(path.join(folder, `${row.name}.png`), data, 'base64');
     A.deepEqual(ui.errors, [], '画面の中の例外');
     console.log(`${row.name}　${row.what}`);

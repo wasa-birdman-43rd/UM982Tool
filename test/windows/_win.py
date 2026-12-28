@@ -260,6 +260,8 @@ if os.name == 'nt':
             user32.SetProcessDPIAware()  # 場所と大きさを，画面の画素のままで読む
             super().__init__()
             self._cover = None  # 隠すための窓を持つスレッド
+            # カーソルを，窓の重ならないタスクバーの上に置く．窓の上にあると，ほかの場面の窓が重なっただけで「窓から出た」が画面に届き，出したヒントが消える
+            user32.SetCursorPos(user32.GetSystemMetrics(0) * 3 // 4, user32.GetSystemMetrics(1) - 1)
 
         # ---- プロセス ----
 
