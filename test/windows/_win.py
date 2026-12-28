@@ -233,6 +233,7 @@ if os.name == 'nt':
         (user32, 'ShowWindowAsync', w.BOOL, w.HWND, ctypes.c_int),
         (user32, 'PostMessageW', w.BOOL, w.HWND, w.UINT, w.WPARAM, w.LPARAM),
         (user32, 'SendInput', w.UINT, w.UINT, P, ctypes.c_int),
+        (user32, 'MapVirtualKeyW', w.UINT, w.UINT, w.UINT),
         (user32, 'SetCursorPos', w.BOOL, ctypes.c_int, ctypes.c_int),
         (user32, 'mouse_event', None, w.DWORD, w.DWORD, w.DWORD, w.DWORD, SIZE),
         (user32, 'PrintWindow', w.BOOL, w.HWND, w.HDC, w.UINT),
@@ -350,6 +351,10 @@ if os.name == 'nt':
             back = EACH(lambda hwnd, _: found.append(hwnd) or True)
             start(*first, back, 0)
             return found
+
+        def admin(self):
+            """管理者で動いているか．台が起動したexeも，同じになる．"""
+            return bool(ctypes.WinDLL('shell32').IsUserAnAdmin())
 
         def windows(self, every=False):
             """見えている一番上の段の窓．前にあるものから．exeのものだけ．everyなら，ほかのソフトのものも．
@@ -494,9 +499,10 @@ if os.name == 'nt':
                 raise ctypes.WinError(ctypes.get_last_error())
 
         def press(self, name):
-            """'Enter'，'Alt+S'，'Ctrl+L' など．"""
+            """'Enter'，'Alt+S'，'Ctrl+L' など．本物のキーボードと同じに，キーの場所の番号も付ける．ないと，画面の側で e.code が空になる．"""
             codes = [KEYS.get(part) or ord(part.upper()) for part in name.split('+')]
-            self._send([(code, 0, 0) for code in codes] + [(code, 0, 2) for code in reversed(codes)])
+            keys = [(code, user32.MapVirtualKeyW(code, 0), int(0x21 <= code <= 0x2E)) for code in codes]  # 1は，矢印やHomeなど，テンキーと番号が同じもの（KEYEVENTF_EXTENDEDKEY）
+            self._send(keys + [(code, place, flags | 2) for code, place, flags in reversed(keys)])
 
         def write(self, text):
             """文字を打つ．日本語も入る．"""

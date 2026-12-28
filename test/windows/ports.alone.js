@@ -16,7 +16,9 @@ suite(() => {
     if (WINDOWS) A.deepEqual(listed.filter(([device]) => !/^COM\d+$/.test(device)), []);
     A.ok(!listed.some(([device]) => device === ABSENT) && !table.includes(ABSENT), `${ABSENT}がある．ほかの場面で，ないポートとして使えない`);
     await exe.page.locator('#port').click(); // 画面の一覧にも出る
-    const shown = await exe.page.locator('.pop [role^=menuitem]').allTextContents();
+    const texts = () => exe.page.locator('.pop [role^=menuitem]').allTextContents();
+    await exe.until('ポートの一覧が開く', async () => (await texts()).some((text) => text.includes('デモ')), true); // 押してからポートを探すので，少しかかる．「デモ」はいつもある
+    const shown = await texts();
     for (const [device] of listed) A.ok(shown.some((text) => text.includes(device)), `${device}が，画面の一覧にない ${shown}`);
     await exe.press('Escape');
     A.equal(await port(exe)(), '未接続');

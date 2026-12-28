@@ -32,6 +32,7 @@ suite(() => {
     await front(exe);
     await page.evaluate(() => { // 読み直しで消える印と，乗せてから出るまでの時間
       window.mark = 1;
+      window.addEventListener('keydown', (e) => { window.typed = [e.key, e.code]; }, true);
       document.addEventListener('pointerover', (e) => { if (e.target.closest('[data-help="nav.alt"]') && !window.came) window.came = performance.now(); });
       new MutationObserver(() => { if (document.getElementById('tip') && !window.shown) window.shown = performance.now(); }).observe(document.body, { childList: true });
     });
@@ -62,6 +63,7 @@ suite(() => {
     await exe.until('離れると消える', tip, '');
 
     await key('Ctrl+L');
+    await exe.until('Ctrl+Lが画面に届く', () => page.evaluate(() => window.typed), ['l', 'KeyL']);
     await exe.until('Ctrl+Lで命令の欄', focus, 'console.input');
     await write('MODE');
     await exe.until('打った文字', () => page.locator('#cmd input').inputValue(), 'MODE');

@@ -2,6 +2,7 @@
    隠れてから5分で，ブラウザの間引きがもう一段強くなる（1分に1回）．それを超える6分を測る．2つのexeで同時に動かす
 
    外から動かす口は，つながっているだけで間引きをゆるめることがあるので，隠れている間は切っておく．
+   合否は時間で決まるので，ほかの場面とは重ねない．
    短く試すときは，環境変数 UM982_HIDDEN に秒数を入れる．Linuxには窓を隠す手段がないので，出たままで，間隔と行だけを見る */
 'use strict';
 const A = require('node:assert/strict');
@@ -62,7 +63,7 @@ async function away(exe, name, hide, back, hidden) {
   note('窓の様子', WINDOWS ? { 回数: looks.length, 最小化: looks.filter((x) => x.minimized).length, 見えた割合の最大: Math.max(...looks.map((x) => x.seen)), 戻したあと: shown } : '見ていない');
   note('戻してから今の値が出るまでms', again);
   const flags = !WINDOWS ? '起動の命令は見ていない' : !orders.length ? 'WebView2の起動の命令は読めなかった' : missing.length ? `WebView2の起動の命令に ${missing} がない\n${orders.map((x) => x.slice(0, 300)).join('\n')}` : 'WebView2の起動の命令に，間引きを止める引数がある';
-  note('起動引数', flags.split('\n')[0]);
+  note('起動引数', flags.split('\n')[0] + (WINDOWS ? `．管理者で動いているか ${await exe.win('admin')}` : ''));
   if (WINDOWS && orders.length) A.deepEqual(missing, [], flags);
 
   if (WINDOWS) {

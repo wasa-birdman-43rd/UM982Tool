@@ -37,7 +37,7 @@ SELFTEST_LIMIT = 60  # 秒
 
 DEBUG_PORT = 'UM982TOOL_DEBUG_PORT'
 # 最小化したときと，ほかの窓に隠れたときも，画面のタイマーを間引かせない（ふつうは1秒に1回，5分後は1分に1回になる）．
-# --disable-features は，あとから書いた方だけが効くことがあるので，pywebviewが切っている ElasticOverscroll も書く．
+# --disable-features は1つにまとめる．2つ書くと，片方だけが効くことがある．ElasticOverscroll は，pywebviewが切っているもの．
 BROWSER = (
     '--disable-background-timer-throttling'
     ' --disable-renderer-backgrounding'
@@ -95,17 +95,40 @@ def show_error(text):
         print(text, file=sys.stderr)
 
 
+def edge_module():
+    """pywebviewのうち，WebView2の窓を作る部品．Windowsだけ．"""
+    if sys.platform != 'win32':
+        return None
+    from webview.platforms import edgechromium
+
+    return edgechromium
+
+
 def set_browser(webview):
     """WebView2の起動引数．
 
-    pywebviewには引数を足す設定がないので，WebView2が読む環境変数を使う．pywebviewの引数の後ろに足される．
-    このプロセスの中だけの値で，利用者のほかのアプリには届かない．前からあった値は，遠隔操作の口を開くものかもしれないので捨てる．
+    pywebviewには引数を足す設定がないので，WebView2の部品を差し替えて，始まる直前に足す．
+    WebView2が読む環境変数では渡さない．管理者で動かしたとき，WebView2に無視される（ランタイム150から）．
+    前からあった環境変数は，遠隔操作の口を開くものかもしれないので捨てる．
     """
-    os.environ['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = BROWSER
-    os.environ.pop('WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER', None)
+    for name in ('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS', 'WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER'):
+        os.environ.pop(name, None)
     port = os.environ.get(DEBUG_PORT, '')
     use = re.fullmatch('[0-9]{4,5}', port) and 1024 <= int(port) <= 65535
     webview.settings['REMOTE_DEBUGGING_PORT'] = int(port) if use else None
+
+    edge = edge_module()
+    if edge is None:
+        return
+
+    class View(edge.WebView2):
+        def EnsureCoreWebView2Async(self, *args):  # pywebviewが，引数を決めたあと，WebView2を始めるときに呼ぶ
+            given = self.CreationProperties
+            words = [word for word in given.AdditionalBrowserArguments.split() if not word.startswith('--disable-features=')]
+            given.AdditionalBrowserArguments = ' '.join([*words, BROWSER])
+            return super().EnsureCoreWebView2Async(*args)
+
+    edge.WebView2 = View
 
 
 def work_area():

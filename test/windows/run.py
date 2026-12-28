@@ -24,8 +24,7 @@ import check  # noqa: E402
 
 from app.store import log_folder  # noqa: E402
 
-AT_ONCE = 2  # 同時に動かすファイルの数．runnerはCPUが2つ．一番長い hidden.js が動いている間に，ほかが終わる
-FIRST = 'hidden.js'  # はじめに動かすもの
+AT_ONCE = 3  # 同時に動かすファイルの数．runnerはCPUが2つ
 LIMIT = 900  # 秒．1つのファイル
 ROOM = 3800  # 注釈1件に入れるバイト数．GitHubは約4 KBで切る
 
@@ -109,7 +108,7 @@ def main(argv):
 
         alone = [path for path in scripts if path.name.endswith('.alone.js')]
         with ThreadPoolExecutor(AT_ONCE) as pool:
-            results = list(pool.map(job, sorted((path for path in scripts if path not in alone), key=lambda path: path.name != FIRST)))
+            results = list(pool.map(job, [path for path in scripts if path not in alone]))
         results += [job(path) for path in alone]
         measured = [json.loads(line) for line in notes.read_text(encoding='utf-8').splitlines()] if notes.is_file() else []
     made = tidy(logs, before, existed)

@@ -100,6 +100,7 @@ class MainCase(unittest.TestCase):
         self.patch(Path, 'home', return_value=self.folder)
         self.patch(store, '_known_folder', return_value=self.folder / 'Documents')
         self.patch(main, 'webview2_version', return_value='1.0')
+        self.edge_module = self.patch(main, 'edge_module', return_value=None)  # Windowsで動かすときも，本物は読み込まない
         self.shown = []
         self.patch(main, 'show_error', self.shown.append)
         self.addCleanup(webview.windows.clear)
@@ -275,8 +276,14 @@ class DialogTest(MainCase):
 class BrowserTest(MainCase):
     """WebView2の起動引数．"""
 
-    def edge(self):
-        """本物の edgechromium.py を，偽物の.NETの上で動かし，WebView2へ渡す引数を返す．"""
+    def edge(self, change=True):
+        """本物の edgechromium.py を，偽物の.NETの上で動かし，WebView2が始まるときに渡っている引数を返す．changeなら，set_browser() を通す．"""
+        given = []
+
+        class View(mock.MagicMock):
+            def EnsureCoreWebView2Async(self, *args):
+                given.append((self.CreationProperties.AdditionalBrowserArguments, args))
+
         names = [
             'clr', 'winreg', 'System', 'System.Windows', 'System.Windows.Forms', 'System.Collections', 'System.Collections.Generic',
             'System.Diagnostics', 'System.Drawing', 'System.Globalization', 'System.Threading', 'System.Threading.Tasks',
@@ -289,25 +296,41 @@ class BrowserTest(MainCase):
 
             sys.modules.pop('webview.platforms.edgechromium')
             edgechromium.CoreWebView2CreationProperties = lambda: types.SimpleNamespace(set_IsInPrivateModeEnabled=mock.Mock())
-            view = edgechromium.EdgeChrome(mock.MagicMock(), webview.Window('x', 'x', 'x'), 'x')
-        return view.webview.CreationProperties.AdditionalBrowserArguments
+            edgechromium.WebView2 = View
+            if change:
+                self.edge_module.return_value = edgechromium
+                main.set_browser(webview)
+                self.edge_module.return_value = None
+            edgechromium.EdgeChrome(mock.MagicMock(), webview.Window('x', 'x', 'x'), 'x')
+        self.assertEqual([args for _, args in given], [(None,)])  # pywebviewの呼び方のまま，1回だけ
+        return given[0][0]
 
     def test_timers(self):
-        os.environ[ARGUMENTS] = '--remote-debugging-port=9222 --remote-allow-origins=*'  # 開発用に入れている人がいる
-        os.environ['WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER'] = 'x'
-        seen = {}
-        self.run_main(Gui(lambda window: seen.update(os.environ)))
-        words = seen[ARGUMENTS].split()
+        words = self.edge().split()
         self.assertLessEqual(
             {'--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'}, set(words)
         )
         features = [word.split('=')[1].split(',') for word in words if word.startswith('--disable-features=')]
         self.assertEqual(len(features), 1)
         self.assertIn('CalculateNativeWinOcclusion', features[0])
-        # 後ろの --disable-features だけが効くときも，pywebviewの分を消さない
-        inner = re.findall(r'--disable-features=(\S+)', self.edge())
-        self.assertLessEqual({name for text in inner for name in text.split(',')}, set(features[0]))
-        self.assertNotIn('WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER', seen)
+        # pywebviewの引数を消していない
+        before = self.edge(change=False).split()
+        inner = [word for word in before if word.startswith('--disable-features=')]
+        self.assertLessEqual({name for word in inner for name in word.split('=')[1].split(',')}, set(features[0]))
+        self.assertLessEqual(set(before) - set(inner), set(words))
+
+    def test_environment(self):
+        """WebView2が読む環境変数は残さない．開発用に，遠隔操作の口を開く値を入れている人がいる．
+
+        引数を渡すのにも使わない．管理者で動かすと，WebView2に無視される．Windowsで，最小化すると間引かれて分かった．
+        """
+        os.environ[ARGUMENTS] = '--remote-debugging-port=9222 --remote-allow-origins=*'
+        os.environ['WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER'] = 'x'
+        seen = {}
+        self.run_main(Gui(lambda window: seen.update(os.environ)))
+        self.assertTrue(seen)
+        self.assertEqual([name for name in (ARGUMENTS, 'WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER') if name in seen], [])
+        self.edge_module.assert_called_once_with()
 
     def test_debug_port(self):
         """遠隔操作の口は，試験用の環境変数に正しい番号があるときだけ開く．"""
@@ -318,8 +341,7 @@ class BrowserTest(MainCase):
                 if value is not None:
                     os.environ[main.DEBUG_PORT] = value
                 os.environ[ARGUMENTS] = '--remote-debugging-port=9222'
-                main.set_browser(webview)
-                everything = self.edge() + ' ' + os.environ[ARGUMENTS]
+                everything = self.edge() + ' ' + os.environ.get(ARGUMENTS, '')
                 self.assertEqual(re.findall(r'--remote-debugging\S*', everything), [f'--remote-debugging-port={port}'] if port else [])
 
     def test_same_in_selftest(self):
@@ -574,6 +596,7 @@ def child(mode, *args):
     webview.initialize = lambda _: gui
     store._known_folder = lambda _: Path.home() / 'Documents'  # 本物の「ドキュメント」に書かない
     main.webview2_version = lambda: '1.0'
+    main.edge_module = lambda: None
     main.show_error = lambda text: print(text, file=sys.stderr)  # 小さな窓を出して止まらない
     main.run()
 
