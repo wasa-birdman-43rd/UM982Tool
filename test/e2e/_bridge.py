@@ -288,6 +288,10 @@ class Partners:
     def said(self, number):
         return self._boards[number].relay.said.decode('latin-1')
 
+    def linked(self, number):
+        """PCがつながっているか"""
+        return bool(self._boards[number].relay._pair)
+
     def ports(self, extra):
         """一覧に足すポート．[{device,name,id}]"""
         self._extra = extra
@@ -323,6 +327,9 @@ class Partners:
 
     def caster_sent(self, number):
         return len(self._casters[number].sent)
+
+    def caster_linked(self, number):
+        return bool(self._casters[number]._lines)
 
     def caster_data(self, number):
         return self._casters[number].sent.decode('latin-1')

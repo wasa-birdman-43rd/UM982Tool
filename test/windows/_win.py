@@ -74,6 +74,12 @@ class Processes:
         """最後に起動したものと子孫を，強制終了する．なくなるまで待つ．"""
         self._kill(self._runs[-1:])
 
+    def stop(self, pid):
+        """最後に起動したもののうち，1つだけを強制終了する．"""
+        if pid not in {one['pid'] for one in self.processes()}:
+            raise LookupError(f'{pid}は，起動したものではない')
+        self._stop(pid)
+
     def _kill(self, runs):
         end = time.monotonic() + 10
         while (alive := self._alive(runs)) and time.monotonic() < end:
@@ -182,6 +188,7 @@ if os.name == 'nt':
         (kernel32, 'GetExitCodeProcess', w.BOOL, w.HANDLE, P),
         (kernel32, 'TerminateProcess', w.BOOL, w.HANDLE, w.UINT),
         (kernel32, 'CloseHandle', w.BOOL, w.HANDLE),
+        (kernel32, 'CreateFileW', w.HANDLE, w.LPCWSTR, w.DWORD, w.DWORD, P, w.DWORD, w.DWORD, w.HANDLE),
         (kernel32, 'GetCurrentThreadId', w.DWORD),
         (psapi, 'GetProcessMemoryInfo', w.BOOL, w.HANDLE, P, w.DWORD),
         (iphlpapi, 'GetExtendedTcpTable', w.DWORD, P, P, w.BOOL, w.ULONG, ctypes.c_int, w.ULONG),
@@ -193,6 +200,9 @@ if os.name == 'nt':
         (user32, 'IsWindowVisible', w.BOOL, w.HWND),
         (user32, 'IsIconic', w.BOOL, w.HWND),
         (user32, 'IsZoomed', w.BOOL, w.HWND),
+        (user32, 'IsWindowEnabled', w.BOOL, w.HWND),
+        (user32, 'GetWindow', w.HWND, w.HWND, w.UINT),
+        (user32, 'GetDlgCtrlID', ctypes.c_int, w.HWND),
         (user32, 'GetWindowRect', w.BOOL, w.HWND, P),
         (user32, 'GetClientRect', w.BOOL, w.HWND, P),
         (user32, 'ClientToScreen', w.BOOL, w.HWND, P),
@@ -300,6 +310,7 @@ if os.name == 'nt':
                 'hwnd': hwnd, 'title': self._text(hwnd), 'class': name.value, 'pid': pid.value,
                 'visible': bool(user32.IsWindowVisible(hwnd)), 'minimized': bool(user32.IsIconic(hwnd)), 'maximized': bool(user32.IsZoomed(hwnd)),
                 'rect': [place.left, place.top, place.right - place.left, place.bottom - place.top],
+                'enabled': bool(user32.IsWindowEnabled(hwnd)), 'owner': user32.GetWindow(hwnd, 4), 'id': user32.GetDlgCtrlID(hwnd),
             }
 
         def _list(self, start, *first):
@@ -311,7 +322,8 @@ if os.name == 'nt':
         def windows(self, every=False):
             """見えている一番上の段の窓．前にあるものから．exeのものだけ．everyなら，ほかのソフトのものも．
 
-            [{hwnd, title, class, pid, visible, minimized, maximized, rect:[左,上,幅,高さ]}]
+            [{hwnd, title, class, pid, visible, minimized, maximized, rect:[左,上,幅,高さ], enabled, owner, id}]
+            enabledは，操作を受けるか（上に知らせや保存の窓が出ている間は偽）．ownerは，その窓を出した窓．idは，部品の番号（部品だけ）．
             """
             mine = {one['pid'] for one in self.processes()}
             found = [self._window(hwnd) for hwnd in self._list(user32.EnumWindows) if user32.IsWindowVisible(hwnd)]
@@ -348,6 +360,10 @@ if os.name == 'nt':
             if not user32.PostMessageW(hwnd or self._main(), 0x0112, 0xF060, 0):  # WM_SYSCOMMAND，SC_CLOSE
                 raise ctypes.WinError(ctypes.get_last_error())
 
+        def end_task(self, hwnd=None):
+            """タスクの終了，taskkill（/Fなし）と同じ．×と違い，保存の窓が出ている間も届く．"""
+            self._post(hwnd or self._main(), 0x0010)  # WM_CLOSE
+
         def activate(self, hwnd=None):
             """一番前に出す．出たら真．"""
             hwnd = hwnd or self._main()
@@ -357,6 +373,42 @@ if os.name == 'nt':
             user32.SetForegroundWindow(hwnd)
             user32.AttachThreadInput(here, there, False)
             return user32.GetForegroundWindow() == hwnd
+
+        # ---- 保存と開く窓．使うのは _dialog.js ----
+
+        def _post(self, hwnd, message, number=0):
+            if not user32.PostMessageW(hwnd, message, number, 0):
+                raise ctypes.WinError(ctypes.get_last_error())
+
+        def fill(self, hwnd, text):
+            """入力欄を，打ったのと同じに書き替える．返すのは，そのあとの文字．"""
+            done = SIZE()
+            user32.SendMessageTimeoutW(hwnd, 0x00B1, 0, -1, 2, 2000, ctypes.byref(done))  # EM_SETSEL．全部を選ぶ
+            user32.SendMessageTimeoutW(hwnd, 0x00C2, 1, ctypes.create_unicode_buffer(text), 2, 2000, ctypes.byref(done))  # EM_REPLACESEL
+            return self._text(hwnd)
+
+        def push(self, hwnd):
+            """ボタンを押す．"""
+            self._post(hwnd, 0x00F5)  # BM_CLICK
+
+        def command(self, hwnd, number):
+            """窓に，その番号のボタンが押されたと伝える．"""
+            self._post(hwnd, 0x0111, number)  # WM_COMMAND
+
+        def task_button(self, hwnd, number):
+            """TaskDialogの形の窓の，その番号のボタンを押す．ほかの形の窓では，何も起きない．"""
+            self._post(hwnd, 0x0466, number)  # TDM_CLICK_BUTTON
+
+        # ---- ファイル ----
+
+        def hold(self, path):
+            """ファイルを，ほかから読めない形で開いておく．"""
+            self._held = kernel32.CreateFileW(path, 0x80000000, 0, None, 3, 0, None)  # GENERIC_READ，共有なし，OPEN_EXISTING
+            if self._held in (None, ctypes.c_void_p(-1).value):
+                raise ctypes.WinError(ctypes.get_last_error())
+
+        def release(self):
+            kernel32.CloseHandle(self._held)
 
         # ---- キーとマウス．キーは，一番前の窓に届く ----
 

@@ -43,7 +43,7 @@ suite(() => {
 
     const boot = await exe.start(); // 前回のポートが選ばれている
     exe.note('2回目の起動から画面が出るまでのms', boot);
-    A.equal(await exe.page.locator('#port').textContent(), `${await board.device()}　USB-SERIAL CH340`);
+    await exe.until('前回のポートが選ばれる', () => exe.page.locator('#port').textContent(), `${await board.device()}　USB-SERIAL CH340`);
     await exe.connect();
     await exe.until('2回目の診断', exe.states, ['正常', '正常', '正常', '正常', '正常', '—']);
     await exe.kill();
