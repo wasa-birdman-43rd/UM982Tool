@@ -1,0 +1,65 @@
+# リリースの下書きを作る．公開は，人がリリースのページで行う．
+# 使い方：Actionsの「release」の「Run workflow」で main を選び，版の番号を入れて動かす．ボタンは，このファイルが main に入ると出る．
+#   guard   番号の形と，同じ番号のタグとリリースを見る．だめなら，ここで止まる
+#   check   check.yml の全部（試験，exeとESP用の組み立て，まとめ）．入れた番号は，動かしている写しの中だけに書き込む
+#   draft   まとめたものを照らし直し，下書きを作る．書き込む権限は，この仕事だけに与える
+name: release
+run-name: release ${{ inputs.tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '版の番号．例：v1.0.0-rc.1（-rc.1 などを付けると，プレリリースになる）'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# 同時に2つ動かさない．動いているものは止めず，あとのものが待つ
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+# run: の中に ${{ inputs.tag }} と書くと，入れた文字が命令として動いてしまうので，環境変数で渡す
+env:
+  RELEASE_TAG: ${{ inputs.tag }}
+
+jobs:
+  guard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: 番号
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: python3 packaging/annotated.py guard -- python3 packaging/release.py guard
+
+  check:
+    needs: guard
+    uses: ./.github/workflows/check.yml
+    with:
+      tag: ${{ inputs.tag }}
+
+  draft:
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: UM982Tool-release
+          path: build/release
+      - name: 下書き
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUMS: ${{ needs.check.outputs.sums }}
+        run: python3 packaging/annotated.py draft -- python3 packaging/release.py draft build/release
