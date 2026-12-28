@@ -36,8 +36,8 @@
 | 相手 | 表の順 | 用意 |
 |---|---|---|
 | PCだけ | 1 | exeを[受け取る](../README.md#1-受け取る) |
-| ESPの擬似UM982 | 2，7．13と14も，ESPでできる | [firmware/README.md](../firmware/README.md)の手順で，ESPに書き込む |
-| 実機 | 3から先 | 順3は，[UM982.mdの確認表](UM982.md#実機で確かめること)を印刷するか，横に開いておく |
+| ESPの擬似UM982 | 2，15〜17，7．13，14，20も，ESPでできる | [firmware/README.md](../firmware/README.md)の手順で，ESPに書き込む |
+| 実機 | 3から先．18は，4と一緒にできる | 順3は，[UM982.mdの確認表](UM982.md#実機で確かめること)を印刷するか，横に開いておく |
 
 擬似UM982は，私たちの理解をそのまま写したものです．ESPで全部うまくいっても，実機で動く証拠にはなりません．
 
@@ -152,6 +152,7 @@ AGENTS.md と docs/HANDOFF.md を読んで．実機で，副アンテナを上�
 
 - g++は，擬似UM982をその場でコンパイルするのに使います．入れていないPCでは，`test/contract/test_fake.py`と`test/test_check.py`が，「g++ を起動できない」が元で落ちます．要るときは，[WinLibs](https://winlibs.com/)などのMinGW-w64を入れ，その`bin`フォルダをPATHに足します．
 - 画面の試験，exeの組み立て，ESPのコンパイルは，PRに積むとGitHub Actionsが行います．手元で全部を動かす必要はありません．
+- `web/help.js`（ヘルプと使い方の文）を直したら，`node tools/manual.js`で`docs/MANUAL.md`を作り直し，一緒にコミットします．忘れると，PRの試験が落ちます．手元の`check.py --windows`では，この試験は動きません．合っているかは，`node tools/manual.js --check`で見られます．
 - `test/windows/run.py`（exeの画面の試験）は，手元では動かしません．本物の`ドキュメント\UM982Tool`を使い，試験の間に増えた記録を消すので，同時に取った記録まで消えます．
 
 PRは，`v1`を`main`に入れるまでは`v1`に向けて，そのあとは`main`に向けて出します．
