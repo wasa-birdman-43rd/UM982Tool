@@ -294,6 +294,16 @@ if WINDOWS:
             self.until(lambda state: state['corr']['error'])
             self.assertEqual(self.api.poll()['corr']['error'], 'COM253がありません')
 
+        def test_port_in_use(self):
+            """開かれているCOMポートは，Windowsが番号5で断る．実在のポートは開かないので，同じ番号で断られるフォルダと，32で断られるファイルで代える．
+
+            見ているのは，本物のWindowsの番号と文が，本物のpyserialを通って，理由になるところ．COMポートでの確認ではない．
+            """
+            self.refused(self.api.open(str(self.root), 115200), f'{self.root}を開けません．ほかのソフトが使用中')
+            path = self.root / 'a.log'
+            with self.held(path, 0):
+                self.refused(self.api.open(str(path), 115200), f'{path}を開けません．ほかのソフトが使用中')
+
         def test_not_a_port(self):
             result = self.api.open('NUL', 115200)
             self.assertEqual((result['ok'], result['baud']), (False, None))

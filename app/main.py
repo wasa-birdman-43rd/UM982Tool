@@ -111,7 +111,7 @@ def set_browser(webview):
     """WebView2の起動引数．
 
     pywebviewには引数を足す設定がないので，WebView2の部品を差し替えて，始まる直前に足す．
-    WebView2が読む環境変数では渡さない．管理者で動かしたとき，WebView2に無視される（ランタイム150から）．
+    WebView2が読む環境変数では渡さない．管理者で動かしたActionsのWindows（ランタイム158）で，環境変数の引数は届かず，こちらは届いた．
     前からあった環境変数は，遠隔操作の口を開くものかもしれないので捨てる．
     """
     for name in ('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS', 'WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER'):

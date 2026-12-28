@@ -168,6 +168,28 @@ test('切断したあとも，理由は次の接続まで残る．解の古い�
   A.deepEqual(await calls(), [['close']]);
   await ev(() => poll({ state: 'closed' }));
 });
+test('失敗の知らせは，つなぎ直したときと，受信が始まったときに消える．ほかの知らせは残る', async () => {
+  const now = async () => { await drawn(); return said(); };
+  await ev(() => { APP.say(''); poll({ state: 'connecting', error: '' }); poll({ state: 'closed', error: 'マウントポイントNAIがありません．配信局の一覧' }); });
+  A.equal(await now(), '補正データ　マウントポイントNAIがありません．配信局の一覧');
+  await ev(() => { window.gate = new Promise((r) => { window.pass = r; }); });
+  await press('open'); // 直して，すぐつなぐ
+  A.equal(await now(), '');
+  await ev(() => poll()); // つなぎ始める前の状態が，あとから届く
+  A.equal(await now(), '');
+  await ev(() => pass());
+  await ev(() => { poll({ state: 'connecting', error: '' }); poll({ state: 'open' }); poll({ state: 'lost', error: 'TESTが切れました．再接続待ち' }); });
+  A.equal(await now(), '補正データ　TESTが切れました．再接続待ち');
+  await ev(() => poll({ state: 'connecting' })); // まだ戻っていない
+  A.equal(await now(), '補正データ　TESTが切れました．再接続待ち');
+  await ev(() => poll({ state: 'open', error: '' }));
+  A.equal(await now(), '');
+  await ev(() => { APP.say('設定の読み取り　OK'); poll({ state: 'lost' }); poll({ state: 'open' }); });
+  A.equal(await now(), '設定の読み取り　OK');
+  await ev(() => { APP.say(''); poll({ state: 'closed' }); });
+  await drawn();
+  await calls();
+});
 test('配信局の一覧：近い順．選ぶとマウントポイントに入る．受信した文字はHTMLにしない', async () => {
   await ev(() => src.feed('ok', 1));
   await menu('配信局の一覧');

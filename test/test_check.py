@@ -211,7 +211,9 @@ class CheckTest(unittest.TestCase):
         tree = {'test/a.test.js': NODE_OK, 'test/ui/b.test.js': "require('./_page.js');\n", 'test/test_a.py': lack, 'test/e2e/b.py': 'raise SystemExit(1)\n'}
         code, out = self.check(tree, '--windows', actions=True)
         self.assertEqual(code, 0, out)
-        self.assertIn('画面の試験は除く：test/ui/b.test.js\n', out)
+        self.assertIn(f'\n動かしていないファイル 1本．{check.SCREEN}\n  test/ui/b.test.js\n', out)
+        notices = [line for line in out.splitlines() if line.startswith('::notice title=1 ')]
+        self.assertEqual([line.endswith('%0A  test/ui/b.test.js') for line in notices], [True], out)  # 注釈にも出す．ログは読めないことがある
         self.assertIn('2 Pythonの試験：合格（1本，試験 3件，', out)
         self.assertIn(f'\n動かしていない試験 2件．{check.ABSENT}pty\n  test/test_a.T：test_a，test_b\n', out)
         self.assertEqual(len([line for line in out.splitlines() if line.startswith('::notice title=') and '：合格' in line]), 2, out)

@@ -8,7 +8,7 @@
    落ちたら，失敗の文を次の順に見る
      最大が1000 msか60 sの近くで，往復は短い       間引き．起動引数が効いていない
      往復の99%や最大も同じくらい長い               画面かPythonの側が忙しい．ほかの場面の負荷なら，名前を .alone.js にして，それだけで動かす
-     試験の側の遅れの最大も，同じくらい長い         PC全体が止まっていた */
+     同じときの試験の側の遅れも，同じくらい長い     PC全体が止まっていた */
 'use strict';
 const A = require('node:assert/strict');
 const TEN = ['GPGGA 0.1', 'UNIHEADINGA 0.1', 'GPRMC 1', 'GPGST 1', 'GPGSV 1', 'GPGSVH 1', 'AGCA 1', 'FREQJAMSTATUSA 1']; // 位置と方位を10 Hzで
@@ -34,11 +34,14 @@ const at = (a, p) => a[Math.min(a.length - 1, Math.max(0, Math.ceil((p / 100) * 
 const ms = (x) => (x == null ? null : Math.round(x * 10) / 10);
 /* 数の列のまとめ */
 const summary = (list) => { const a = sorted(list); return { 回数: a.length, 中央: ms(at(a, 50)), '99%': ms(at(a, 99)), 最大: ms(a.at(-1)) }; };
-/* fromからtoまでの間隔．最初の1回までと，最後の1回からも入れる．途中で呼ばれなくなったことを見落とさないため */
-function gaps(times, from, to) {
+/* fromからtoまでの間隔．最初の1回までと，最後の1回からも入れる．途中で呼ばれなくなったことを見落とさないため．
+   stalls は，試験の側の [いつから, 遅れ]．一番長い間と重なるものを並べる．どちらも止まっていれば，間引きではなく，PCの側の事情 */
+function gaps(times, from, to, stalls) {
   const inside = [from, ...times.filter((t) => t >= from && t <= to), to], list = inside.slice(1).map((t, i) => t - inside[i]);
-  const worst = list.indexOf(Math.max(...list));
-  return { ...summary(list), 一番長い間: `はじめから${((inside[worst] - from) / 1000).toFixed(1)}秒` };
+  const worst = list.indexOf(Math.max(...list)), when = (t) => `はじめから${((t - from) / 1000).toFixed(1)}秒`;
+  const late = stalls.filter(([t]) => t >= from && t <= to), most = late.reduce((a, b) => (b[1] > a[1] ? b : a), [from, 0]);
+  const same = late.filter(([t, x]) => t < inside[worst + 1] && t + 50 + x > inside[worst]);
+  return { ...summary(list), 一番長い間: when(inside[worst]), 同じときの試験の側の遅れ: Math.max(0, ...same.map(([, x]) => x)), 試験の側の遅れの最大: `${most[1]}（${when(most[0])}）` };
 }
 
 async function watch(exe) {
@@ -52,7 +55,7 @@ async function watch(exe) {
     async read(from, to = Date.now()) {
       const log = await exe.page.evaluate(() => window.spy), inside = (t) => t >= from && t <= to;
       const trip = summary(log.backs.map((t, k) => t - log.calls[k]).filter((x, k) => log.backs[k] && inside(log.calls[k])));
-      return { log, trip, all: { ...gaps(log.calls, from, to), '往復の99%': trip['99%'], 往復の最大: trip.最大, 試験の側の遅れの最大: Math.max(0, ...stalls.filter(([t]) => inside(t)).map(([, x]) => x)) } };
+      return { log, trip, all: { ...gaps(log.calls, from, to, stalls), '往復の99%': trip['99%'], 往復の最大: trip.最大 } };
     },
     stop: () => clearInterval(timer),
   };

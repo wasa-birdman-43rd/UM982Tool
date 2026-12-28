@@ -56,6 +56,29 @@ test('枠を足すと，足りない分だけ列が広がる．足した枠を�
   await p.setViewportSize({ width: 1440, height: 860 });
   await widening(p);
 });
+test('3つの列が入りきらない窓：仕切り線を動かしても，触っていない列は，窓を広げれば要る幅に戻る．押しただけでは何も変わらない', async () => {
+  const wide = () => p.evaluate(() => ['config', 'level', 'static'].map((id) => document.getElementById(`p-${id}`).getBoundingClientRect().width)), view = () => p.evaluate(() => JSON.stringify(APP.view));
+  await p.setViewportSize({ width: 911, height: 512 });
+  await p.evaluate(() => { APP.act('layout', 'std'); APP.act('layoutReset'); });
+  for (const [from, name] of [['diag', '設定'], ['heading', '静止試験']]) { await p.click(`#p-${from} h2`, { button: 'right' }); await p.locator('.pop').getByText(name, { exact: true }).click(); await sleep(150); }
+  const [a, b, c] = await wide(), was = await view(), g = await p.locator('.gut.v').first().boundingBox();
+  A.ok(a < 392 && c < 348, `${[a, b, c]}`); // 要る幅は，設定が392，静止試験が348
+  await p.mouse.move(g.x + 2, g.y + 100);
+  await p.mouse.down();
+  await p.mouse.move(g.x + 2, g.y + 110);
+  await p.mouse.up();
+  A.deepEqual([await wide(), await view()], [[a, b, c], was]);
+  await p.mouse.move(g.x + 2, g.y + 100);
+  await p.mouse.down();
+  await p.mouse.move(g.x + 7, g.y + 100, { steps: 5 });
+  await p.mouse.up();
+  A.deepEqual(await wide(), [a + 5, b - 5, c]);
+  await p.setViewportSize({ width: 1440, height: 860 });
+  await sleep(150);
+  A.deepEqual(await wide(), [a + 5, 1424 - a - 5 - 348, 348]); // 左は，利用者が決めた幅のまま
+  A.deepEqual(await p.evaluate(() => { const n = document.querySelector('.pane-static'); return n.scrollWidth - n.clientWidth; }), 0);
+  await p.evaluate(() => APP.act('layoutReset'));
+});
 test('RTCM：狭い枠でも，5つの列が全部見える．見出しも切れない', async () => {
   await p.setViewportSize({ width: 911, height: 512 });
   for (const [l, id] of [['corr', 'rtcm'], ['std', 'rtcm'], ['conf', 'rtcm']]) { // conf では，いちばん狭い（240 px台）

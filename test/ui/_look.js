@@ -315,6 +315,13 @@ async function widening(page) {
   A.deepEqual(await wide(), [392, 646, 386]);
   await page.evaluate(() => APP.act('layoutReset'));
   A.deepEqual(await wide(), [264, 824, 336]);
+  // メニューから足したときも同じ
+  await pull(0, -40);
+  A.deepEqual(await wide(), [224, 864, 336]);
+  await page.evaluate(() => APP.act('show', 'config'));
+  await sleep(150);
+  A.deepEqual(await wide(), [392, 696, 336]);
+  await page.evaluate(() => APP.act('layoutReset'));
 }
 /* 設定：選べる値の全部が，今の値と新しい値の欄に切れずに入る */
 async function options(page) {

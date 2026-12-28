@@ -13,6 +13,7 @@ sys.path[:0] = [str(HERE.parent), str(HERE / 'windows')]
 import _win  # noqa: E402
 import run  # noqa: E402
 
+from test.test_check import png  # noqa: E402
 from test.needs import ABSENT, WINDOWS  # noqa: E402
 
 
@@ -47,6 +48,22 @@ class RunTest(unittest.TestCase):
             self.assertIn(f'理由{name}', text)
             self.assertLess(len(text.encode()), 4000)
         self.assertRegex(','.join(run.passes(out)), r'^三 [\d.]+秒$')
+
+    def test_every_photo_is_there(self):
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            good = png([(0, [bytes([shade] * 3) for shade in range(0, 200, 10)])] * 20)
+            want = {f'connect-{one}.png' for one in run.PHOTOS['connect']} | {f'rig-{one}.png' for one in run.PHOTOS['rig']}
+            for one in want:
+                (folder / one).write_bytes(good)
+            self.assertEqual(run.photo_faults(folder, {'connect', 'rig', 'close'}, windows=True), [])
+            (folder / 'connect-OK.png').unlink()
+            (folder / 'look-std.png').write_bytes(good)
+            self.assertEqual(run.photo_faults(folder, {'connect', 'rig'}, windows=True), ['connect-OK.png：画像がない', 'look-std.png：photos.json にない'])
+            self.assertEqual(run.photo_faults(folder / 'なし', {'files', 'rig'}, windows=False), [])  # 本物の窓は，Linuxでは撮れない
+        self.assertEqual(sum(map(len, run.PHOTOS.values())), 22)
+        scripts = {path.name.partition('.')[0] for path in run.HERE.glob('*.js')}
+        self.assertLessEqual(set(run.PHOTOS), scripts)
 
     def test_notes_are_split(self):
         lines = [f'{i} ' + 'あ' * 300 for i in range(20)]

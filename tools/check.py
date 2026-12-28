@@ -4,7 +4,7 @@
     python tools/check.py              全部
     python tools/check.py --only 1,2   段を選ぶ
     python tools/check.py --final      まだないものと，todo・skip・expectedFailure の残りも失敗にする
-    python tools/check.py --windows    Windowsで動くものだけ．段1の画面の試験を除いたものと，段2．--final の決まりで見る．
+    python tools/check.py --windows    Windowsで動くものだけ．段1の画面の試験を除いたものと，段2．--final の決まりで見る．除いたものは一覧に出す．
                                        理由が「Windowsにない機能：」のskip（test/needs.py）だけを認め，一覧に出す
 
 段と，試験の置き場所
@@ -36,6 +36,7 @@ ROOT = Path(__file__).resolve().parent.parent
 WINDOWS = os.name == 'nt'
 WORKERS = max(2, os.cpu_count() or 2)
 ABSENT = 'Windowsにない機能：'  # test/needs.py と同じ
+SCREEN = '画面の試験（Playwrightのブラウザで開くもの）．Windowsでは，test/windows/ が本物のexeの画面で見る'
 only_windows = False  # --windows
 
 
@@ -52,6 +53,7 @@ class Result:
         self.left = count_left(out)
         self.tests = count_tests(out)
         self.absent = {}  # --windows で認めたskip．理由 → 試験の名前
+        self.apart = ''  # --windows で動かさなかったファイル
 
     def allow_absent(self):
         """Windowsにない機能が要る試験のskipを，残りに数えない．"""
@@ -148,7 +150,7 @@ def absent_text(results):
     for reason, cases in groups.items():
         lines.append(f'\n動かしていない試験 {sum(map(len, cases.values()))}件．{ABSENT}{reason}')
         lines += [f'\n  {case}：{"，".join(tests)}' for case, tests in cases.items()]
-    return ''.join(lines)
+    return ''.join([*lines, *(result.apart for result in results)])
 
 
 def digest(out, limit=3800):
@@ -199,13 +201,14 @@ def name_of(path):
 def step_node():
     apart = {ROOT / 'test' / 'e2e', ROOT / 'test' / 'host'}
     tests = [path for path in files('test', '**/*.test.js') if not apart & set(path.parents)]
-    if only_windows:  # 画面の試験は，test/ui/_page.js でブラウザを開く
-        screen = [path for path in tests if '_page.js' in path.read_text(encoding='utf-8')]
-        tests = [path for path in tests if path not in screen]
-        print('画面の試験は除く：' + '，'.join(map(name_of, screen)))
+    screen = [path for path in tests if only_windows and '_page.js' in path.read_text(encoding='utf-8')]  # test/ui/_page.js で，Playwrightのブラウザを開く
+    tests = [path for path in tests if path not in screen]
     if not tests:
         return []
-    return [run('node --test', ['node', '--test', '--test-reporter=spec', *tests])]
+    result = run('node --test', ['node', '--test', '--test-reporter=spec', *tests])
+    if screen:
+        result.apart = f'\n動かしていないファイル {len(screen)}本．{SCREEN}\n  ' + '，'.join(map(name_of, screen))
+    return [result]
 
 
 def step_python():

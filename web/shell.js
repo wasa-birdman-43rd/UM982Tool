@@ -63,7 +63,7 @@ const WIDE = { message: 190, diag: 250, nav: 230, heading: 240, sky: 200, static
 /* 枠を出すのに要る幅．列がこれより狭ければ，広げて出す．図と，狭い幅の形がある表は，WIDEより狭くても使える */
 const LEAST = { ...WIDE, level: 240, series: 240, console: 240, rtcm: 240, fields: 240, static: 348, twopoint: 292 };
 const GROW = { diag: 0, nav: 0, console: 0, level: 0.25 }; // 余りを受け取る割合
-const GAP = 4, PAD = 4, HARD = 44;
+const GAP = 4, PAD = 4, HARD = 44, NARROW = 120; // HARDとNARROWは，仕切り線で縮められる限度．高さと幅
 
 const events = {}, panes = new Map(), settings = { version: 1, port: null, baud: 'auto', base: null, hints: true, layout: 'std', layouts: {}, corr: {} };
 const APP = {
@@ -274,6 +274,7 @@ function receive(lines, t) {
     if (APP.src && APP.src.kind === 'serial') comeFrom('serial', '', APP.sim);
   }
 }
+const CORR = '補正データ　'; // 補正データの知らせの始まり
 /* poller から毎回来る poll() の結果 */
 function onStatus(p) {
   APP.tc = p.now;
@@ -281,10 +282,11 @@ function onStatus(p) {
     if (APP.rec.on && !p.rec.on && !p.error) APP.say(`保存　${APP.rec.path}`); // 切断などで終わったときも，置き場所を知らせる
     APP.rec = p.rec;
   }
-  if (p.corr) {
+  if (p.corr && !corrBusy) { // 頼んでいる間に届くのは，頼む前の状態．前の失敗を，また出さない
     const { state: before, error: had } = APP.corr, kept = p.corr.state === 'closed' && !p.corr.error ? APP.corr.error : p.corr.error;
     APP.corr = { ...p.corr, error: kept || '' };
-    if (p.corr.error && p.corr.error !== had && p.corr.state !== 'open') APP.say(`補正データ　${p.corr.error}`); // 枠が隠れていても，つながらない理由が分かるように
+    if (p.corr.error && p.corr.error !== had && p.corr.state !== 'open') APP.say(`${CORR}${p.corr.error}`); // 枠が隠れていても，つながらない理由が分かるように
+    if (p.corr.state === 'open' && before !== 'open') unsay(CORR);
     if (p.corr.state !== before) emit('corr', 'state');
   }
   const link = APP.link, again = p.state === 'open' && opens !== null && p.opens !== opens;
@@ -436,9 +438,10 @@ const ACTS = {
     try {
       if (corrOn()) { const r = await call('corr_close'); if (!r.ok) APP.say(r.error); return; }
       APP.corr = { ...APP.corr, error: '' };
+      unsay(CORR);
       APP.mon.reset(); // 返事より先に届いた枠を消さないように，呼ぶ前に
       const r = await call('corr_open', APP.corrConfig);
-      if (!r.ok) { APP.corr = { ...APP.corr, error: r.error }; APP.say(`補正データ　${r.error}`); }
+      if (!r.ok) { APP.corr = { ...APP.corr, error: r.error }; APP.say(`${CORR}${r.error}`); }
     } finally { corrBusy = false; emit('corr', 'state'); }
   } },
   corrList: { label: '配信局の一覧', can: () => !!APP.api && has('corr') && !(corrOn() && APP.corr.kind !== 'ntrip'), run: () => { show('corr'); emit('corr', 'list'); } },
@@ -674,7 +677,8 @@ const needs = (view, c, of = LEAST) => Math.max(...listed(c, view).map(([id]) =>
 function across(view, W) {
   const cs = [0, 1, 2].filter((c) => listed(c, view).length), want = cs.map((c) => (view.thin && view.thin[c] ? view.cols[c] : Math.max(view.cols[c], needs(view, c))));
   const low = cs.map((c, k) => Math.min(want[k], needs(view, c, WIDE))), least = cs.map((c, k) => Math.min(want[k], needs(view, c)));
-  return { cs, want, widths: share(want, cs.map((c) => (c === 1 || !cs.includes(1) ? 1 : 0)), W - GAP * (cs.length - 1), low, cs.map((c, k) => (c === 1 ? least : low)[k]), least) };
+  const last = view.thin && cs.some((c) => view.thin[c]) ? [cs.map((c, k) => (view.thin[c] ? want[k] : NARROW))] : []; // 入りきらないときは，利用者が決めた列より先に，ほかの列を縮める
+  return { cs, want, widths: share(want, cs.map((c) => (c === 1 || !cs.includes(1) ? 1 : 0)), W - GAP * (cs.length - 1), low, cs.map((c, k) => (c === 1 ? least : low)[k]), least, ...last) };
 }
 function box(node, x, y, w, h) { Object.assign(node.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` }); }
 function place() {
@@ -733,17 +737,23 @@ function startDrag(e, g) {
   g.setPointerCapture(e.pointerId);
   g.classList.add('on');
   const { axis, c, i, k } = g.drag, at = axis === 'x' ? e.clientX : e.clientY;
-  const { view } = APP, thin = view.thin || (view.thin = [false, false, false]), wide = (n, w) => { view.cols[n] = w; thin[n] = w < needs(view, n); };
-  // 動かす前に，今見えている大きさを覚えた値にする．枠のために広げている列は，元の幅を覚えたまま
-  columns.forEach((q) => { if (axis === 'x' && !q.widened) wide(q.c, q.width); q.list.forEach((p, n) => { p[1] = Math.max(1, q.heights[n]); }); });
+  const { view } = APP, wide = (n, w) => { view.cols[n] = w; view.thin[n] = w < needs(view, n); };
+  // 動き出したら，今見えている大きさを覚えた値にする．枠のために広げている列は，元の幅を覚えたまま．thin は，両側の列にだけ付ける
+  const hold = () => {
+    view.thin ||= [false, false, false];
+    columns.forEach((q) => { if (axis === 'x' && !q.widened) view.cols[q.c] = q.width; q.list.forEach((p, n) => { p[1] = Math.max(1, q.heights[n]); }); });
+  };
+  let held = false;
   const col = columns.find((q) => q.c === c), a = axis === 'x' ? columns[k].width : col.heights[i], b = axis === 'x' ? columns[k + 1].width : col.heights[i + 1];
-  const left = axis === 'x' ? columns[k].c : null, right = axis === 'x' ? columns[k + 1].c : null, least = axis === 'x' ? 120 : HARD;
+  const left = axis === 'x' ? columns[k].c : null, right = axis === 'x' ? columns[k + 1].c : null, least = axis === 'x' ? NARROW : HARD;
   const move = (ev) => {
     const d = Math.max(Math.min(0, least - a), Math.min(Math.max(0, b - least), (axis === 'x' ? ev.clientX : ev.clientY) - at));
+    if (!held && !d) return; // 押しただけ
+    if (!held) { held = true; hold(); }
     if (axis === 'x') { wide(left, a + d); wide(right, b - d); } else { col.list[i][1] = a + d; col.list[i + 1][1] = b - d; }
     place();
   };
-  const up = () => { g.removeEventListener('pointermove', move); g.removeEventListener('pointerup', up); g.removeEventListener('pointercancel', up); g.classList.remove('on'); keep(); };
+  const up = () => { g.removeEventListener('pointermove', move); g.removeEventListener('pointerup', up); g.removeEventListener('pointercancel', up); g.classList.remove('on'); if (held) keep(); };
   g.addEventListener('pointermove', move);
   g.addEventListener('pointerup', up);
   g.addEventListener('pointercancel', up);
@@ -827,7 +837,8 @@ APP.titles = () => [...panes.values()].map((p) => [p.id, p.title]);
 const cells = {};
 let said = '', saidAt = 0;
 APP.say = (text) => { said = String(text || ''); saidAt = performance.now(); };
-APP.limit = (name, range) => { const head = `${name}　範囲外`; if (range) APP.say(`${head}　${range}`); else if (said.startsWith(head)) APP.say(''); };
+APP.limit = (name, range) => { const head = `${name}　範囲外`; if (range) APP.say(`${head}　${range}`); else unsay(head); };
+const unsay = (head) => { if (said.startsWith(head)) APP.say(''); }; // もう違う知らせを，6秒を待たずに消す
 function buildStatus() {
   for (const id of ['port', 'model', 'lines', 'last', 'diag', 'paused', 'rec', 'say', 'fake']) $('sb').append(cells[id] = el('span', { id: id === 'fake' ? 'fake' : `s-${id}`, 'data-help': `status.${id}` }));
 }

@@ -27,6 +27,8 @@ from app.store import log_folder  # noqa: E402
 AT_ONCE = 2  # 同時に動かすファイルの数．runnerはCPUが2つ．3にすると，exeが4つ重なり，閉じるのが2倍遅くなった
 LIMIT = 900  # 秒．1つのファイル
 ROOM = 3800  # 注釈1件に入れるバイト数．GitHubは約4 KBで切る
+PHOTOS = json.loads((HERE / 'photos.json').read_text(encoding='utf-8'))  # 残すはずの画像．{場面のファイル: [名前]}
+ONLY_WINDOWS = {'files', 'rig'}  # 本物の窓を撮るもの
 
 
 def failures(out):
@@ -77,6 +79,14 @@ def tidy(folder, before, existed):
     return [path.name for path in made]
 
 
+def photo_faults(folder, names, windows=check.WINDOWS):
+    """動かした場面のファイル（names）が残すはずの画像のうち，ないもの，ほとんど1色のもの，表にないもの．"""
+    want = {f'{name}-{one}.png' for name in names if windows or name not in ONLY_WINDOWS for one in PHOTOS.get(name, [])}
+    found = {path.name for path in folder.glob('*.png')}
+    faults = [f'{name}：{fault}' for name in sorted(want | found) if (fault := check.image_fault(folder / name))]
+    return faults + [f'{name}：photos.json にない' for name in sorted(found - want)]
+
+
 def main(argv):
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding='utf-8', errors='replace', line_buffering=True)
@@ -119,8 +129,9 @@ def main(argv):
             failed += [[f'{result.name}：{name}', body] for name, body in failures(result.out)] or [[result.name, check.digest(result.out, ROOM)]]
         elif not result.tests:  # 1件も動かずに終わったもの
             failed.append([result.name, f'試験が1件もない\n{result.out}'])
-    photos = sorted((ROOT / 'artifacts' / 'windows').glob('*.png'))
-    if not failed and (faults := [f'{path.name}：{fault}' for path in photos if (fault := check.image_fault(path))]):
+    folder = ROOT / 'artifacts' / 'windows'
+    photos = len(list(folder.glob('*.png')))
+    if not failed and (faults := photo_faults(folder, {path.name.partition('.')[0] for path in scripts})):  # 落ちた場面は，画像も残さない
         failed.append(['画像', '\n'.join(faults)])
     for number, (name, body) in enumerate(failed[:18]):  # 注釈は，1つの段に，種類ごとに10件まで
         check.annotate('error' if number < 9 else 'warning', name, cut(body))
@@ -130,7 +141,7 @@ def main(argv):
     done = [f'{result.name}　{"，".join(passes(result.out))}' for result in results]
     values = [f'{one["file"]}　{one["title"]}：{one["value"]}' for one in measured]
     seconds = f'{time.monotonic() - started:.0f}秒'
-    lines = [f'全部で{seconds}　CPU {os.cpu_count()}', '通った場面', *done, '測った値', *values, f'画像 {len(photos)}枚　消した記録 {len(made)}件']
+    lines = [f'全部で{seconds}　CPU {os.cpu_count()}', '通った場面', *done, '測った値', *values, f'画像 {photos}枚　消した記録 {len(made)}件']
     print('\n'.join([*lines, *made]))
     for number, page in enumerate(pages(lines), 1):
         if number <= 9:

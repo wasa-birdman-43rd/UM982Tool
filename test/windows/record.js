@@ -7,10 +7,9 @@ const path = require('node:path');
 const { suite, scene, sleep, WINDOWS } = require('./_exe.js');
 const { main } = require('./_dialog.js');
 const { record } = require('../e2e/_record.js');
+const { seen, whole } = require('./_after.js');
 
 const FAST = { speed: 10 }; // 10倍の時計で，短い間に多く出させる（1秒に約35 KB）
-/* 記録を始めたあとに，画面に届いた行．始めたときに送る VERSIONA への返事から後ろ */
-const seen = (exe) => exe.page.evaluate(() => { const all = APP.rx.raw.map((r) => r.text); return all.slice(all.findLastIndex((s) => s.startsWith('$command,VERSIONA'))); });
 /* PowerShellから見た「ドキュメント」と，読めた行数．.NETのReadAllBytesは，書き込み中のファイルを断る開き方 */
 function shell(place) {
   const code = "[Environment]::GetFolderPath('MyDocuments'); @(Get-Content -LiteralPath $env:PLACE).Count; try { [IO.File]::ReadAllBytes($env:PLACE).Length } catch { 'NG' }";
@@ -61,10 +60,8 @@ suite(() => {
       const lines = await seen(exe);
       await stop();
       await exe.ended();
-      const file = fs.readFileSync(place, 'latin1'), said = await board.said(), text = `${lines.join('\r\n')}\r\n`, at = file.indexOf(text);
-      A.ok(lines.length > 300 && at >= 0, `${name}：画面に届いていた${lines.length}行（終わりは ${lines.at(-1)}）が，記録（${file.length}文字，終わりは ${file.slice(-80)}）にそろっていない`);
-      A.ok(said.includes(file), `${name}：記録が，基板の出した文字列の一部ではない`);
-      exe.note(`強制終了（${name}）`, { 画面に届いていた行: lines.length, その後に残っていたバイト: file.length - at - text.length });
+      A.ok(lines.length > 300, `${name}：${lines.length}行`);
+      exe.note(`強制終了（${name}）`, { 画面に届いていた行: lines.length, その後に残っていたバイト: await whole(place, lines, board) });
     }
   });
 }, 1);

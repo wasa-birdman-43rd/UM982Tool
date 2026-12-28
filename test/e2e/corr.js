@@ -123,10 +123,19 @@ suite(() => {
     await ui.until('やめたあとの診断', diag(ui), ['—', '']);
     A.deepEqual(await board.heard(), 'VERSIONA\r\n'); // 401や一覧の文字は，基板へ流れない
 
-    await fill(ui, to(c, right));
+    // 失敗したあと，すぐ直してつなぐ．前の失敗の知らせは，その場で消える
+    const say = async () => (await ui.status()).say;
+    await fill(ui, to(c, { ...right, mount: 'NOPE' }));
     await line(ui, 'open').click();
-    await ui.until('正しい設定', now, ['受信中', '正常', '送信中', '', 3]);
-    A.deepEqual((await c.requests()).map((r) => r.path), ['/TEST', '/NOPE', '/TEST']);
+    await ui.until('失敗の知らせ', say, '補正データ　マウントポイントNOPEがありません．配信局の一覧');
+    await fill(ui, to(c, right));
+    await ui.page.evaluate(() => { window.heard = []; (function each() { heard.push([performance.now(), document.getElementById('s-say').textContent]); requestAnimationFrame(each); })(); });
+    await line(ui, 'open').click();
+    const pressed = await ui.page.evaluate(() => performance.now());
+    await ui.until('正しい設定', now, ['受信中', '正常', '送信中', '', 4]);
+    await ui.keep('知らせは出ない', say, '', 1);
+    A.deepEqual(await ui.page.evaluate((t) => [...new Set(heard.filter((x) => x[0] > t + 250).map((x) => x[1]))], pressed), ['']); // 描くのは0.1秒ごと
+    A.deepEqual((await c.requests()).map((r) => r.path), ['/TEST', '/NOPE', '/NOPE', '/TEST']);
   });
 
   for (const version of [1, 2]) scene(`NTRIP ${version}：配信局の一覧から選んでつなぐ`, async (ui) => {

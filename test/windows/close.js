@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { suite, scene, sleep } = require('./_exe.js');
 const { main } = require('./_dialog.js');
-const { leave, size, folders } = require('./_after.js');
+const { leave, size, folders, seen, whole } = require('./_after.js');
 const { line, fill, to, stages } = require('../e2e/_corr.js');
 
 const OK = ['正常', '正常', '正常', '正常', '正常', '—'];
@@ -37,9 +37,10 @@ suite(() => {
   scene('記録中に閉じる', async (exe) => {
     const board = await begin(exe), place = await record(exe);
     await sleep(1500);
+    const lines = await seen(exe);
+    A.ok(lines.length > 20, `${lines.length}行`);
     exe.note('記録中に閉じて，なくなるまでのms', await leave(exe, { 基板: board }));
-    const file = fs.readFileSync(place, 'latin1');
-    A.ok(file.length > 3000 && (await board.said()).includes(file), `記録 ${file.length}文字`);
+    exe.note('記録中に閉じたときの記録', { 画面に届いていた行: lines.length, その後に残っていたバイト: await whole(place, lines, board) });
   });
 
   scene('補正データをつないだまま閉じる', async (exe) => {

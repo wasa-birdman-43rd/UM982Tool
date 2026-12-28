@@ -21,8 +21,8 @@ const HELP = require('../../web/help.js');
 
 const FOLDER = path.join(ROOT, 'artifacts/windows');
 const SCALES = [1, 1.25, 1.5], FACE = 'Yu Gothic UI'; // FACE は，web/style.css の1番目の書体
-/* 残す画像．名前は tools/shots.js の表のもの */
-const PHOTOS = ['std-1440', 'std-1366', 'std-1440x1.5', 'help-series', 'help-menu', 'help-corner', 'menu-pane', 'manual', 'head-1440', 'corr-1440', 'conf-1440', 'state-weak'];
+const PHOTOS = require('./photos.json').look; // 残す画像．名前は tools/shots.js の表のもの．全部残ったかは，run.py が見る
+A.deepEqual(PHOTOS.filter((name) => !SHOTS.some((row) => row.name === name)), [], 'tools/shots.js の表にない画像');
 
 /* その状態にして，配置と大きさと倍率を変えて見る．落ちるときも，画像は先に残す */
 async function check(exe, state, layouts, first = () => {}) {
@@ -33,7 +33,8 @@ async function check(exe, state, layouts, first = () => {}) {
   exe.note(`${state}：字の切れ，横の送り，はみ出し，重なり`, `${bad.length}件．見た字 ${count}か所，配置${layouts.length} × 大きさと倍率${look.SIZES.length}`);
   fs.mkdirSync(FOLDER, { recursive: true });
   await exe.page.evaluate((l) => APP.act('layout', l), layouts[0]);
-  await take(exe, rows.map((row) => ({ ...row, name: `look-${row.name}` })), FOLDER);
+  const again = await take(exe, rows.map((row) => ({ ...row, name: `look-${row.name}` })), FOLDER);
+  if (again) exe.note(`${state}：ヘルプが消えて，出し直した回数`, again);
   look.none(bad);
 }
 
@@ -54,10 +55,11 @@ async function fonts(exe) {
   await exe.page.evaluate(() => document.getElementById('face').remove());
   const say = Object.entries(found).map(([kind, sum]) => `${kind} ${Object.entries(sum).map(([name, n]) => `${name}（${n}字）`).join('と')}`).join('，');
   const folder = path.join(process.env.WINDIR || '', 'Fonts'), files = WINDOWS && fs.existsSync(folder) ? fs.readdirSync(folder).filter((f) => /^(yugoth|meiryo|msgoth|consola)/i.test(f)) : [];
-  const has = ['日本語', '英数字', '図の字'].every((kind) => Object.keys(found[kind]).join() === FACE);
-  exe.note('使われた書体', `${say}．${has ? `この結果は ${FACE} で見たもの` : `${FACE} だけでは描かれていない．この結果を「${FACE}で確かめた」とは言えない`}．PCにある書体のファイル ${files.join(' ') || '調べていない'}`);
+  const want = { 日本語: FACE, 英数字: FACE, 等幅: 'Consolas', 図の字: FACE }, has = Object.entries(want).every(([kind, name]) => Object.keys(found[kind]).join() === name);
+  exe.note('使われた書体', `${say}．${has ? `この結果は，${FACE} と Consolas で見たもの` : 'この結果は，Windowsの書体で見たものではない'}．PCにある書体のファイル ${files.join(' ') || '調べていない'}`);
   exe.note('125%と150%の出し方', 'CDPの上書き（Emulation.setDeviceMetricsOverride）．本物のWindowsの表示倍率では確かめていない');
   for (const [kind, sum] of Object.entries(found)) A.ok(Object.values(sum).reduce((a, b) => a + b, 0) > 5, `${kind}の書体を読めていない ${say}`);
+  if (WINDOWS) A.ok(has, `画面の書体が ${JSON.stringify(want)} でない．字の切れとヘルプの行数を，Windowsで確かめたことにならない　${say}`);
 }
 
 /* Linuxの画面の試験と同じ，手で動かす受信元につなぐ．名前の長いポートを選び，全部の枠に値を入れておく．値は偽データ */

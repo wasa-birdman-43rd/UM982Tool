@@ -346,7 +346,7 @@ class BrowserTest(MainCase):
     def test_environment(self):
         """WebView2が読む環境変数は残さない．開発用に，遠隔操作の口を開く値を入れている人がいる．
 
-        引数を渡すのにも使わない．管理者で動かすと，WebView2に無視される．Windowsで，最小化すると間引かれて分かった．
+        引数を渡すのにも使わない．管理者で動くActionsのWindowsでは届かず，最小化すると間引かれた．
         """
         os.environ[ARGUMENTS] = '--remote-debugging-port=9222 --remote-allow-origins=*'
         os.environ['WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER'] = 'x'

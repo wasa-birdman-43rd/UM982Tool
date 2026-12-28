@@ -3,7 +3,9 @@
    const { places, leave, size } = require('./_after.js');
    await places(exe)        使用中の，展開先（_MEI*）とWebView2のフォルダ．それぞれ1つあることも確かめる．{ 展開先, WebView2 }
    await leave(exe, { 基板: board, 配信局: caster }, 閉じる)
-                            閉じて，プロセス，2つのフォルダ，相手との接続が，10秒以内に全部なくなるのを確かめる．返すのは，それぞれがなくなるまでのms */
+                            閉じて，プロセス，2つのフォルダ，相手との接続が，10秒以内に全部なくなるのを確かめる．返すのは，それぞれがなくなるまでのms
+   const lines = await seen(exe)   記録を始めたあとに，画面に届いた行．閉じる直前に読んでおく
+   await whole(場所, lines, board)  閉じたあとの記録に，その行が全部あり，基板の出した文字列の一部か．返すのは，そのあとに残っていたバイト数 */
 'use strict';
 const A = require('node:assert/strict');
 const fs = require('node:fs');
@@ -49,4 +51,13 @@ async function leave(exe, partners = {}, close = () => exe.quit(), mine = null) 
   return gone;
 }
 
-module.exports = { places, leave, size, folders };
+/* 記録を始めたときに送る VERSIONA への返事から後ろ */
+const seen = (exe) => exe.page.evaluate(() => { const all = APP.rx.raw.map((r) => r.text); return all.slice(all.findLastIndex((s) => s.startsWith('$command,VERSIONA'))); });
+async function whole(place, lines, board) {
+  const file = fs.readFileSync(place, 'latin1'), text = `${lines.join('\r\n')}\r\n`, at = file.indexOf(text);
+  A.ok(at >= 0, `画面に届いていた${lines.length}行（終わりは ${lines.at(-1)}）が，記録（${file.length}文字，終わりは ${file.slice(-80)}）にそろっていない`);
+  A.ok((await board.said()).includes(file), '記録が，基板の出した文字列の一部ではない');
+  return file.length - at - text.length;
+}
+
+module.exports = { places, leave, size, folders, seen, whole };

@@ -64,7 +64,7 @@ async function away(exe, name, hide, back, hidden) {
   note('戻してから今の値が出るまでms', again);
   const flags = !WINDOWS ? '起動の命令は見ていない' : !orders.length ? 'WebView2の起動の命令は読めなかった' : missing.length ? `WebView2の起動の命令に ${missing} がない\n${orders.map((x) => x.slice(0, 300)).join('\n')}` : 'WebView2の起動の命令に，間引きを止める引数がある';
   note('起動引数', flags.split('\n')[0] + (WINDOWS ? `．管理者で動いているか ${await exe.win('admin')}` : ''));
-  if (WINDOWS && orders.length) A.deepEqual(missing, [], flags);
+  if (WINDOWS) A.deepEqual(missing, [], flags); // 「隠れ」は，引数がなくても間引かれなかった（段階4の1回目）．引数が消えたことは，ここでしか分からない
 
   if (WINDOWS) {
     A.deepEqual(looks.filter((x) => !hidden(x)), [], '隠れていなかったときがある');

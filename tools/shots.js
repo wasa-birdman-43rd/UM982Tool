@@ -61,11 +61,12 @@ const SHOTS = [
 ];
 
 /* ---- 表の act ---- */
-/* ヘルプを出す．窓のある画面（exe）では，ほかの窓が上に開いただけで，本物のカーソルが離れた知らせがページに届き，ヘルプが消える．そのときはやり直す */
+/* ヘルプを出す．窓のある画面（Windowsのexe）では，ほかの窓が上に開いただけで，本物のカーソルが離れた知らせがページに届き，ヘルプが消える．
+   そのときだけ，3回までやり直す．返すのは，やり直した回数 */
 async function hint(p, node) {
-  for (let left = 3; ; left--) {
+  for (let again = 0; ; again++) {
     await node.hover();
-    try { return await p.locator('#tip').waitFor({ timeout: 2500 }); } catch (e) { if (!left) throw e; }
+    try { await p.locator('#tip').waitFor({ timeout: 2500 }); return again; } catch (e) { if (process.platform !== 'win32' || again === 3) throw e; }
     await p.mouse.move(800, 5);
   }
 }
@@ -76,9 +77,7 @@ async function menu(p, bar, name) {
   await item.waitFor();
   return item;
 }
-async function help(p, bar, name) {
-  await hint(p, await menu(p, bar, name));
-}
+const help = async (p, bar, name) => hint(p, await menu(p, bar, name));
 async function ask(p, name) { // 出すだけ．命令は，確認で「はい」にあたる方を押すまで送られない
   await (await menu(p, '受信機', name)).click();
   await p.locator('#ask').waitFor();
@@ -244,13 +243,14 @@ async function clear(p) {
   for (let i = 0; i < 5 && await p.locator('.pop, #ask, #p-manual:not([hidden])').count(); i++) await p.keyboard.press('Escape');
   await p.evaluate(() => { document.activeElement.blur(); if (APP.frozen) APP.act('pause'); });
 }
-/* 今の状態で，表の行を順に撮る．ui.session は，CDPを直接使う口 */
+/* 今の状態で，表の行を順に撮る．ui.session は，CDPを直接使う口．返すのは，ヘルプを出し直した回数 */
 async function take(ui, rows, folder) {
   const p = ui.page;
+  let again = 0;
   for (const row of rows) try {
     await clear(p);
     await resize(p, ui.session, row.size || [1440, 860], row.scale);
-    if (row.act) await row.act(p, ui);
+    if (row.act) again += await row.act(p, ui) || 0;
     await drawn(p);
     A.equal(await p.evaluate(hidden), '', '偽の値だと分かる表示');
     const { data } = await ui.session.send('Page.captureScreenshot', { format: 'png' }); // p.screenshot() は，あとから変えた表示倍率を使わない
@@ -259,6 +259,7 @@ async function take(ui, rows, folder) {
     A.deepEqual(ui.errors, [], '画面の中の例外');
     console.log(`${row.name}　${row.what}`);
   } catch (error) { throw Object.assign(error, { row: row.name }); }
+  return again;
 }
 /* 1つの状態と，その行を全部 */
 async function shoot(state, rows, folder) {
