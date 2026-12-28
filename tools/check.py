@@ -15,7 +15,7 @@
 4  通し試験        test/e2e/ の *.js と *.py を同時に実行する（_ で始まるものは除く）
 5  画面の撮影      tools/shots.py で artifacts/shots/ に撮る．表（--list）にある画像が全部あり，どれも1色でないことも確かめる
 
-3から5は，終了コード0で合格．標準ライブラリだけで動く．
+3から5は，終了コード0で合格（4の *.js は，試験が1件もなければ失敗）．標準ライブラリだけで動く．
 """
 
 import argparse
@@ -35,6 +35,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 WINDOWS = os.name == 'nt'
 WORKERS = max(2, os.cpu_count() or 2)
+EMPTY = '試験が1件もない'
 ABSENT = 'Windowsにない機能：'  # test/needs.py と同じ
 SCREEN = '画面の試験（Playwrightのブラウザで開くもの）．Windowsでは，test/windows/ が本物のexeの画面で見る'
 only_windows = False  # --windows
@@ -117,11 +118,15 @@ def together(jobs):
 
 
 def count_left(out):
-    """todo，skip，expectedFailure の数．nodeの集計の行と，unittestの最後の行から読む．"""
+    """todo，skip，expectedFailure の数．nodeの集計の行と，unittestの最後の行から読む．
+
+    nodeの集計に，組ごと飛ばした試験（describe.skip）は入らない．飛ばした行（﹣）の数の方が多ければ，それを使う．
+    """
     left = {}
     for word, number in re.findall(r'^(?:ℹ|#) (todo|skipped) (\d+)$', out, re.M):
         name = 'skip' if word == 'skipped' else word
         left[name] = left.get(name, 0) + int(number)
+    left['skip'] = max(left.get('skip', 0), len(re.findall(r'^\s*﹣ ', out, re.M)))
     for line in re.findall(r'^(?:OK|FAILED|NO TESTS RAN) \((.*)\)$', out, re.M):
         for pattern, name in ((r'skipped=(\d+)', 'skip'), (r'expected failures=(\d+)', 'expectedFailure')):
             for number in re.findall(pattern, line):
@@ -276,7 +281,16 @@ def step_e2e():
         return built
     # ほとんどが待つ時間なので，同時に動かす．どの試験も，自分の空きポートと一時フォルダを使う
     def job(path):
-        return lambda: run(name_of(path), ['node', '--test-reporter=spec', path] if path.suffix == '.js' else [sys.executable, path], timeout=600)
+        def work():
+            if path.suffix != '.js':
+                return run(name_of(path), [sys.executable, path], timeout=600)
+            result = run(name_of(path), ['node', '--test-reporter=spec', path], timeout=600)
+            if result.ok and not result.tests and not result.left:
+                result.ok = False
+                result.out += f'\n{EMPTY}'
+            return result
+
+        return work
 
     return together([job(path) for path in scripts])
 

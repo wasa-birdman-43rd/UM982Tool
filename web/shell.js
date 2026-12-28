@@ -216,7 +216,9 @@ let origin = null;
 function comeFrom(kind, name, sim, late = false) {
   const o = origin;
   origin = { kind, name, sim: sim ?? (o && o.kind === kind && o.name === name ? o.sim : null) };
-  if (o && (o.kind !== kind || o.name !== name || (o.sim !== null && o.sim !== origin.sim))) emit('source', late);
+  if (!o) return;
+  if (o.kind !== kind || o.name !== name || (o.sim !== null && o.sim !== origin.sim)) emit('source', late);
+  else if (o.sim === null && origin.sim) emit('source', 'sim'); // 種類の分からなかった基板が，擬似だと分かった．前に測った結果は，捨てずに，名前だけを替える
 }
 function wipe(at) { APP.rx.reset(); seenVer = null; emit('reset', at); } // atは，ログの位置を移す先（0〜1）
 function setLink(change) {
@@ -478,7 +480,7 @@ const ACTS = {
       await until(() => bare === null || !receiving(), 1000); // 版の行が入る前に終えない
     }
     const r = await call('record', on);
-    if (!on) stopping = false;
+    if (!on) { stopping = false; if (r.ok) APP.rec = { on: false, path: '', bytes: 0 }; } // 次の poll() を待たない．待つ間に押した「記録」が，また「止める」になる
     if (!r.ok) APP.say(r.error); else if (on) sign(r.path); else if (r.path) APP.say(`保存　${r.path}`);
   } },
   csv: { label: 'CSVで書き出す', can: () => isLog() || APP.rx.rows.length > 0, run: async () => {
@@ -492,7 +494,7 @@ const ACTS = {
     if (f.ok) { show('config'); emit('config', UM.importConfig(f.text)); }
   } },
   configSave: { label: '設定ファイルを保存', can: () => APP.link.state === 'open' && !listing && Object.keys(APP.rx.cfg).length > 0, run: async () => { // 一覧を読んでいる間は，出力の値がそろわない
-    const text = UM.exportConfig(APP.values()), r = await APP.saveFile('um982_config.txt', text);
+    const text = UM.exportConfig(APP.values()), r = await APP.saveFile(`um982_config_${stamp()}.txt`, text);
     const lack = UM.SETTINGS.filter((s) => s.type !== 'read').length - Object.keys(UM.importConfig(text).values).length; // 基板から読めていない項目は，ファイルに入らない
     if (r.ok) APP.say(`保存　${r.path}${lack ? `　—の項目 ${lack}` : ''}`);
   } },

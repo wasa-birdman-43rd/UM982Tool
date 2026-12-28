@@ -44,6 +44,18 @@ def failures(out):
     return items
 
 
+def faults(result):
+    """1つの台本の [場所, 理由]．落ちたもののほかに，1件も動かなかったものと，飛ばした試験，todoの残りも失敗にする．"""
+    found = []
+    if not result.ok:
+        found += [[f'{result.name}：{name}', body] for name, body in failures(result.out)] or [[result.name, check.digest(result.out, ROOM)]]
+    elif not result.tests and not result.left:
+        found.append([result.name, f'{check.EMPTY}\n{result.out}'])
+    if result.left:
+        found.append([result.name, f'{check.left_text(result.left)} が残っている\n{result.out}'])
+    return found
+
+
 def passes(out):
     return [f'{name} {float(ms) / 1000:.1f}秒' for name, ms in re.findall(r'^\s+✔ (.*) \(([\d.]+)ms\)$', out, re.M)]
 
@@ -113,7 +125,7 @@ def main(argv):
         def job(path):
             print(f'---- {path.name}：始め')
             result = check.run(path.name, ['node', '--test-reporter=spec', path], timeout=LIMIT)
-            print(f'---- {path.name}：{"合格" if result.ok else "失敗"}\n{result.out.rstrip()}\n')
+            print(f'---- {path.name}：{"失敗" if faults(result) else "合格"}\n{result.out.rstrip()}\n')
             return result
 
         alone = [path for path in scripts if path.name.endswith('.alone.js')]
@@ -123,16 +135,11 @@ def main(argv):
         measured = [json.loads(line) for line in notes.read_text(encoding='utf-8').splitlines()] if notes.is_file() else []
     made = tidy(logs, before, existed)
 
-    failed = []
-    for result in results:
-        if not result.ok:
-            failed += [[f'{result.name}：{name}', body] for name, body in failures(result.out)] or [[result.name, check.digest(result.out, ROOM)]]
-        elif not result.tests:  # 1件も動かずに終わったもの
-            failed.append([result.name, f'試験が1件もない\n{result.out}'])
+    failed = [fault for result in results for fault in faults(result)]
     folder = ROOT / 'artifacts' / 'windows'
     photos = len(list(folder.glob('*.png')))
-    if not failed and (faults := photo_faults(folder, {path.name.partition('.')[0] for path in scripts})):  # 落ちた場面は，画像も残さない
-        failed.append(['画像', '\n'.join(faults)])
+    if not failed and (lack := photo_faults(folder, {path.name.partition('.')[0] for path in scripts})):  # 落ちた場面は，画像も残さない
+        failed.append(['画像', '\n'.join(lack)])
     for number, (name, body) in enumerate(failed[:18]):  # 注釈は，1つの段に，種類ごとに10件まで
         check.annotate('error' if number < 9 else 'warning', name, cut(body))
     if len(failed) > 18:

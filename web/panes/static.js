@@ -55,7 +55,7 @@ APP.pane({
     APP.on('line', () => { if (test.on) { if (waiting) t0 = APP.t; if (early) { early = false; test.start(APP.t); } waiting = false; test.add(APP.rx); from = APP.sourceName(); } }); // 名前は測ったときのもの．書き出すのは，切ったあとのことがある
     APP.on('status', () => { if (APP.link.state === 'closed') finish(APP.link.ended ? APP.rx.last : APP.t); }); // ログの終わりと，利用者の切断．結果は残す
     APP.on('reset', (at) => { if (test.on && waiting && !at) early = true; else finish(APP.t); }); // 時計が変わる前に終える．まだ何も測っていなければ，移した先の最初の行から．途中へ移したときは，画面のために前の行も流れるので，始めない
-    APP.on('source', (late) => { if (begun && late && t0 >= APP.link.since) from = APP.sourceName(); else wipe(); }); // つないだあとに届いた行だけなら，今の基板のもの．押したのは，「接続中」や「切断中」でもよい
+    APP.on('source', (late) => { if (begun && (late === 'sim' || (late && t0 >= APP.link.since))) from = APP.sourceName(); else { if (test.on && !waiting) APP.say('静止試験　停止　基板の変化'); wipe(); } }); // つないだあとに届いた行だけなら，今の基板のもの．押したのは，「接続中」や「切断中」でもよい
   },
   draw() { show(); },
 });

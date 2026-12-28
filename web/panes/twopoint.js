@@ -73,7 +73,7 @@ APP.pane({
     APP.on('line', take);
     APP.on('status', () => { if (APP.link.state === 'closed') finish(); }); // ログの終わりと，利用者の切断
     APP.on('reset', (at) => { last = null; finish(points.filter((p) => p.on && (at || p.pos.length))); }); // ログの位置を移しても，測り終えた点は残す．終わったログで「開始」を押してから再生したときは，そのまま測る
-    APP.on('source', (late) => { for (const p of points) if (late && (!p.pos.length || p.pos[0].t >= APP.link.since)) p.from = APP.sourceName(); else { p.pos = []; p.on = false; } show(true); }); // つないだあとに届いた点だけなら，今の基板のもの．まだ1つもなければ，測り続ける
+    APP.on('source', (late) => { for (const p of points) if (late === 'sim' || (late && (!p.pos.length || p.pos[0].t >= APP.link.since))) p.from = APP.sourceName(); else { if (p.on && p.pos.length) APP.say('2点の差　停止　基板の変化'); p.pos = []; p.on = false; } show(true); }); // つないだあとに届いた点だけなら，今の基板のもの．まだ1つもなければ，測り続ける
   },
   draw() { show(); },
 });

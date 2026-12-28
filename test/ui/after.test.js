@@ -189,6 +189,50 @@ test('つないでいる間に，擬似UM982と本物の配線だけを替えた
     await cut();
   }
 });
+test('版の行が届く前に測って止めた結果は，あとで擬似UM982だと分かったら，擬似の結果になる．本物なら，ポートの名前のまま', async () => {
+  await both();
+  await ev(() => { window.board = false; });
+  for (const [i, [fw, from, end]] of [['SIM-ESP32', '擬似UM982', '_sim'], ['R4.10Build11833', 'COM3', '']].entries()) {
+    await openLog(`before${i}.log`); // 前がログなら，基板のことは何も分かっていない．起動して，はじめての接続と同じ
+    await cut();
+    await link();
+    await ev((n) => { tell({ opens: n }); src.feed('ok', 1); }, 30 + i);
+    await press('static.start');
+    await press('twopoint.startA');
+    await ev(() => src.feed('ok', 2));
+    await press('static.stop');
+    await press('twopoint.stopA');
+    await press('twopoint.startB');
+    await ev(() => src.feed('ok', 2));
+    await press('twopoint.stopB');
+    await ev((n) => { tell({ opens: n, state: 'lost' }); src.lines([], 1000); tell({ opens: n + 100 }); src.feed('ok', 1); }, 30 + i); // 版が分からないまま，線が抜けて戻った
+    await ev((v) => src.lines([version(v)]), fw);
+    await until('版', async () => (await fake()) === (end && from));
+    A.deepEqual([(await still())[1], await cell('count'), await cell('count', 2)], ['20', '10', '10']); // 別の基板だと分かったのではないので，残る
+    for (const id of ['static', 'twopoint']) {
+      const [name, text] = await csv(`${id}.csv`);
+      A.match(name, new RegExp(`^um982_${id}_\\d{8}_\\d{6}${end}\\.csv$`));
+      A.equal(text.split('\r\n')[0], `\ufeff受信元,${from}`);
+    }
+    await cut();
+  }
+});
+test('つないだまま基板の種類が替わり，測っている途中の結果を捨てたら，知らせる．止めたあとや，まだ1行も測っていないときは知らせない', async () => {
+  await both();
+  await ev(() => { window.board = false; });
+  for (const [i, [id, stop, sec, want]] of [['static.start', '', 2, '静止試験　停止　基板の変化'], ['twopoint.startA', '', 2, '2点の差　停止　基板の変化'], ['static.start', 'static.stop', 2, ''], ['twopoint.startA', '', 0, '']].entries()) {
+    await link();
+    await ev((n) => { tell({ opens: n }); src.feed('ok', 1); src.lines([version('SIM-ESP32')]); APP.say(''); }, 40 + i);
+    await press(id);
+    await ev((n) => src.feed('ok', n), sec);
+    if (stop) await press(stop);
+    await ev(() => src.lines([version('R4.10Build11833')]));
+    await until('替わった', async () => (await fake()) === '');
+    await sleep(150);
+    A.deepEqual([await said(), (await still())[0], await cell('count')], [want, '—', '—'], id);
+    await cut();
+  }
+});
 test('「接続中」と「切断中」に押した測定は，前と違う種類の基板につながっても続く．つながったときの最初の行から測る', async () => {
   await both();
   await ev(() => { window.board = false; });

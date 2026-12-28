@@ -309,8 +309,12 @@ test('使い方の文が，動きと合っている', () => {
   // 基線長と許容差は，組でないと送れない．決めていない基板では「—」で，ファイルにも入らない
   A.deepEqual(UM.commands({}, { 'HEADING.LENGTH': 50 }), { list: [], need: ['HEADING.TOL'] });
   A.doesNotMatch(UM.exportConfig({ 'OUT.GPGGA': 0.2 }), /LENGTH/);
-  has('manual.config', /「基線長」と「基線長の許容差」は，まだ決めていない[^．]*ときも「—」．決めてあっても，ファームの版によっては，基板が答えない/, /「OK（今の値は不明）」なら/, /許容差に0より大きい値を入れて送る/, /片方だけでは「送る」を押せない/, /「—」だった基線長と許容差はファイルに入らず/, /足す向き（正負）は，実機で確かめていない/);
+  has('manual.config', /「基線長」と「基線長の許容差」は，まだ決めていない[^．]*ときも「—」．決めてあっても，ファームの版によっては，基板が答えない/, /「OK（今の値は不明）」なら/, /許容差に0より大きい値を入れて送る/, /片方だけでは「送る」を押せない/, /残したときに「—」だった項目は，ファイルに入らない．戻しても，あとから送った値が残る/, /足す向き（正負）は，実機で確かめていない/);
   has('config.HEADING_LENGTH', /許容差と組で送る/);
+  // 補正の2つも，組でないと送れない．CONFIGの一覧に出さない基板では「—」
+  A.deepEqual(UM.commands({}, { 'HEADING.OFFSET': 10 }), { list: [], need: ['HEADING.PITCH'] });
+  A.deepEqual(UM.commands({}, { 'HEADING.OFFSET': 10, 'HEADING.PITCH': 0 }), { list: ['CONFIG HEADING OFFSET 10 0'], need: [] });
+  has('manual.config', /「ピッチの補正」が「—」なら，そちらも入れる（傾きを直さないなら0）．この2つも，組で送る/);
   has('manual.unsure', /方位の補正とピッチの補正を足す向きと，画面の方位（`UNIHEADINGA`）に効くか/, /「信号の組」を変えたときに，保存していないほかの設定が残るか/, /もう1台のUM982を基準局にする手順/);
   has('manual.trouble', /「基線長」と「基線長の許容差」だけが「—」なのは[^．]*基板が答えない版[^．]*故障ではない/);
   has('config.HEADING_TOL', /0より大きい値/);
@@ -343,9 +347,25 @@ test('使い方の文が，動きと合っている', () => {
   has('manual.start', /`F5`を押したり，設定を変えたりする前に，元の設定を残す[^\n]*「読む」，「ファイルに保存」の順[^]*「受信なし」[^\n]*のどれかが出ていれば，`F5`/);
   // F3は，もう一度押すと止まる（動きは test/e2e/record.js）．始めたところで止め，異常のときに押して止めてしまわないようにする
   has('manual.start', /`F3`で記録を始め[^\n]*もう一度`F3`を押して記録を止め/);
-  has('manual.config', /`F3`で記録を始める[^\n]*もう一度`F3`を押して止める/);
+  has('manual.config', /^1\. [^\n]*ここで`F3`を押して，記録を始める[^\n]*\n2\. 「読む」を押す[^\n]*\n3\. 「ファイルに保存」を押し[^\n]*もう一度`F3`を押して止める/m); // 「読む」より先に始めないと，返事が記録に入らない
+  has('manual.record', /115200以外の通信速度で「初期化」をしたときも，そこで終わる/); // docs/OPEN.md の段階2
   has('manual.record', /おかしいことが起きたら，まず記録する．ステータスバーに「記録」と大きさが出ていなければ，`F3`で始める．出ていれば，もう記録中なので，押さない（押すと止まる）/);
-  has('manual.danger', /戻すときは，残したファイルを「ファイルを開く」で入れ，「送る」，「基板に保存」の順に押す/);
+  // 戻すときは，先に読む．読まないと，変えていない「信号の組」まで送る．初期化の前にも残す（保存した設定まで消える）
+  const old = UM.importConfig(UM.exportConfig({ SIGNALGROUP: '3 6', 'OUT.GPGGA': 1 })).values;
+  A.deepEqual([UM.commands({}, old).list, UM.commands({ SIGNALGROUP: '3 6', 'OUT.GPGGA': 0.2 }, old).list], [['CONFIG SIGNALGROUP 3 6', 'GPGGA 1'], ['GPGGA 1']]);
+  for (const name of ['「基板に保存」（`SAVECONFIG`）', '「初期化」（`FRESET`）']) {
+    const s = HELP['manual.danger'].text.find((x) => x.startsWith(name));
+    A.match(s, /基板からは戻せない．[^]*「読む」と「ファイルに保存」で残しておく．[^]*戻す[^．]*「読む」を押し，残したファイルを「ファイルを開く」で入れ，「送る」，「基板に保存」の順に押す/, name);
+  }
+  has('manual.config', /「読む」，「ファイルを開く」，「送る」の順に押すと，今と違う項目だけが基板に届く/);
+  has('manual.corr', /移動局に戻すには，「読む」を押し，残したファイル/);
+  has('menu.factory', /基板からは戻せないので，先に設定をファイルに残す/);
+  // デモの「出力なし」は，F5では戻らない
+  const mute = new UM.Demo();
+  mute.scn = 'mute';
+  for (const c of UM.BASIC) A.deepEqual(mute.command(c), []);
+  for (let i = 0; i < 40; i++) A.deepEqual(mute.step(0.05), []);
+  has('manual.demo', /「出力なし」は，`F5`では戻らない/);
   // 位置が出ないとき，補正データを断られたときの行がある
   has('manual.trouble', /「主アンテナ」が「衛星なし」，「測位」が「測位なし」（赤）：まず`F5`を押す/, /「認証の失敗」と出た[^\n]*自動ではつなぎ直さない/); // 動きは test/e2e/corr.js
   // F5は，前から出ているほかの出力を止めない

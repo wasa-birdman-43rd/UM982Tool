@@ -135,13 +135,14 @@ test('信号の組：確認の既定は「やめる」．送ると，基板が�
   // 先に保存したので，ほかの設定は残る．保存していないと消えることは，contract/core.test.js と e2e/config.js
   A.deepEqual([await now('HEADING_LENGTH'), await now('HEADING_TOL'), await now('GPGGA')], ['50.0', '2.0', '10']);
 });
+const CONFIG_NAME = /^um982_config_\d{8}_\d{6}\.txt$/;
 test('設定ファイル：保存したものを開くと，新しい値に入る．開いただけでは送らない', async () => {
   const [file] = await Promise.all([p.waitForEvent('download'), button('save').click()]);
-  A.equal(file.suggestedFilename(), 'um982_config.txt');
+  A.match(file.suggestedFilename(), CONFIG_NAME); // 残すたびに別の名前．前に残した，元の設定に重ねない
   const text = fs.readFileSync(await file.path(), 'utf8'), list = text.trim().split('\r\n');
   A.ok(list.includes('CONFIG HEADING LENGTH 50 2') && list.includes('GPGGA 0.1') && list.includes('CONFIG SIGNALGROUP 4 5'), text);
   A.ok(!/SAVECONFIG|RESET/.test(text), text);
-  await until('知らせ', async () => (await said()) === '保存　um982_config.txt');
+  await until('知らせ', async () => (await said()) === `保存　${file.suggestedFilename()}`);
   const load = async (body) => { const [c] = await Promise.all([p.waitForEvent('filechooser'), button('open').click()]); await c.setFiles({ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from(body) }); };
   await sent();
   await load(text.replace('GPGGA 0.1', 'GPGGA 1') + 'FRESET\r\nFOO 1\r\n');
@@ -158,7 +159,7 @@ test('設定ファイル：まだ読めていない項目があるまま保存�
   await until('—に戻る', async () => (await now('GPGGA')) === '—');
   const [file] = await Promise.all([p.waitForEvent('download'), button('save').click()]), body = fs.readFileSync(await file.path(), 'utf8');
   A.ok(!body.includes('GPGGA') && body.includes('GPRMC 1'), body);
-  await until('知らせ', async () => (await said()) === '保存　um982_config.txt　—の項目 1');
+  await until('知らせ', async () => (await said()) === `保存　${file.suggestedFilename()}　—の項目 1`);
   await button('read').click();
   await until('読む', async () => (await now('GPGGA')) === '5');
 });

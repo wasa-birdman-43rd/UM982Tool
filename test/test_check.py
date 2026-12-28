@@ -62,7 +62,7 @@ EVERYTHING = {
     'test/contract/test_b.py': PY_OK,
     'test/host/test_a.cpp': CPP_OK,
     'test/host/server.cpp': CPP_OK,
-    'test/e2e/a.js': f"process.exit(require('fs').existsSync('build/host/server{'.exe' if WINDOWS else ''}') ? 0 : 1);\n",
+    'test/e2e/a.js': f"require('node:test')('a', () => require('fs').accessSync('build/host/server{'.exe' if WINDOWS else ''}'));\n",
     'test/e2e/b.py': 'pass\n',
     'tools/shots.py': shots({'a': PICTURE, 'b': PICTURE}),
 }
@@ -146,6 +146,7 @@ class CheckTest(unittest.TestCase):
         wait = (
             "const fs = require('fs'); fs.writeFileSync('ME', '');\n"
             "const end = Date.now() + 20000; (function look() { if (fs.existsSync('YOU')) return; if (Date.now() > end) process.exit(1); setTimeout(look, 20); })();\n"
+            "require('node:test')('a', () => {});\n"
         )
         tree = {f'test/e2e/{me}.js': wait.replace('ME', me).replace('YOU', you) for me, you in ('ab', 'ba')}
         code, out = self.check(tree, '--only', '4')
@@ -200,6 +201,32 @@ class CheckTest(unittest.TestCase):
             code, out = self.check({}, '--only', number, '--final')
             self.assertEqual(code, 1, out)
             self.assertIn('が残っている', out)
+
+    def test_whole_group_skipped(self):
+        """組ごと飛ばすと，nodeの集計は「skipped 0」になる．行の数で見つける．"""
+        ones = "{ it('x', () => {}); it('y', () => {}); }"
+        cases = {
+            'describe.skip': f"describe.skip('組', () => {ones});",
+            '理由つき': f"describe('組', {{ skip: 'あとで' }}, () => {ones});",
+            '内側の組': f"describe('外', () => {{ it('通る', () => {{}}); describe.skip('組', () => {ones}); }});",
+        }
+        head = "const { describe, it } = require('node:test');\n"
+        for name, text in cases.items():
+            for number, path in ((1, 'test/a.test.js'), (4, 'test/e2e/a.js')):
+                with self.subTest(name, step=number):
+                    code, out = self.check({path: head + text}, '--only', str(number), '--final')
+                    self.assertEqual(code, 1, out)
+                    self.assertIn('skip 1 が残っている', out)
+        both = "it.skip('一つ', () => {}); describe.skip('組', () => { it('z', () => {}); });"  # 集計は1．組は，その外
+        code, out = self.check({'test/a.test.js': head + both}, '--only', '1')
+        self.assertEqual(code, 0, out)
+        self.assertIn('残り skip 2', out)
+
+    def test_e2e_without_tests_fails(self):
+        for text in ("require('node:test').describe('組', () => {});\n", '// 何もない\n'):
+            code, out = self.check({'test/e2e/a.js': text}, '--only', '4')
+            self.assertEqual(code, 1, out)
+            self.assertIn('試験が1件もない', out)
 
     def test_windows(self):
         """--windows：画面の試験を除き，Windowsにない機能が要る試験のskipだけを認めて，一覧に出す．"""

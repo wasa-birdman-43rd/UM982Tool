@@ -49,6 +49,27 @@ class RunTest(unittest.TestCase):
             self.assertLess(len(text.encode()), 4000)
         self.assertRegex(','.join(run.passes(out)), r'^三 [\d.]+秒$')
 
+    def test_skipped_tests_fail(self):
+        """飛ばしたもの，todo，1件もないものは，落ちたものがなくても失敗にする．"""
+        head = "const { describe, it } = require('node:test');\n"
+        cases = (
+            ("it('a', () => {});", []),
+            ("it('a', () => {}); it.skip('b', () => {}); it.todo('c');", ['skip 1，todo 1 が残っている']),
+            ("describe.skip('組', () => { it('a', () => {}); });", ['skip 1 が残っている']),
+            ("describe('組', () => {});", ['試験が1件もない']),
+            ("it('a', () => { throw new Error('理由'); }); it.skip('b', () => {});", ['Error: 理由', 'skip 1 が残っている']),
+        )
+        with tempfile.TemporaryDirectory() as name:
+            path = Path(name) / 'a.js'
+            for text, want in cases:
+                with self.subTest(text):
+                    path.write_text(head + text, encoding='utf-8')
+                    found = run.faults(run.check.run('a.js', ['node', '--test-reporter=spec', path]))
+                    self.assertEqual(len(found), len(want), found)
+                    for (where, body), reason in zip(found, want):
+                        self.assertTrue(where.startswith('a.js'), where)
+                        self.assertIn(reason, body)
+
     def test_every_photo_is_there(self):
         with tempfile.TemporaryDirectory() as name:
             folder = Path(name)

@@ -143,7 +143,7 @@ test('シリアル：全部の項目が働く', async () => {
     A.deepEqual(got.map((c) => c[0]), ['record', 'record', 'save_file', 'save_file', 'open_file', 'corr_list', 'corr_open', 'corr_close']);
     A.deepEqual([got[0][1], got[1][1]], [true, false]);
     A.match(got[2][1], /^um982_\d{8}_\d{6}(_sim)?\.csv$/);
-    A.equal(got[3][1], 'um982_config.txt');
+    A.match(got[3][1], /^um982_config_\d{8}_\d{6}\.txt$/);
     A.equal(got[4][1], 'config');
     A.equal(got[6][1].host, 'ntrip.example.jp');
     await press('ヘルプ', '版の情報');
@@ -188,7 +188,7 @@ test('ブラウザで開いたとき：使えないものは押せず，ファ�
     A.equal((await sent())[0], 'RESET');
     const save = async (menu, name) => { const [f] = await Promise.all([p.waitForEvent('download'), press(menu, name)]); return f.suggestedFilename(); };
     A.match(await save('ファイル', 'CSVで書き出す'), /^um982_\d{8}_\d{6}_sim\.csv$/);
-    A.equal(await save('ファイル', '設定ファイルを保存'), 'um982_config.txt');
+    A.match(await save('ファイル', '設定ファイルを保存'), /^um982_config_\d{8}_\d{6}\.txt$/);
     await press('ヘルプ', '版の情報');
     A.equal(await p.locator('#ask p').textContent(), 'UM982Tool　—');
     await p.keyboard.press('Escape');

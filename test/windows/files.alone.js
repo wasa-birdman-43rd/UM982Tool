@@ -130,7 +130,7 @@ suite(() => {
     await exe.until('読む', says(exe), '設定の読み取り　OK');
     await exe.menu('ファイル', '設定ファイルを保存');
     let box = await opened(exe);
-    await given(exe, box, /^um982_config(\.txt)?$/);
+    await given(exe, box, /^um982_config_\d{8}_\d{6}(\.txt)?$/);
     await box.fill(config);
     await box.ok();
     await saved(exe, config);

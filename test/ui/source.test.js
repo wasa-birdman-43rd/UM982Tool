@@ -406,6 +406,27 @@ test('記録を止める待ちの間は，次の「記録」を受け付けな�
   A.deepEqual((await did()).slice(3), ['record false']);
   await run('', 3);
 });
+test('記録を止め終わった直後に押した「記録」は，次の poll() が届く前でも，新しい記録を始める', async () => {
+  const run = async (path) => { await ev((path) => poll([ver('SIM-ESP32')], 50, { rec: { on: !!path, path, bytes: 1 } }), path); await pass(50); await settle(); };
+  const did = () => ev(() => calls);
+  await ev(() => { calls.length = 0; api.record = async (on) => { calls.push('record ' + on); return { ok: true, path: 'C:/log/f.log', bytes: 0, error: '' }; }; });
+  await p.keyboard.press('F3');
+  await p.waitForFunction(() => calls.length);
+  await run('C:/log/f1.log');
+  await p.keyboard.press('F3');
+  for (let i = 0; i < 10 && (await did()).length < 2; i++) await run('C:/log/f1.log');
+  A.deepEqual([await did(), await text('say'), await text('rec')], [['record true', 'record false'], '保存　C:/log/f.log', '']);
+  await p.keyboard.press('F3'); // 止めたあとの poll() は，まだ1度も届いていない
+  await settle();
+  A.deepEqual(await did(), ['record true', 'record false', 'record true']);
+  await run('C:/log/f2.log');
+  await pass(110);
+  A.match(await text('rec'), /^記録/);
+  await p.keyboard.press('F3');
+  for (let i = 0; i < 10 && (await did()).length < 4; i++) await run('C:/log/f2.log');
+  A.deepEqual((await did()).slice(3), ['record false']);
+  await run('');
+});
 test('今の設定を読む：つないでいるポートが分かるまで，出力の「今の値」を出さない', async () => {
   const now = () => p.locator('#config [data-help="config.GPGGA"] td').nth(1).textContent(), steps = async (n) => { for (let i = 0; i < n; i++) { await pass(50); await settle(); } };
   await ev(() => { APP.act('layout', 'conf'); });
