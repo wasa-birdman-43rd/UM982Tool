@@ -112,10 +112,17 @@ test('断られた命令と，読み直しても変わらない値は，黄色�
   A.deepEqual(await yellow(), []);
 });
 test('信号の組：確認の既定は「やめる」．送ると，基板が戻るのを待って読み直す', async () => {
+  // 信号の組で再起動するので，ほかの設定は先に保存する（docs/UM982.md）
+  await button('store').click();
+  await p.locator('#ask').getByText('基板に保存', { exact: true }).click();
+  await until('保存', async () => (await said()) === '基板に保存　OK');
+  A.deepEqual(await sent(), ['SAVECONFIG']);
   await pick('SIGNALGROUP', '4 5');
   A.deepEqual(await lines(), [['CONFIG SIGNALGROUP 4 5', '']]);
   await button('send').click();
-  A.equal(await p.locator('#ask p').textContent(), '信号の組を変える．基板が自動で保存し，再起動する');
+  const asked = await p.locator('#ask p').textContent();
+  A.equal(asked, await p.evaluate(() => UM.danger('CONFIG SIGNALGROUP 4 5').text));
+  A.match(asked, /^信号の組を変える．[^．]*自動で保存し，再起動する/);
   await p.keyboard.press('Enter');
   await sleep(200);
   A.deepEqual(await sent(), []);
