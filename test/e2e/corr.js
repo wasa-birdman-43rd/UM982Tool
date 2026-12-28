@@ -2,7 +2,7 @@
 'use strict';
 const A = require('node:assert/strict');
 const { suite, scene } = require('./_kit.js');
-const { OK, line, fill, to, stages, flow, reason, diag, watch, wrote, fixes, frames, part, cycles, periods } = require('./_corr.js');
+const { OK, line, fill, to, stages, flow, reason, reasons, diag, watch, fixes, fed, turned, rest, frames, arrived, cycles, periods } = require('./_corr.js');
 
 /* test/caster.py が流す番号．名前はRTCM 10403の番号の一覧から */
 const NUMBERS = { 1005: '基準局の座標', 1033: '受信機とアンテナの型', 1074: 'GPS MSM4', 1084: 'GLONASS MSM4', 1094: 'Galileo MSM4', 1114: 'QZSS MSM4', 1124: 'BeiDou MSM4', 1230: 'GLONASS コードと位相の偏差' };
@@ -28,24 +28,16 @@ suite(() => {
     // 緯度の差 0.0248°×110.946 km と，経度の差 0.0339°×90.944 km から √(2.7515²＋3.0830²)＝4.132 km
     await ui.until('基準局まで', async () => (await stages(ui)).基準局まで[0], '4.13');
     await ui.until('Fix', async () => (await stages(ui)).解[0], 'RTK Fix', 15);
-    const all = await past(), at = (k, s) => all.find((p) => p[k] === s)[0], began = at(2, '注意');
+    const all = await past(), drawn = (fix) => all.find((p) => p[1] === fix)[0];
     A.deepEqual(fixes(all), ['単独測位', 'RTK Float', 'RTK Fix']);
-    near(at(1, 'RTK Float') - began, 4.8, 7, 'Floatまで');
-    near(at(1, 'RTK Fix') - began, 9.8, 12, 'Fixまで');
+    // 長さは，基板のところで測る．画面で測ると，補正データが来たことを描くのが遅れただけで，短く出る．画面は，基板が出したあと，次に変わるまでに替わる
+    const began = await fed(board), float = await turned(board, 5), fix = await turned(board, 4);
+    near(float - began, 4.8, 7, 'Floatまで');
+    near(fix - began, 9.8, 12, 'Fixまで');
+    near(drawn('RTK Float'), float, fix, 'Floatと出た時刻');
+    A.ok(drawn('RTK Fix') >= fix, `Fixと出た時刻　${drawn('RTK Fix')}（${fix}から）`);
     await ui.until('Fixの診断', ui.states, [...OK, '正常']);
     A.match((await ui.values())[5], /^[0-2]\.\d s$/);
-
-    // 量．配信局が送ったものと，1つも違わない
-    const left = async () => {
-      const sent = await c.data(), s = await stages(ui);
-      return [+s.PC[1] - frames(sent).length, +s.UM982[1] - sent.length];
-    };
-    await ui.until('枠の数とバイト数', left, [0, 0]);
-    const s = await stages(ui), whole = await c.data();
-    A.deepEqual([s.配信局[2], s.PC[2], s.UM982[2], s.解[2]], ['B/s', '枠', 'B', '機']);
-    near(+s.配信局[1] / (whole.length / count(whole, 1074)), 0.7, 1.3, '速さ．1秒に1周期ぶん');
-    for (const name of ['配信局', 'PC', 'UM982', '解']) near(+s[name][3], 0, 2, `${name}の古さ`);
-    A.equal(await page.locator('#stages .B, #stages .W').count(), 0);
 
     // RTCMの表：番号，周期，時刻．10周期に1回の3つは，まだ1つか2つの間隔しか測れない．PCに届くのが0.1秒遅れれば，9.9や10.1が正しいので，届いた時刻から決める
     const rtcm = await ui.until('RTCMの周期', () => ui.table('#rtcm'), (t) => /^\d/.test(t[1005]?.[1]) && t[1074][1] === '1.0', 14), read = Date.now() / 1000;
@@ -59,6 +51,17 @@ suite(() => {
     }
     const [h, m, sec] = rtcm[1074][2].split(':').map(Number), late = (read - (h * 3600 + m * 60 + sec) + 86400) % 86400;
     near(late, 0, 2.5, `最後に届いた時刻 ${rtcm[1074][2]}`);
+    // 量．配信局が送ったものと，1つも違わない．周期を見終わってから，止めて比べる
+    await c.hold(true);
+    await ui.until('枠の数とバイト数', rest(ui, c), [0, 0]);
+    const s = await stages(ui), whole = await c.data();
+    A.deepEqual([s.配信局[2], s.PC[2], s.UM982[2], s.解[2]], ['B/s', '枠', 'B', '機']);
+    near(+s.配信局[1] / (whole.length / count(whole, 1074)), 0.7, 1.3, '速さ．1秒に1周期ぶん');
+    for (const name of ['配信局', 'PC', 'UM982', '解']) near(+s[name][3], 0, 2, `${name}の古さ`);
+    A.equal(await page.locator('#stages .B, #stages .W').count(), 0);
+    await c.hold(false);
+    await ui.until('続き', async () => (await c.data()).length > whole.length, true);
+
     // 番号ごとの回数と，1005の中身
     await ui.layout('設定');
     await page.locator('#tree .g', { hasText: 'RTCM' }).click();
@@ -70,39 +73,43 @@ suite(() => {
     await ui.layout('補正');
 
     // 切れる．1，2，4秒の間を空けてつなぎ直す
+    const why = await reasons(ui);
     await c.stop();
     await ui.until('切れる', flow(ui), ['切断', '正常', '—', 'RTK Fix']);
-    A.equal(await reason(ui)(), 'TESTが切れました．再接続待ち');
     A.deepEqual(await diag(ui)(), ['異常', '切断']);
     A.equal((await ui.status()).diag, '補正データ：切断');
     A.match(await ui.advice(), /^処置　補正データの接続先/);
-    await ui.until('止まった番号', async () => (await ui.table('#rtcm'))[1074][1], '—');
-    near(+(await stages(ui)).配信局[3], 2.8, 4, '切れている間の古さ');
+    const age = await page.waitForFunction(() => { // 止まったと出たときの，古さ．分けて読むと，その間に古くなる
+      const cell = (table, title, k) => [...document.querySelectorAll(`#${table} tr`)].find((r) => r.cells[0].textContent === title).cells[k].textContent;
+      return cell('rtcm', '1074', 2) === '—' && cell('stages', '配信局', 4);
+    });
+    near(+(await age.jsonValue()), 2.8, 4, '切れている間の古さ');
     await c.start();
     await ui.until('戻る', flow(ui), ['受信中', '正常', '送信中', 'RTK Fix']);
     await ui.until('戻ったあとの診断', ui.states, [...OK, '正常']);
-    A.equal(await reason(ui)(), '');
+    A.deepEqual(await why(), ['', 'TESTが切れました．再接続待ち', `127.0.0.1:${c.port}に接続できません．ポート番号，配信局の停止`, '']);
     A.equal((await ui.status()).diag, '');
     await ui.until('戻ったあとの周期', async () => (await ui.table('#rtcm'))[1074][1], '1.0');
     A.deepEqual(fixes(await past()), ['単独測位', 'RTK Float', 'RTK Fix']); // 途切れても，Fixのまま
 
     // やめる．最後の枠から10秒で単独測位．流れている途中で切ると，切る直前の周期は，基板へ書く前に捨てることがある．数を比べるので，止めて，全部届いてから切る
     await c.hold(true);
-    await ui.until('全部届く', left, [0, 0]);
-    const last = await wrote(ui);
+    await ui.until('全部届く', rest(ui, c), [0, 0]);
+    const last = (await board.came()).at(-1)[0] / 1000;
     await ui.menu('補正データ', '切断');
     await ui.until('やめる', flow(ui), ['未接続', '正常', '—', 'RTK Fix']);
+    await ui.until('配信局との接続', c.linked, false); // 流れは止めてあるので，受信が続いていても，画面や基板には出ない
     A.equal((await ui.states())[5], '正常'); // 解は，まだ補正を使っている
     await ui.until('単独測位', flow(ui), ['未接続', '正常', '—', '単独測位'], 13);
-    const drawn = await past();
-    near(drawn[drawn.findLastIndex((p) => p[1] === 'RTK Fix') + 1][0] - last, 8.5, 11.5, '単独測位まで');
+    const seen = await past();
+    near(seen[seen.findLastIndex((p) => p[1] === 'RTK Fix') + 1][0] - last, 8.5, 11.5, '単独測位まで');
     await ui.until('やめたあとの診断', diag(ui), ['—', '']);
     await ui.until('移り変わりの終わり', async () => (await past()).at(-1).slice(1), ['単独測位', '—']);
     A.equal((await stages(ui)).解[3], '—');
     A.equal(await line(ui, 'host').locator('input').isDisabled(), false);
 
     // 基板の側：届いたのは版の問い合わせと，送った枠そのまま．GGAの古さは10秒まで，基準局は0043
-    A.deepEqual(part(await board.heard(), await c.data()), { commands: ['VERSIONA'], frames: frames(await c.data()).length });
+    await ui.until('基板に届いたもの', arrived(board, c), { commands: ['VERSIONA'], frames: frames(await c.data()).length });
     const gga = (await board.said()).split('\r\n').filter((x) => /^\$GNGGA.*\*..$/.test(x)).map((x) => x.split('*')[0].split(','));
     const used = gga.filter((g) => g[6] === '4'), right = (g) => +g[13] <= 10 && g[14] === '0043'; // 10秒未満を，0.1秒に丸めた値
     A.ok(used.length > 20 && used.every(right), String(used.find((g) => !right(g))));
@@ -174,7 +181,7 @@ suite(() => {
     await ui.until('要求', async () => (await c.requests()).map((r) => r.path), ['/', '/TEST', '/']);
     await ui.keep('流れ', flow(ui), ['受信中', '正常', '送信中', '単独測位'], 1);
     A.equal(await page.locator('.pane-corr .roll tbody tr').count(), 6);
-    part(await board.heard(), await c.data()); // 一覧の文字が混ざっていない
+    await ui.until('枠の終わりまで', arrived(board, c), (got) => got.frames); // 一覧の文字が混ざっていない
   });
 
   scene('位置を待つ配信局：GGAを送るまで流れない．測位するまでは送らない', async (ui) => {

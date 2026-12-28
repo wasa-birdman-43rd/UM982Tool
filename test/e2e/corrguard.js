@@ -4,7 +4,7 @@ const A = require('node:assert/strict');
 const fs = require('node:fs');
 const net = require('node:net');
 const { suite, scene, sleep } = require('./_kit.js');
-const { OK, line, fill, flow, reason, stages, part } = require('./_corr.js');
+const { OK, line, fill, flow, reason, stages, frames, arrived } = require('./_corr.js');
 
 const SECRET = 'Zq7Himitsu9kXw';
 const START = ['CONFIG HEADING LENGTH 123 4'];
@@ -72,8 +72,7 @@ suite(() => {
       s.close();
       if (!name.startsWith('流れ')) await untouched(ui, board, ['VERSIONA', 'VERSIONA']); // つないだときと，記録を始めたとき
     }
-    const heard = await board.heard();
-    A.deepEqual(part(heard, rtcm + rtcm).commands, ['VERSIONA', 'VERSIONA']);
+    await ui.until('基板に届いたもの', arrived(board, { data: () => rtcm + rtcm }), { commands: ['VERSIONA', 'VERSIONA'], frames: 2 * frames(rtcm).length });
     const text = await ui.page.evaluate(() => JSON.stringify(APP.rx.raw) + document.body.innerText);
     A.ok(text.includes('VERSIONA'));
     A.ok(!text.includes(SECRET), 'コンソールにパスワードがある');

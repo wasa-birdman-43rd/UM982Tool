@@ -42,10 +42,35 @@ const metres = (v) => { const lat = mean(v.map((p) => p.lat)), lon = mean(v.map(
 /* 時定数TAUの雑音を長さspan秒だけ測ったときの，平均とσのばらつき（σを1として） */
 const drift = (span) => ({ mean: Math.sqrt(2 * TAU / span), sd: Math.sqrt(TAU / span) });
 
+/* 欠落の数．基板が1つも抜かずに出しているときに，数えられるのは，始めと終わりの無音だけ．届いた時刻で測り，途中であいたことのある長さの1.5倍までは数えない（docs/CONTRACT.md 第4節）．
+   ふだんは0．混んだPCで，押したときにちょうど届くのが遅れていると，その分だけ増えるのが正しい．timesは届いた時刻，periodは出力の周期．どれもms */
+function silence(times, from, to, period) {
+  const inside = times.filter((t) => t > from && t <= to), usual = 1.5 * Math.max(period, ...inside.slice(1).map((t, i) => t - inside[i]));
+  return [inside[0] - from, to - inside.at(-1)].reduce((sum, x) => sum + (x > usual ? Math.round(x / period) - 1 : 0), 0);
+}
+
 /* ---- 画面 ---- */
-async function press(ui, id) { // 押せるまで待って押す．戻り値は，押したときの受信機の時刻[秒]
+/* 押せるまで待って押す．戻り値は，押したときの，受信機の時刻utc[秒]，ツールの時計t[ms]，画面の時計at[ms]．画面の中で一度に読む．試験の側で時計を見ると，押してから見るまでの遅れが入る．
+   ツールの時計は，poll() の返事が来たときに進む．trace() のあとは，聞いてから0.2秒たっていない間に押すので，画面の時計との差は，0.2秒を超えない */
+async function push(ui, id) {
   await ui.until(`${id}が押せる`, () => ui.page.locator(`[data-help="${id}"]`).isEnabled(), true);
-  return ui.page.evaluate((id) => { document.querySelector(`[data-help="${id}"]`).click(); return APP.rx.utc(APP.t) / 1000; }, id);
+  const got = await ui.page.waitForFunction((id) => {
+    const at = performance.now();
+    if (at - (window.asked ?? at) > 200) return null;
+    document.querySelector(`[data-help="${id}"]`).click();
+    return { utc: APP.rx.utc(APP.t) / 1000, t: APP.t, at };
+  }, id, { polling: 10 });
+  return got.jsonValue();
+}
+const press = async (ui, id) => (await push(ui, id)).utc;
+/* poll() を聞いた時刻と，行が届いた時刻を残す．戻り値を呼ぶと，届いた時刻[ms]の {GNGGA:[…], UNIHEADINGA:[…]} */
+async function trace(ui) {
+  await ui.page.evaluate(() => {
+    const { api } = pywebview, { poll } = api, came = window.came = { GNGGA: [], UNIHEADINGA: [] };
+    api.poll = async () => { const at = performance.now(), got = await poll(); window.asked = at; return got; };
+    APP.on('line', (name, t) => { if (came[name]) came[name].push(t); });
+  });
+  return () => ui.page.evaluate(() => came);
 }
 const utc = (ui) => () => ui.page.evaluate(() => APP.rx.utc(APP.t) / 1000);
 const two = async (ui) => ui.page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#p-twopoint .two tr[data-help]')].map((r) => [r.dataset.help.split('.')[1], [...r.cells].slice(1, -1).map((c) => c.textContent)])));
@@ -70,25 +95,25 @@ suite(() => {
   scene('静止試験と散らばり：真値と雑音の大きさに合う', async (ui) => {
     const { page } = ui, board = await ui.board({ speed: 10, first: ['GPGGA 0.2', 'UNIHEADINGA 0.1'] });
     await ui.connect(board);
-    const steady = await ui.watchFake();
+    const steady = await ui.watchFake(), came = await trace(ui);
     await fixed(ui, 10);
     await ui.menu('解析', '静止試験');
     const before = await utc(ui)();
     await ui.menu('解析', '統計を消去'); // 散らばりは，ここから
-    const cleared = [before, await utc(ui)()], begin = await press(ui, 'static.start'), clock = Date.now();
+    const cleared = [before, await utc(ui)()], start = await push(ui, 'static.start'), begin = start.utc;
     await ui.until('180秒ぶん', utc(ui), (u) => u >= begin + 180, 25); // 方位90秒とピッチ60秒の，どちらもちょうど何周かになる長さ
-    const end = await press(ui, 'static.stop'), took = (Date.now() - clock) / 1000, all = read(await board.said());
+    const stop = await push(ui, 'static.stop'), took = (stop.at - start.at) / 1000, all = read(await board.said());
 
     const shown = await ui.table('#static'), place = Object.fromEntries(await page.locator('#static + table tr').evaluateAll((a) => a.map((r) => [r.cells[0].textContent, +r.cells[1].textContent])));
-    const n = +shown.方位[4], span = end - begin;
-    near(n, span * 10, 3, '方位の点数');
-    near(+shown.東西[4], span * 5, 3, 'GGAの点数');
-    for (const [name, r] of Object.entries(shown).slice(1)) A.deepEqual([r[4], r[5]], [String(/方位|ピッチ|基線長/.test(name) ? n : +shown.東西[4]), '0'], `${name}の点数と欠落`);
+    const n = +shown.方位[4], span = stop.utc - begin, times = await came(), lost = { hdg: silence(times.UNIHEADINGA, start.t, stop.t, 100), gga: silence(times.GNGGA, start.t, stop.t, 200) };
+    near(n + lost.hdg, span * 10, 3, '方位の点数');
+    near(+shown.東西[4] + lost.gga, span * 5, 3, 'GGAの点数');
+    for (const [name, r] of Object.entries(shown).slice(1)) A.deepEqual([r[4], r[5]], /方位|ピッチ|基線長/.test(name) ? [String(n), String(lost.hdg)] : [shown.東西[4], String(lost.gga)], `${name}の点数と欠落`);
     const dur = (await ui.text('[data-help="static.dur"] b')).split(':').reduce((s, x) => s * 60 + +x, 0);
     near(dur, took, 1.2, '経過時間');
 
     // 真値：動く向きは，測った間の時刻から計算する．平均の誤差は，雑音が σ/√n，始めと終わりの1点ぶんが 60/n
-    const times = Array.from({ length: n }, (_, i) => begin + i / 10), wave = { hdg: times.map(TRUE.hdg), pitch: times.map(TRUE.pitch) };
+    const when = Array.from({ length: n }, (_, i) => begin + i / 10), wave = { hdg: when.map(TRUE.hdg), pitch: when.map(TRUE.pitch) };
     for (const [name, key] of [['方位', 'hdg'], ['ピッチ', 'pitch']]) {
       const [m, s] = shown[name].map(Number), noise = SIGMA[key];
       near(m, mean(wave[key]), 4 * noise / Math.sqrt(n) + 60 / n, `${name}の平均`);
@@ -112,7 +137,7 @@ suite(() => {
     A.deepEqual([rows.at(-1)[3], await page.locator('#p-static [data-help="static.quality"] td').first().textContent()], ['4', 'RTK Fix']); // 始める前に，Fixになるのを待っている
     // 画面もCSVも，基板が出した行から別に計算した値と，表示の桁まで同じ
     const same = (v, row, title, digits, whole = true) => [mean, sd, most].every((f, i) => (whole || i ? f(v).toFixed(digits) === shown[title][i] && f(v).toFixed(4) === row[3 + i] : row[3] === ''))
-      && row[2] === String(v.length) && row[6] === '0';
+      && row[2] === String(v.length) && row[6] === shown[title][5];
     match(all.hdg, [begin, begin], n, (v) => same(v.map((h) => h.hdg), rows[2], '方位', 3) && same(v.map((h) => h.pitch), rows[3], 'ピッチ', 3) && same(v.map((h) => h.len), rows[4], '基線長', 4));
     match(all.gga, [begin, begin], +shown.東西[4], (v) => {
       const m = metres(v), lat = mean(v.map((p) => p.lat)), lon = mean(v.map((p) => p.lon));
@@ -129,11 +154,11 @@ suite(() => {
       CanvasRenderingContext2D.prototype.fillText = function (s, ...rest) { if (mine(this)) drawn.texts.push(s); return fillText.call(this, s, ...rest); };
     });
     const spread = await ui.until('散らばり', () => page.evaluate(() => (drawn.arcs.length ? { table: Object.fromEntries([...document.querySelectorAll('#spread + table tr')].map((r) => [r.cells[0].textContent, r.cells[1].textContent])), ...drawn } : null)), (x) => x);
-    const [spots] = match(read(await board.said()).gga, cleared, +spread.table.点数, (v) => {
+    const [spots] = match(read(await board.said()).gga, cleared, +spread.table.点数, (v) => { // 消す前の，Floatの点が1つ混ざっただけでは，丸めて同じになることがある．Fixだけの並びの中から探す
       const m = metres(v), far = m.e.map((e, i) => Math.hypot(e, m.n[i]));
-      return percentile(far, 0.5).toFixed(3) === spread.table['50%'] && percentile(far, 0.95).toFixed(3) === spread.table['95%'] && mean(m.u).toFixed(2) === spread.table.平均標高 && mean(v.map((p) => p.lat)).toFixed(8) === spread.table.平均緯度;
+      return v.every((p) => p.q === 4) && percentile(far, 0.5).toFixed(3) === spread.table['50%'] && percentile(far, 0.95).toFixed(3) === spread.table['95%'] && mean(m.u).toFixed(2) === spread.table.平均標高 && mean(v.map((p) => p.lat)).toFixed(8) === spread.table.平均緯度;
     });
-    A.ok(spots.every((p) => p.q === 4) && spots.length > 900, String(spots.length));
+    A.ok(spots.length > 900, String(spots.length));
     // 東西と南北のσが s のとき，50%は 1.1774 s，95%は 2.4477 s（レイリー分布）
     const s = Math.sqrt((SIGMA.e ** 2 + SIGMA.n ** 2) / 2);
     near(+spread.table['50%'], 1.1774 * s, 4 * 1.1774 * s * loose.sd, '50%');

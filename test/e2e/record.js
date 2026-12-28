@@ -16,12 +16,13 @@ async function open(ui, place) {
   await ui.menu('ファイル', 'ログを開く');
   await ui.until('再生', async () => (await ui.status()).port, path.basename(place));
 }
-/* 画面に出ている値を，1回で全部読む．通信の行の，行数だけは除く */
-const snapshot = (ui) => ui.page.evaluate(() => {
+/* 画面に出ている値を，1回で全部読む．通信の行の，行数だけは除く．lastを渡すと，コンソールの最後の行がそれを含むまで，画面の中で待つ．どの枠も一度に描くので，そのときは，ほかの値もその行まで進んでいる */
+const snapshot = async (ui, last = '') => (await ui.page.waitForFunction((last) => {
+  if (!(document.querySelector('#raw').lastChild?.textContent ?? '').includes(last)) return null;
   const all = (s) => [...document.querySelectorAll(s)].map((n) => n.textContent);
   return { nav: all('#nav tr'), heading: all('#hv > div'), level: all('#p-level em span'), diag: [...document.querySelectorAll('#diag tr')].slice(2).map((r) => r.textContent), link: document.querySelectorAll('#diag tr')[1].cells[1].textContent,
     fix: document.querySelector('#fix').textContent, model: document.querySelector('#s-model').textContent, note: document.querySelector('#s-diag').textContent, tree: all('#tree [role=treeitem] > :first-child') };
-});
+}, last, { polling: 20 })).jsonValue();
 
 suite(() => {
   scene('記録はバイト列のまま．再生すると，同じ値と同じ診断', async (ui) => {
@@ -34,11 +35,8 @@ suite(() => {
       await sleep(3000);
       await ui.type('SIM WEAK');
       await ui.until('WEAKの診断', ui.states, WEAK);
-      await sleep(1500);
-      await ui.type('UNLOG'); // 出力を止める．最後に届いた値が，3秒は画面に残る
-      await ui.until('止まった', board.said, (s) => s.includes('$command,UNLOG,response: OK'));
-      await sleep(400);
-      live = await snapshot(ui);
+      await ui.until('前の衛星が消える', () => ui.text('#p-level em .slave'), '副 21'); // 受からなくなった10機も，4秒は残る．残っているうちに止めると，写しを取るまでに消えることがある．21は，擬似UM982の表で，仰角が30°を超える数
+      [live] = await Promise.all([snapshot(ui, '$command,UNLOG,response: OK'), ui.type('UNLOG')]); // 出力を止める．最後に届いた値が，3秒は画面に残る
     });
     const file = fs.readFileSync(place, 'latin1'), said = await board.said();
     A.ok(said.endsWith(file) && file.length > 10000, `記録 ${file.length}文字が，基板の出した文字列の終わりと違う`);

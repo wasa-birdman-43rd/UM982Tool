@@ -443,8 +443,9 @@ class FakeTest(unittest.TestCase):
         with self.assertRaises((ConnectionError, TimeoutError) if WINDOWS else ConnectionError):
             sim.connect(0.3)
         sim.type('drop 1')
+        sim.sync()  # 切っておく1秒は，入れ物がこれを読んだ時から数える．読んだのを確かめてから，その1秒を待つ
         time.sleep(1.2)
-        sim.sync()  # 切っておく1秒が過ぎてから，入れ物が1巡するまで．番がなかなか来なくても，待ち足りないことがない
+        sim.sync()  # 1秒が過ぎてから，入れ物が1巡するまで．番がなかなか来なくても，待ち足りないことがない
         sim.connect()
         self.assertTrue(only(sim.read(1), 'GGA'))  # 電源は切れていないので，頼んだ出力は続いている
         sim.close()

@@ -4,7 +4,7 @@ const A = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { suite, scene, sleep } = require('./_kit.js');
-const { line, fill, to, stages, flow, reason } = require('./_corr.js');
+const { line, fill, to, stages, flow, reason, reasons } = require('./_corr.js');
 
 const CORE = 'Zq7Himitsu9kXw', PASSWORD = `${CORE}&"<あ`, USER = 'wasa';
 /* 探す形：そのまま，大文字と小文字の違い，base64（始まりの位置が3通り．端の文字は前後で変わるので除く） */
@@ -66,9 +66,10 @@ suite(() => {
     await ui.until('記録の終わり', async () => (await ui.status()).rec, '');
 
     // 切れる，つなげない，認証の失敗，マウントポイントなし
+    const why = await reasons(ui), refused = `127.0.0.1:${c.port}に接続できません．ポート番号，配信局の停止`;
     await c.stop();
-    await ui.until('切れる', reason(ui), 'TESTが切れました．再接続待ち');
-    await ui.until('つなげない', reason(ui), `127.0.0.1:${c.port}に接続できません．ポート番号，配信局の停止`);
+    await ui.until('つなげない', reason(ui), refused);
+    A.deepEqual(await why(), ['', 'TESTが切れました．再接続待ち', refused]);
     await screen('切れたとき');
     await open();
     await idle();
