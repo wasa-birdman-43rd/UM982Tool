@@ -166,7 +166,7 @@ def draft(folder):
             '--notes-file', folder / NOTES,
         ).strip()  # fmt: skip
     except SystemExit as error:
-        raise SystemExit(f'{error}\n下書きが途中まで残っていることがある．リリースのページで消してから，やり直す') from None
+        raise SystemExit(f'{error}\n下書きが途中まで残っていることがある．リリースのページで消してから，「Re-run failed jobs」でやり直す．また落ちたら，下書きを消して，始めから動かす') from None
     text = f'{url}\nまだ公開していない．説明の「変更点」を直し，中身を見てから，リリースのページで公開する'
     print(text)
     annotate('notice', f'下書きを作った {tag}', text)

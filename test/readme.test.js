@@ -63,6 +63,25 @@ test('困ったとき：診断の出方と処置が，web/core.js の答えと�
   }
 });
 
+test('つなぐ：出力の足りない基板で診断に出る字が，手順6に全部ある．手順5は，始めた記録を止める', () => {
+  const texts = new Set(), NAMES = UM.OUTPUTS.map(([name]) => name);
+  for (const only of [[], ...NAMES.map((name) => [name])]) { // 何も出さない基板と，1種類だけを出す基板．5秒あとと，F5のあと
+    const d = new UM.Demo(), rx = new UM.Rx();
+    let t = 1e4;
+    const run = () => { for (let i = 0; i < 100; i++) { t += 50; for (const line of d.step(0.05)) rx.feed(line, t); } return UM.diagnose(rx, { now: t, state: 'open', since: 1e4 }).filter((r) => ['warn', 'bad'].includes(r.st)).map((r) => r.text); };
+    for (const name of NAMES) d.per[name] = only.includes(name) ? 1 : 0;
+    for (const s of run()) texts.add(s);
+    for (const c of UM.BASIC) d.command(c);
+    A.deepEqual(run(), [], only.join());
+  }
+  A.deepEqual([...texts].sort(), ['GGAなし', 'UNIHEADINGAなし', '受信なし', '衛星なし']);
+  const steps = part('### 2. つなぐ').split('\n'), step = (n) => steps.find((s) => s.startsWith(`${n}. `));
+  for (const s of texts) A.ok(step(6).includes(`「${s}」`), s);
+  A.match(step(6), /^6\. 5秒ほど待って[^]*出ていれば，`F5`を押します/);
+  A.match(step(5), /`F3`で記録を始め[^]*もう一度`F3`を押して記録を止め/);
+  A.match(part('### 3. 最初に見るところ'), /「記録」と大きさが出ていなければ，`F3`で始めます．出ていれば，もう記録中なので，押しません（押すと止まります）/);
+});
+
 test('リンク：先のファイルと見出しがある', () => {
   const ids = (md) => [...md.matchAll(/^#+ (.*)$/gm)].map((m) => m[1].toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, '').replaceAll(' ', '-')); // GitHubの番号の付き方
   A.deepEqual(ids('### 1. 受け取る\n## 記録，再生，CSV'), ['1-受け取る', '記録再生csv']);

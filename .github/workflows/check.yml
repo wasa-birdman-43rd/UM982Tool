@@ -70,14 +70,14 @@ jobs:
           python packaging/annotated.py Chromium -- node -e
           "require('playwright').chromium.launch().then(async b => { console.log(b.version()); await b.close() })"
       - name: 合格判定
-        run: python tools/check.py
+        run: python tools/check.py --final
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: artifacts
           path: artifacts/
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 3 # Linuxで撮り直せる．成果物の置き場所には上限がある
           overwrite: true
       - id: look
         run: if ls firmware/*/*.ino; then echo firmware=yes >> "$GITHUB_OUTPUT"; fi

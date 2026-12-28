@@ -25,7 +25,7 @@ UM982（2アンテナGNSS受信機）の基板をPCでデバッグするツー�
 - `packaging/`：exeの組み立て，部品の版，版の番号の道具（`version.py`．番号の置き場所は`app/__init__.py`だけ），リリースの道具（`release.py`）と説明のひな形（`release.md`）
 - `.github/workflows/`：Actionsの仕事．`check.yml`は試験と，配るものの組み立て．`release.yml`は，人が番号を入れて動かし，リリースの下書きを作る
 - `tools/`：`check.py`は合格判定，`shots.py`は画面の撮影，`manual.js`は`docs/MANUAL.md`の書き出し
-- `test/`：`python tools/check.py`で実行する．Windowsでは`--windows`を付ける．`contract/`は約束，`ui/`は画面，`e2e/`は通し，`host/`は擬似UM982，`windows/`はexeの試験
+- `test/`：`python tools/check.py --final`で実行する（Actionsと同じ．試験の飛ばしや残りも失敗にする）．Windowsでは，代わりに`--windows`を付ける．`contract/`は約束，`ui/`は画面，`e2e/`は通し，`host/`は擬似UM982，`windows/`はexeの試験
 - `docs/ui/`：見た目の見本．`docs/images/`：READMEの画像．`python tools/shots.py --readme`で撮り直す
 
 ## 守ること

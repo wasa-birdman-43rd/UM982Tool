@@ -253,6 +253,11 @@ class PackTest(Parts):
         self.assertEqual(code, 1, out)
         self.assertIn('入れた番号はv7.8.9なのに', out)
 
+    def test_changes_are_left_to_write(self):
+        """「変更点」は，書き換え忘れても，うそにならない1行だけ"""
+        text = (ROOT / 'packaging/release.md').read_text(encoding='utf-8')
+        self.assertRegex(text.split('## 変更点\n')[1].split('\n## ')[0], r'^\n（ここに，.*と書く）\n$')
+
     def test_links_in_the_notes(self):
         """説明から開く見出しが，本当にあること"""
         text = (ROOT / 'packaging/release.md').read_text(encoding='utf-8')
@@ -409,7 +414,7 @@ class GitHubTest(Parts):
         tool = [sys.executable, self.root / 'packaging/release.py']
         for args, env, reason in (
             (('guard',), {'RELEASE_TAG': 'v1'}, "版の番号の形が違う：'v1'"),
-            (('draft', self.folder), {'RELEASE_TAG': 'v1.0.0-rc.1', 'SUMS': sums}, '下書きが途中まで残っていることがある'),
+            (('draft', self.folder), {'RELEASE_TAG': 'v1.0.0-rc.1', 'SUMS': sums}, '下書きが途中まで残っていることがある．リリースのページで消してから，「Re-run failed jobs」でやり直す．また落ちたら，下書きを消して，始めから動かす'),
             (('draft', self.folder), {'RELEASE_TAG': 'v1.0.0-rc.1'}, 'KeyError'),  # 道具の中の失敗
         ):
             code, out = self.run_tool('annotated.py', '題', '--', *tool, *args, **env)

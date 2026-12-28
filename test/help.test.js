@@ -286,9 +286,12 @@ test('使い方の文が，動きと合っている', () => {
   const [link, main, fix, sub, hdg] = diag(part);
   A.match(link, /^\d+ \/ \d+$/);
   A.deepEqual([main, fix, sub, hdg], ['衛星なし', 'GGAなし', '衛星なし', 'UNIHEADINGAなし']);
-  has('manual.start', /「通信」が正常でも，「衛星なし」「GGAなし」「UNIHEADINGAなし」が出ていれば[^\n]*`F5`/);
+  has('manual.start', /^6\. 5秒ほど待って，診断を見る．「受信なし」「衛星なし」「GGAなし」「UNIHEADINGAなし」のどれかが出ていれば，`F5`/m);
+  A.deepEqual(UM.diagnose(part, { now: 5000, state: 'open', since: 0 }).map((x) => x.text).slice(1, 5), [main, fix, sub, hdg]); // 5秒で，「受信待ち」が終わっている
   has('manual.look', /「衛星なし」は，衛星の出力（`GPGSV`）が止まっているときにも出る/);
-  has('manual.sub', /`GPGSVH`を見る．ないか，灰色で周期が「—」なら，副アンテナの出力が止まっている/);
+  has('manual.trouble', /「GGAなし」，「UNIHEADINGAなし」（黄色）：[^\n]*`F5`を押す/);
+  // 本物が，アンテナの外れている間も GPGSVH を出すかは分からないので，F5で直らないときも，接続を見る所へ進む
+  has('manual.sub', /`GPGSVH`を見る．ないか，灰色で周期が「—」なら，`F5`を押す．[^\n]*周期の数字が出ているときと，`F5`を押しても直らないときは，`ANT2`の接続と/, /本物のUM982が，その間も`GPGSVH`を出すかは，まだ確かめていない/);
   // 補正データの「受信待ち」は，注意．待っても直らない
   A.equal(UM.diagnose(part, { now: 6000, state: 'open', since: 0, corr: { state: 'open', kind: 'ntrip', bytes: 0, rate: 0 } })[5].st, 'warn');
   has('manual.look', /補正データの行に黄色で出る「受信待ち」は[^\n]*待っても直らない[^\n]*「位置待ち」は[^\n]*基板が測位すれば流れ始める/);
@@ -337,7 +340,12 @@ test('使い方の文が，動きと合っている', () => {
   A.deepEqual(start(), [0.2, 0.1, 1]);
   for (const id of ['manual.config', 'manual.danger']) has(id, /今の設定の全部[^\n]*`F5`で始めた出力と周期も，コンソールから送った設定も入る/, /「読む」[^]*「ファイルに保存」[^\n]*残/);
   has('menu.store', /今の設定の全部（`F5`で変えた周期も）/);
-  has('manual.start', /`F5`を押したり，設定を変えたりする前に，元の設定を残す[^\n]*「読む」，「ファイルに保存」の順[^]*診断の「通信」が「受信なし」なら，`F5`/);
+  has('manual.start', /`F5`を押したり，設定を変えたりする前に，元の設定を残す[^\n]*「読む」，「ファイルに保存」の順[^]*「受信なし」[^\n]*のどれかが出ていれば，`F5`/);
+  // F3は，もう一度押すと止まる（動きは test/e2e/record.js）．始めたところで止め，異常のときに押して止めてしまわないようにする
+  has('manual.start', /`F3`で記録を始め[^\n]*もう一度`F3`を押して記録を止め/);
+  has('manual.config', /`F3`で記録を始める[^\n]*もう一度`F3`を押して止める/);
+  has('manual.record', /おかしいことが起きたら，まず記録する．ステータスバーに「記録」と大きさが出ていなければ，`F3`で始める．出ていれば，もう記録中なので，押さない（押すと止まる）/);
+  has('manual.danger', /戻すときは，残したファイルを「ファイルを開く」で入れ，「送る」，「基板に保存」の順に押す/);
   // 位置が出ないとき，補正データを断られたときの行がある
   has('manual.trouble', /「主アンテナ」が「衛星なし」，「測位」が「測位なし」（赤）：まず`F5`を押す/, /「認証の失敗」と出た[^\n]*自動ではつなぎ直さない/); // 動きは test/e2e/corr.js
   // F5は，前から出ているほかの出力を止めない

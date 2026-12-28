@@ -579,7 +579,7 @@ config = {kind:'ntrip', host, port, mount, user, password, gga}      ggaは送�
 
 ## 12. 試験
 
-- 全部まとめて`python tools/check.py`．1つずつなら`node --test ファイル`と`python -m unittest test.test_link`の形．外部の部品を増やさない．外部のサーバーと実在のポートにつながない．
+- 全部まとめて`python tools/check.py --final`．1つずつなら`node --test ファイル`と`python -m unittest test.test_link`の形．外部の部品を増やさない．外部のサーバーと実在のポートにつながない．
 - 1ファイルは30秒以内に終わらせる．長く待つものは，時計を渡すか，待つ秒数を縮めて早送りする．
 - 通し試験は`test/e2e/`．1つずつなら`node test/e2e/connect.js`．土台は`_kit.js`（使い方は先頭）と`_bridge.py`．本物の部品と画面をつなぎ，偽物は，pywebviewの代わりのHTTPと，窓の操作だけ．1ファイル60秒以内．同時に動かすので，ポートの番号を決め打ちしない．失敗したら，画面の写しと値を`artifacts/e2e/`に残す．
 - 撮影は`python tools/shots.py`（`check.py`の段5）．撮るものは`tools/shots.js`の表`SHOTS`に1行ずつ書き，`artifacts/shots/`に置く．段5は，表の画像が全部あり，どれも1色でないことを確かめる．READMEの画像（`readme`が真の行）は，`python tools/shots.py --readme`で`docs/images/`に撮り直す．縦横2倍の画素で撮り，右下に「擬似UM982」がなければ失敗する．番号つきの画像の番号，名前，場所は`MARKS`の1か所に書き，READMEの表と同じことを`test/readme.test.js`が見る．

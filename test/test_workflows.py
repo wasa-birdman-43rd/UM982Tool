@@ -184,6 +184,14 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(CHECK['on']['workflow_call']['outputs']['sums']['value'], '${{ jobs.package.outputs.sums }}')
         self.assertEqual(RELEASE['jobs']['draft']['steps'][-1]['env'], {'GH_TOKEN': '${{ github.token }}', 'SUMS': '${{ needs.check.outputs.sums }}'})
 
+    def test_final_and_days(self):
+        """飛ばした試験や残りがあれば落ちる．使う人が受け取るものは，READMEに書いた14日の間残る"""
+        checks = {name: [step['run'] for step in job['steps'] if 'tools/check.py' in step.get('run', '')] for name, job in CHECK['jobs'].items()}
+        self.assertEqual(checks, {'linux': ['python tools/check.py --final'], 'windows': ['python tools/check.py --windows'], 'esp': [], 'package': []})
+        days = {value['name']: value['retention-days'] for _, value in steps(CHECK, 'upload-artifact')}
+        self.assertEqual(days, {'artifacts': '3', 'artifacts-windows': '14', 'UM982Tool-exe': '14', 'fake-um982': '14', 'UM982Tool-release': '14'})
+        self.assertIn('実行から14日の間', (ROOT / 'README.md').read_text(encoding='utf-8'))
+
     def test_fake_um982_names(self):
         """espの仕事が作る名前と，まとめる道具が待つ名前が同じ"""
         run = next(step['run'] for step in CHECK['jobs']['esp']['steps'] if step.get('name') == 'コンパイル')
