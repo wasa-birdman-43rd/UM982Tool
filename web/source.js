@@ -52,9 +52,15 @@ function demo({ scn = 'ok', now = () => performance.now(), start } = {}) {
   return source;
 }
 
+/* 終わりのCRを取る．/\r*\n/で分けると，CRだけが続くファイルで，長さの2乗の時間がかかる */
+function bare(x) {
+  let n = x.length;
+  while (n && x.charCodeAt(n - 1) === 13) n--;
+  return n === x.length ? x : x.slice(0, n);
+}
 /* ログの行．改行と空の行の扱い，途中から始まる最初の行を捨てることは，link.py と同じ */
 function split(text) {
-  const lines = text.split(/\r*\n/).filter((x) => x && x !== '\r');
+  const lines = text.split('\n').map(bare).filter(Boolean);
   if (lines.length > 1 && !/^[\r\n$#]/.test(text)) lines.shift();
   return lines;
 }
@@ -204,8 +210,12 @@ function log(text, name, { now = () => performance.now() } = {}) {
 function poller(api, { now = () => performance.now() } = {}) {
   let timer = null, waiting = false, turn = 0, told = -Infinity; // toldは，自分で進めて渡した時計
   let last = { state: 'closed', opens: 0, port: null, baud: null, dropped: 0, error: '', now: now() }, seen = last.now; // 最後に読めた結果と，そのときの自分の時計
-  /* 最後の結果のまま，時計だけを進めたもの */
-  const still = () => ({ ...last, lines: [], t: [], rtcm: [], now: told = last.now + now() - seen });
+  /* 最後の結果のまま，時計と，補正データの古さだけを進めたもの */
+  function still() {
+    const passed = now() - seen, { corr } = last, older = (s) => (s == null ? s : s + passed / 1000);
+    return { ...last, lines: [], t: [], rtcm: [], now: told = last.now + passed,
+      corr: corr && { ...corr, age: older(corr.age), sent_age: older(corr.sent_age), rate: passed < UM.STALE ? corr.rate : 0 } };
+  }
   function pass(p, to) {
     p = { ...p, now: Math.max(told, p.now) }; // 遅れて届いた返事で，時計を戻さない
     if (to === io.sink) safe(() => io.onStatus(p)); // 問い合わせている間に受信元が替わったら，前の接続の状態なので捨てる

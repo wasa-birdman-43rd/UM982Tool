@@ -534,3 +534,29 @@ test('poller：start()を2回呼んでも1つ．stop()のあと，また始め�
   io.stop();
   A.ok(n > first);
 });
+/* 段階5で見つけた：0x0Dが続くファイルで，長さの2乗の時間がかかっていた（5万個で約1.2秒，10万個で約4.4秒） */
+test('ログ：改行のないCRが続いても，大きさに比例した時間で開く', () => {
+  const text = `${gga('140000.00')}\r\n${'\r'.repeat(1e5)}x\r\n${'\r'.repeat(1e5)}${gga('140001.00')}\r\r\n\r\r\n${gga('140002.00')}\r`, t0 = performance.now(), s = SRC.log(text, 'a');
+  A.equal(s.state.total, 4); // 空の行は数えない
+  A.ok(performance.now() - t0 < 1000, `${Math.round(performance.now() - t0)} ms`);
+});
+test('poller：PCの返事が途切れている間は，補正データの古さも進め，3秒で速さを0にする', async () => {
+  let ms = 0;
+  const { io, b, poll } = await wire(() => ms), seen = [], corr = { state: 'open', kind: 'ntrip', bytes: 9000, sent: 9000, rate: 575, age: 0.2, sent_age: 0.3, error: '' };
+  io.onStatus = (p) => seen.push([p.state, p.corr.state, p.corr.bytes, p.corr.rate, +p.corr.age?.toFixed(3), +p.corr.sent_age?.toFixed(3)]);
+  await poll({ corr });
+  A.deepEqual(seen.pop(), ['open', 'open', 9000, 575, 0.2, 0.3]);
+  b.poll = async () => { throw new Error('切れた'); };
+  const fail = async (at) => { ms = at; await io.tick(); return seen.pop(); };
+  A.deepEqual(await fail(2900), ['lost', 'open', 9000, 575, 3.1, 3.2]);
+  A.deepEqual(await fail(3000), ['lost', 'open', 9000, 0, 3.2, 3.3]);
+  A.deepEqual(await fail(12000), ['lost', 'open', 9000, 0, 12.2, 12.3]);
+  b.poll = async () => ({ ...idle, now: 13000, corr: { ...corr, age: null, sent_age: null } }); // まだ1度も届いていない
+  await fail(13000);
+  b.poll = async () => { throw new Error('切れた'); };
+  ms = 17000;
+  let last;
+  io.onStatus = (p) => { last = p.corr; };
+  await io.tick();
+  A.deepEqual([last.age, last.sent_age, last.rate], [null, null, 0]); // ないものは，ないまま
+});

@@ -403,7 +403,7 @@ test('commands：変えた分だけ．組の相手が分からなければ作ら
   A.deepEqual(U.commands(now, {}), { list: [], need: [] });
   A.deepEqual(U.commands(now, { ...now }), { list: [], need: [] });
   A.deepEqual(U.commands(now, { SIGNALGROUP: '4 5', 'OUT.GPGGA': 0.2, 'OUT.GPGSV': 0, 'HEADING.OFFSET': 0, MODE: 'ROVER UAV' }).list,
-    ['CONFIG HEADING OFFSET 0 -1.5', 'MODE ROVER UAV', 'GPGGA 0.2', 'UNLOG GPGSV', 'CONFIG SIGNALGROUP 4 5']); // 再起動するものは最後
+    ['CONFIG SIGNALGROUP 4 5', 'CONFIG HEADING OFFSET 0 -1.5', 'MODE ROVER UAV', 'GPGGA 0.2', 'UNLOG GPGSV']); // 再起動するものは最初．保存していないほかの設定が消えるため
   A.deepEqual(U.commands({}, { 'HEADING.LENGTH': 50 }), { list: [], need: ['HEADING.TOL'] });
   A.deepEqual(U.commands({}, { 'HEADING.LENGTH': 50, 'HEADING.TOL': 2 }), { list: ['CONFIG HEADING LENGTH 50 2'], need: [] });
 });
@@ -574,7 +574,9 @@ test('Demo：再起動する命令のあとは2秒黙り，命令も捨てる．
     const lines = [];
     for (let i = 0; i < 40; i++) lines.push(...d.step(0.05));
     A.equal(lines.length > 0, outputs, cmd);
-    A.equal(d.command('CONFIG').some((l) => l.includes('OFFSET 90 0')), cmd.startsWith('CONFIG'), cmd); // 信号の組だけは自動で保存する
+    const kept = d.command('CONFIG');
+    A.equal(kept.some((l) => l.includes('OFFSET 90 0')), false, cmd); // 保存していない設定は消える
+    A.equal(kept.some((l) => l.includes('SIGNALGROUP 4 5')), cmd.startsWith('CONFIG'), cmd); // 信号の組だけは自動で保存する
   }
   const same = new U.Demo();
   same.command('CONFIG SIGNALGROUP 3 6'); // 変わらなければ再起動しない

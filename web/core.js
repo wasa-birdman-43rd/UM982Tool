@@ -190,13 +190,14 @@ const SETTINGS = [
   ...['COM1', 'COM2', 'COM3'].map((key) => ({ key, group: '通信', label: key + 'の速度', unit: 'bps', type: 'read' })),
 ];
 const BY_KEY = Object.fromEntries(SETTINGS.map((s) => [s.key, s]));
-/* 命令1つと，それが決める項目．並びは送る順．信号の組は再起動するので最後 */
+/* 命令1つと，それが決める項目．並びは送る順．
+   信号の組は，それだけが自動で保存され，再起動する．先に送ると，あとから送る設定が消えない（docs/UM982.md） */
 const COMMANDS = [
+  { keys: ['SIGNALGROUP'], make: (v) => `CONFIG SIGNALGROUP ${v}` },
   { keys: ['HEADING.LENGTH', 'HEADING.TOL'], make: (a, b) => `CONFIG HEADING LENGTH ${a} ${b}` },
   { keys: ['HEADING.OFFSET', 'HEADING.PITCH'], make: (a, b) => `CONFIG HEADING OFFSET ${a} ${b}` },
   { keys: ['MODE'], make: (v) => `MODE ${v}` },
   ...OUTPUTS.map(([name]) => ({ keys: ['OUT.' + name], make: (v) => (v ? `${name} ${v}` : `UNLOG ${name}`) })),
-  { keys: ['SIGNALGROUP'], make: (v) => `CONFIG SIGNALGROUP ${v}` },
 ];
 const outKey = (name) => { // GNGGA も GPGGA と同じ項目
   const n = name.toUpperCase(), key = 'OUT.' + (/^G[A-Z](GGA|RMC|GST|GSVH?)$/.test(n) ? 'GP' + n.slice(2) : n);
@@ -222,11 +223,14 @@ function parseCommand(text) {
   for (const k of Object.keys(values)) if (values[k] == null) delete values[k];
   return Object.keys(values).length ? { values, port } : null;
 }
-/* OKが返ったら，読み直すまで分からなくなる項目．ONCHANGEDのように値を読み取れない書き方でも，基板の設定は変わっている */
+/* その命令で変わる項目．ONCHANGEDやFIXLENGTHのように値を読み取れない書き方でも，基板の設定は変わっている．
+   LOGとUNLOGALLは，マニュアルにないが実機が受ける（docs/UM982.md） */
 function touched(text) {
   const w = text.trim().toUpperCase().split(/\s+/), p = parseCommand(text), keys = p ? Object.keys(p.values) : [];
-  if (w[0] === 'CONFIG' && w[1] === 'HEADING' && w[2]) keys.push(...(w[2] === 'OFFSET' ? ['HEADING.OFFSET', 'HEADING.PITCH'] : ['HEADING.LENGTH', 'HEADING.TOL']));
-  if (outKey(w[0])) keys.push(outKey(w[0]));
+  if (w[0] === 'CONFIG' && w[1] === 'HEADING' && w[2] && w[2] !== 'RELIABILITY') keys.push(...(w[2] === 'OFFSET' ? ['HEADING.OFFSET', 'HEADING.PITCH'] : ['HEADING.LENGTH', 'HEADING.TOL']));
+  if (w[0] === 'UNLOGALL') keys.push(...OUTPUTS.map(([name]) => 'OUT.' + name));
+  const out = outKey((w[0] === 'LOG' ? w[/^COM\d$/.test(w[1]) ? 2 : 1] : w[0]) || '');
+  if (out) keys.push(out);
   return keys;
 }
 const known = (v) => v !== undefined && v !== null && v !== '';
@@ -275,7 +279,7 @@ const DANGER = [ // 名前，形，再起動するか，何が起きるか
   ['FRESET', /^\$?FRESET\b/, true, '保存した設定と衛星の情報をすべて消し，再起動する．通信速度は115200に戻る'],
   ['RESET', /^\$?RESET\b/, true, '再起動する．保存していない設定と，記憶した衛星の情報が消える'],
   ['SAVECONFIG', /^\$?SAVECONFIG\b/, false, '今の設定を基板に保存する．前に保存した内容は上書きされる'],
-  ['CONFIG SIGNALGROUP', /^\$?CONFIG SIGNALGROUP\b/, true, '信号の組を変える．基板が自動で保存し，再起動する'],
+  ['CONFIG SIGNALGROUP', /^\$?CONFIG SIGNALGROUP\b/, true, '信号の組を変える．基板は信号の組だけを自動で保存し，再起動する．保存していないほかの設定は消える'],
 ];
 function danger(cmd) {
   for (const one of cmd.toUpperCase().split(/[\r\n]+/)) { // 改行で2つ以上つないであっても見つける
@@ -301,15 +305,18 @@ const COLUMNS = [ // CSVの列．[rowsの欄, 列名, 小数の桁]
   ['v', '対地速度 [m/s]', 3], ['crs', '進路 [°]', 2], ['age', '補正の古さ [s]', 1],
   ['hdg', '方位 [°]', 4], ['pitch', 'ピッチ [°]', 4], ['hs', '方位σ [°]', 4], ['ps', 'ピッチσ [°]', 4], ['len', '基線長 [m]', 4], ['type', '方位の解'],
   ['cm', '主 平均受信強度 [dB-Hz]', 1], ['cs', '副 平均受信強度 [dB-Hz]', 1],
+  ['date', '日付（UTC）'],
 ];
 const LIST_ROW = /^<?\s*([A-Z]\w+)\s+(COM\d)\s+([\d.]+|ON[A-Z]+)$/i, LIST_COUNT = /^<?\s*(\d{1,3})$/; // <とONCHANGEDは推測の形
+/* 命令LOGLISTの返事の1行目．今つないでいるポートが入る．検査の値がないので，形が全部そろったものだけを読む */
+const LOGLIST = /^<LOGLIST\s+(COM[123])\s+\d+\s+[\d.]+\s+[A-Z]+\s+\d+\s+[\d.]+\s+-?\d+\s+\d+\s+\d+$/;
 
 const period = (a) => (a.length < 2 ? 0 : (a[a.length - 1] - a[0]) / (a.length - 1)); // 平均の周期[ms]
 const pause = (ms) => Math.max(STALE, 2.5 * ms); // これだけあいたら，止まったとみなす[ms]
 const keep = (a, max) => { if (a.length > max) a.splice(0, a.length - max); return a; }; // 新しい方からmax個だけ残す
 /* CSVの1行．はじめから全部の欄を作っておくと，速くて小さい */
 const newRow = (utc) => ({ utc, q: undefined, lat: undefined, lon: undefined, alt: undefined, n: undefined, hdop: undefined, sn: undefined, se: undefined, su: undefined,
-  v: undefined, crs: undefined, age: undefined, hdg: undefined, pitch: undefined, hs: undefined, ps: undefined, len: undefined, type: undefined, cm: undefined, cs: undefined });
+  v: undefined, crs: undefined, age: undefined, hdg: undefined, pitch: undefined, hs: undefined, ps: undefined, len: undefined, type: undefined, cm: undefined, cs: undefined, date: undefined });
 
 class Rx {
   constructor({ maxRows = 72000 } = {}) {
@@ -436,7 +443,7 @@ class Rx {
       if (m.t.length > 1 && t - m.t[m.t.length - 1] >= pause(period(m.t))) m.t = []; // 止まったあとは数え直す
       else if (m.t.length === 2 && m.t[1] - m.t[0] >= pause(t - m.t[1])) m.t.shift(); // 1回だけ届いて止まっていた分
       m.t.push(t);
-      if (m.t.length > 12) m.t.shift();
+      while (m.t.length > 12 && (t - m.t[0] > 2000 || m.t.length > 60)) m.t.shift(); // 12回か2秒ぶんの，多い方でならす
     }
     const utc = timeOf(p);
     if (utc !== null) this._sync(t, utc);
@@ -472,6 +479,7 @@ class Rx {
     if (!ok) return;
     const r = this._row(utc, t);
     r.v = ms; r.crs = crs;
+    r.date = dayOf(f[8], utc < 1000 && f[0].startsWith('2359') ? DAY : 0); // 23:59:60は，次の日の0秒と同じ時刻
   }
   _gst(f, t, utc) {
     const lat = num(f[5], 0), lon = num(f[6], 0), alt = num(f[7], 0), h = lat === null || lon === null ? null : Math.sqrt(lat * lat + lon * lon);
@@ -525,9 +533,10 @@ class Rx {
     if (row >= 0 && t - this._rowT[row] < STALE) this._rows[row][key] = v;
   }
 
-  /* 出力の一覧（UNILOGLIST）の2行目から先．検査の値がない */
+  /* 出力の一覧（UNILOGLIST）の2行目から先と，LOGLISTの全部の行．検査の値がない */
   _listRow(s, t) {
-    const l = this._list;
+    const l = this._list, first = LOGLIST.exec(s);
+    if (first) return [{ kind: 'rs', name: 'LOGLIST', text: s, head: null, f: [first[1]] }];
     if (!l || t - l.t > 2000 || !(LIST_ROW.test(s) || (l.count === null && LIST_COUNT.test(s)))) return null;
     return [{ kind: 'rs', name: 'UNILOGLIST', text: s, head: null, f: [s] }];
   }
@@ -537,7 +546,7 @@ class Rx {
   _reply(p, t) {
     const name = p.name.toUpperCase();
     if (name === 'COMMAND') {
-      const m = /^command,(.*),response:\s*(.*)$/i.exec(p.text.slice(1, p.text.lastIndexOf('*')));
+      const m = /^command,(.*),response:?\s*(.*)$/i.exec(p.text.slice(1, p.text.lastIndexOf('*')));
       if (!m) return;
       const [, cmd, text] = m, ok = /^OK$/i.test(text.trim());
       this.replies.push({ t, cmd, ok, text: text.trim() });
@@ -550,11 +559,16 @@ class Rx {
     } else if (name === 'DEVICENAME') {
       this.port = (p.f[0] || '').toUpperCase() || null;
       this.cfg = {};
+      this.ver = null; // 別の基板に差し替わったのかもしれない
     } else if (name === 'CONFIG' || name === 'MODE') {
       const text = name === 'MODE' ? p.f[0] : p.f.slice(1).join(','), c = text && parseCommand(text);
+      if (text) for (const k of touched(text)) delete this.cfg[k]; // FIXLENGTHのように値のない行と，ありえない値のとき，前の値を残さない
       if (!c) return;
       for (const [k, v] of Object.entries(c.values)) if (!sane(k, v)) delete c.values[k];
       this._set(c.values, p.text, t);
+    } else if (name === 'LOGLIST') {
+      this.port = p.f[0];
+      this._list = { t, count: null, rows: [] };
     } else if (name === 'UNILOGLIST') {
       if (p.head) { this._list = { t, count: null, rows: [] }; return; }
       const l = this._list, row = LIST_ROW.exec(p.f[0]);
@@ -565,19 +579,37 @@ class Rx {
       else for (const [name] of OUTPUTS) delete this.cfg['OUT.' + name]; // 数より多く届いた．数の行が化けている
     }
   }
-  /* 数がそろった出力の一覧．どのポートにつないでいるか決められなければ，何も入れない */
+  /* 数がそろった出力の一覧．どのポートにつないでいるか決められなければ，3つのポートで同じ値のものだけを入れる */
   _outputs(rows, t) {
-    const ports = [...new Set(rows.map((r) => r.port))], port = this.port || (ports.length === 1 ? ports[0] : null);
-    if (rows.length && !port) return;
+    const ports = [...new Set(rows.map((r) => r.port))], port = this.port || (ports.length === 1 ? ports[0] : null), sure = port || !rows.length;
     for (const [name] of OUTPUTS) {
-      const key = 'OUT.' + name, r = rows.find((x) => x.key === key && x.port === port);
-      if (r && r.period === null) delete this.cfg[key]; // 周期が数でない
+      const key = 'OUT.' + name, of = (p) => rows.find((x) => x.key === key && x.port === p), r = of(port || ports[0]);
+      const same = sure || (ports.length === 3 && ports.every((p) => of(p)?.period === r?.period));
+      if (!same || (r && r.period === null)) delete this.cfg[key]; // 周期が数でないものも入れない
       else this._set({ [key]: r ? r.period : 0 }, r ? r.raw : '', t);
     }
   }
 }
 
 /* ---- CSV ---- */
+/* 'ddmmyy' → その日の0時．なければ undefined */
+function dayOf(v, more) {
+  const m = /^(\d\d)(\d\d)(\d\d)$/.exec(v), at = m ? Date.UTC(2000 + +m[3], m[2] - 1, +m[1]) : NaN;
+  return m && new Date(at).getUTCDate() === +m[1] ? at + more : undefined;
+}
+/* 行ごとの日付．RMCの日付から前と後ろへ広げ，0時をまたいだら1日ずらす．前からと後ろからで違えば，決められない */
+function days(rows) {
+  const spread = (from, to, by) => {
+    const out = [];
+    for (let i = from, day = null; i !== to; i += by) {
+      if (day !== null) day -= Math.round((rows[i].utc - rows[i - by].utc) / DAY) * DAY;
+      out[i] = day = rows[i].date ?? day;
+    }
+    return out;
+  };
+  const a = spread(0, rows.length, 1), b = spread(rows.length - 1, -1, -1);
+  return rows.map((_, i) => { const day = a[i] ?? b[i]; return day === null || day !== (b[i] ?? day) ? '' : new Date(day).toISOString().slice(0, 10); });
+}
 const cell = (v, digits) => {
   const s = v == null ? '' : typeof v === 'number' && digits != null ? v.toFixed(digits) : String(v);
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -587,13 +619,13 @@ const clock = (ms) => new Date(ms).toISOString().slice(11, 23);
 const hms = (ms) => (ms == null ? '—' : clock(Math.min(Math.round(ms / 100) * 100, DAY - 100)).slice(0, 10)); // 14:18:49.3．届くまでの数msの差で，0.1秒前にならないように丸める
 /* 先頭のBOMは，Excelで日本語が化けないようにするため */
 function csv(rows) {
-  const lines = [COLUMNS.map(([, label]) => cell(label))];
-  for (const r of rows) lines.push(COLUMNS.map(([key, , digits]) => (key === 'utc' ? clock(r.utc) : (key === 'crs' || key === 'hdg') && r[key] != null ? turn(r[key], digits) : cell(r[key], digits))));
+  const lines = [COLUMNS.map(([, label]) => cell(label))], date = days(rows);
+  for (const [i, r] of rows.entries()) lines.push(COLUMNS.map(([key, , digits]) => (key === 'utc' ? clock(r.utc) : key === 'date' ? date[i] : (key === 'crs' || key === 'hdg') && r[key] != null ? turn(r[key], digits) : cell(r[key], digits))));
   return '\ufeff' + lines.map((a) => a.join(',')).join('\r\n') + '\r\n';
 }
 
 /* ---- 診断．しきい値は仮（docs/SPEC.md） ---- */
-const TH = { cn: 35, sat: 10, hs: 1.0, len: 0.03, bad: 0.02 };
+const TH = { cn: 35, sat: 10, hs: 1.0, len: 0.03, bad: 0.02, age: 15 };
 const TITLES = { link: '通信', main: '主アンテナ', fix: '測位', sub: '副アンテナ', heading: '方位', corr: '補正データ' };
 
 /* 基線長の差[m]．受信機の計算値 − ツールバーの値．0.1 mmに丸めてから比べる（小数の誤差で境目がずれるため） */
@@ -617,7 +649,8 @@ function diagnose(rx, { now, state, since = null, base = null, corr = null, ende
   }
   const from = rx.last ?? since;
   if (from === null || now - from >= STALE) {
-    add('link', 'bad', '受信なし', '出力の設定，通信速度，ケーブル，電源', '受信なし');
+    const { ver } = rx, talks = ver && ver.t >= rx._from && !Object.entries(rx.msgs).some(([name, m]) => m.last >= rx._from && !name.startsWith('VERSION'));
+    add('link', 'bad', '受信なし', talks ? '基本の出力' : '出力の設定，通信速度，ケーブル，電源', '受信なし'); // 版の返事だけが届いたなら，通信速度とケーブルは合っている
     return rest();
   }
   if (rx.last === null) { add('link', 'off', '受信待ち'); return rest(); }
@@ -647,15 +680,19 @@ function diagnose(rx, { now, state, since = null, base = null, corr = null, ende
   const h = rx.fresh(rx.hdg, now), gap = baseDiff(h, base);
   if (!h && soon(STALE)) wait('heading');
   else if (!h) add('heading', 'warn', 'UNIHEADINGAなし', '基本の出力', 'UNIHEADINGAなし');
-  else if (!h.ok) add('heading', 'bad', h.sol === 'INSUFFICIENT_OBS' ? '解なし　観測不足' : '解なし', '副アンテナの接続，上空の見通し', '解なし');
+  else if (!h.ok) add('heading', 'bad', h.sol === 'INSUFFICIENT_OBS' ? '解なし　観測不足' : '解なし', `${TITLES[out[1].st === 'bad' ? 'main' : 'sub']}の接続，上空の見通し`, '解なし');
   else if (gap && gap.over) add('heading', 'warn', `基線長 ${gap.diff > 0 ? '+' : ''}${(gap.diff * 100).toFixed(1)} cm`, '巻尺の値，両アンテナの受信', '基線長の差');
   else if (h.hs > TH.hs) add('heading', 'warn', `σ ${h.hs.toFixed(2)}°`, '両アンテナの受信，基線長の設定', 'σが大きい');
   else add('heading', 'ok', `${turn(h.hdg, 1)}°　σ ${h.hs.toFixed(2)}°`);
 
-  const link = corr ? corr.state : 'closed';
+  const link = corr ? corr.state : 'closed', source = `補正データの接続先${corr && corr.kind === 'ntrip' ? '，位置の送信間隔' : ''}`;
   if (link === 'lost') add('corr', 'bad', '切断', '補正データの接続先，ネット接続', '切断');
-  else if (g && [2, 4, 5].includes(g.q)) add('corr', 'ok', g.age == null ? '' : `${g.age.toFixed(1)} s`);
-  else if (link === 'open' && (corr.bytes === 0 || corr.rate === 0)) add('corr', 'warn', '受信待ち', `補正データの接続先${corr.kind === 'ntrip' ? '，位置の送信間隔' : ''}`, '受信待ち');
+  else if (g && [2, 4, 5].includes(g.q)) {
+    // 受信機は，補正が止まっても10分ほど解を出し続ける
+    const text = g.age == null ? '' : `${g.age.toFixed(1)} s`, age = g.age ?? (link === 'open' ? corr.age : 0);
+    if (age > TH.age) add('corr', 'warn', text || '受信待ち', source, '古い');
+    else add('corr', 'ok', text);
+  } else if (link === 'open' && (corr.bytes === 0 || corr.rate === 0)) add('corr', 'warn', '受信待ち', source, '受信待ち');
   else if (link === 'open') add('corr', 'warn', '解に未使用', '基準局との距離，RTCMの種類，上空の見通し', '解に未使用');
   else add('corr', 'off', link === 'connecting' ? '接続中' : '');
   return out;
@@ -787,7 +824,7 @@ class Demo {
     } else if (p) {
       const group = this._cfg.SIGNALGROUP;
       for (const [k, v] of Object.entries(p.values)) if (k.startsWith('OUT.')) this.per[k.slice(4)] = v; else this._cfg[k] = v;
-      if (this._cfg.SIGNALGROUP !== group) { this._save(); this._restart(); }
+      if (this._cfg.SIGNALGROUP !== group) { this._saved.cfg.SIGNALGROUP = this._cfg.SIGNALGROUP; this._restart(); } // 自動で保存されるのは，信号の組だけ
     } else if (w[0] !== 'UNLOG') return [say(`PARSING FAILD NO MATCHING FUNC  ${cmd}`)];
     return out;
   }

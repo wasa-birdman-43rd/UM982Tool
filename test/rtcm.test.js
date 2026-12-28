@@ -34,6 +34,8 @@ function frame(num, size = 10, fill = 0) {
   body[1] = (num & 15) << 4;
   return wrap(body);
 }
+/* 時刻の欄（25文字目から30ビット）だけを入れたMSM */
+const msm = (num, ms) => wrap(Uint8Array.from((num.toString(2).padStart(12, '0') + '0'.repeat(12) + ms.toString(2).padStart(30, '0')).padEnd(160, '0').match(/.{8}/g), (s) => parseInt(s, 2)));
 function arp(num, x, y, z, id = 7) {
   const field = (v, n) => (BigInt.asUintN(n, BigInt(Math.round(v * 1e4)))).toString(2).padStart(n, '0');
   let b = num.toString(2).padStart(12, '0') + id.toString(2).padStart(12, '0') + '0'.repeat(10);
@@ -164,6 +166,26 @@ test('周期：同じ時刻に続けて届いた枠，止まったあとの1回�
   // 長く動いたあとで周期が変わっても，古い周期を引きずらない
   for (let t = 21500; t <= 31500; t += 500) m.push(GPS, t);
   A.deepEqual(row(31500).slice(1, 3), [0.5, 2]);
+});
+
+test('周期：衛星ごとに続けて届く番号と，2枠に分かれたMSMは，まとめて1回と数える', () => {
+  const row = (m, t) => { const x = m.list(t)[0]; return [x.n, x.period, R.stopped(x, t)]; };
+  // 60秒おきに，軌道情報（1019）が10機ぶん．115200 bpsの2台目のシリアルなら，1枠に約6 msかかる
+  for (const gap of [0, 0.3, 6, 20]) {
+    const m = new R.Monitor();
+    for (let k = 0; k < 3; k++) {
+      for (let i = 0; i < 10; i++) m.push(frame(1019, 61, i), k * 60000 + i * gap);
+      A.deepEqual(row(m, k * 60000 + 5000), [10 * (k + 1), k ? 60 : null, false], `${gap} ms，${k + 1}回目`);
+    }
+  }
+  // 1 Hzの1074が，2枠ずつ
+  const two = new R.Monitor();
+  for (let k = 0; k < 20; k++) for (const more of [0, 0.5]) two.push(msm(1074, k * 1000), k * 1000 + more);
+  A.deepEqual(row(two, 19500), [40, 1, false]);
+  // 回線が遅れて，時刻の違うMSMが2回ぶんまとまって届いた．1回ずつ数える
+  const late = new R.Monitor();
+  for (let k = 0; k < 12; k++) late.push(msm(1074, k * 1000), k === 6 ? 6999 : k * 1000);
+  A.deepEqual(row(late, 11000), [12, 1, false]);
 });
 
 test('流量：直近5秒．枠でないバイトも数える', () => {

@@ -323,9 +323,34 @@ test('静止試験：0時をまたぐ．受信機の時刻がない回と，時�
   A.equal(missed(flow((i) => (i < 50 ? null : 100 * i)).filter((_, i) => i !== 20 && i !== 80)), 2);
   A.equal(missed(flow((i) => 1e6 + 100 * i + (i < 50 ? 0 : 18000))), 0); // うるう秒を知って，18秒進んだ
   A.equal(missed(flow((i) => 1e6 + 100 * i - (i < 50 ? 0 : 5000))), 0); // 5秒戻った
-  // ログの再生は，3秒を超える空白を3秒に縮める．1 Hzで，600秒の空白は届いた時刻の3秒（2回），5秒の空白は受信機の時刻（4回）
-  const log = (gap) => line(20, (i) => [1000 * i + (i < 10 ? 0 : 2000), 1e6 + 1000 * i + (i < 10 ? 0 : gap - 1000)]);
-  A.deepEqual([missed(log(600e3)), missed(log(5000))], [2, 4]);
+  // ログの再生は，3秒を超える空白を3秒に縮める．1 Hzで，600秒の空白は599回，5秒の空白は4回．0時をまたいでも同じ
+  const log = (gap, from = 1e6) => line(20, (i) => [1000 * i + (i < 10 ? 0 : 2000), from + 1000 * i + (i < 10 ? 0 : gap - 1000)]);
+  A.deepEqual([missed(log(600e3)), missed(log(5000)), missed(log(600e3, DAY - 60e3))], [599, 4, 599]);
+  // 途切れている間に時刻が戻ったときは，届いた時刻の3秒（2回）
+  A.equal(missed(log(-600e3)), 2);
+});
+test('静止試験：途切れた記録を再生しても，つないでいたときと同じ欠落と経過時間', () => {
+  // 方位10 Hz，位置5 Hzを120秒．60秒のところに空白．どちらも受信機の時刻が同じなので，抜けた回数は 空白の秒数×周期
+  for (const gap of [0, 2, 5, 6, 60, 600, 3600]) {
+    const live = new S.Static(), replay = new S.Static(), cut = Math.max(0, gap - 3) * 1000; // 再生では，空白を3秒に縮める
+    const rows = line(1201, (i) => [100 * i + (i < 600 ? 0 : gap * 1000), i % 2 === 0]);
+    const play = (s, shrink) => {
+      const rx = { gga: null, hdg: null }, first = 1000;
+      let t;
+      s.start(first);
+      for (const [ms, both] of rows) {
+        t = first + ms - (ms >= 60e3 + gap * 1000 ? shrink : 0);
+        rx.utc = () => (DAY - 30e3 + ms) % DAY; // 途中で0時をまたぐ
+        if (both) rx.gga = at(0, 0, 100, 1, t);
+        rx.hdg = { t, ok: true, hdg: 10, pitch: 1, len: 0.5 };
+        s.add(rx);
+      }
+      return s.result(t);
+    };
+    const a = play(live, 0), b = play(replay, cut), show = (r) => [r.dur, ...['hdg', 'e', 'u'].map((k) => item(r, k).miss)];
+    A.deepEqual(show(a), [120 + gap, gap * 10, gap * 5, gap * 5], `つないでいたとき ${gap}秒`);
+    A.deepEqual(show(b), show(a), `再生 ${gap}秒`);
+  }
 });
 test('静止試験：core.jsの受信機の時刻を，そのまま使える', () => {
   const UM = require('../web/core.js'), demo = new UM.Demo({ start: Date.UTC(2026, 11, 27, 23, 59, 50) }), rx = new UM.Rx(), s = new S.Static();
