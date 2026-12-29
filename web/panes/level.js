@@ -44,7 +44,7 @@ APP.pane({
     text(sub, `副 ${B.size || heard(/GSVH$/) ? B.size : '—'}`);
     const area = PLOT.fit(canvas);
     if (!area) return;
-    const { main: M, sub: S, gray, ink } = PLOT.COLOR, MAX = PREFS.get('level.max'), numbers = PREFS.get('level.numbers'), more = PREFS.get('level.under') !== 'off';
+    const { main: M, sub: S, gray, ink, pane } = PLOT.COLOR, MAX = PREFS.get('level.max'), numbers = PREFS.get('level.numbers'), more = PREFS.get('level.under') !== 'off';
     const { g, w, h } = area, x0 = 30, base = h - 6 - 14 * (numbers + more), y = (v) => base - (Math.min(v, MAX) / MAX) * (base - 20);
     const every = [10, 25, 50].find((s) => (s / MAX) * (base - 20) > 12) || 100; // 低い枠では，字が重ならないように間引く
     for (let v = 0; v <= MAX; v += every) {
@@ -76,8 +76,7 @@ APP.pane({
     if (PREFS.get('level.guide')) { // 診断の下限．棒の上に引く．見ないもの（0）と，図に入らないものは引かない
       const least = [PREFS.get('diag.cnMain'), PREFS.get('diag.cnSub')], lines = least[0] === least[1] ? [[least[0], ink]] : [[least[0], M], [least[1], S]];
       g.lineWidth = 1;
-      g.setLineDash([4, 3]);
-      for (const [v, color] of lines) if (v > 0 && v <= MAX) { g.strokeStyle = color; g.beginPath(); g.moveTo(x0, y(v)); g.lineTo(w - 6, y(v)); g.stroke(); }
+      for (const [v, color] of lines) if (v > 0 && v <= MAX) for (const [c, dash] of [[pane, []], [color, [4, 3]]]) { g.strokeStyle = c; g.setLineDash(dash); g.beginPath(); g.moveTo(x0, y(v)); g.lineTo(w - 6, y(v)); g.stroke(); } // 同じ色の棒の上でも見えるように，切れ目は地の色
       g.setLineDash([]);
     }
   },
