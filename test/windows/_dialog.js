@@ -14,7 +14,7 @@
 const A = require('node:assert/strict');
 const { sleep } = require('../e2e/_kit.js');
 
-const IDOK = 1, IDCANCEL = 2, IDYES = 6, IDNO = 7, NAME = [1001, 1148]; // NAMEは，ファイル名の欄の番号（保存の窓，開く窓）
+const IDOK = 1, IDCANCEL = 2, IDYES = 6, IDNO = 7, NAME = [1001, 1148], PLACE = 1152; // NAMEは，ファイル名の欄の番号（保存の窓，開く窓）．PLACEは，フォルダを選ぶ窓の欄
 const EACH = 5000; // ms．1つの押し方の効き目を待つ長さ
 const isBox = (one) => one.class === '#32770';
 const ways = new Set();
@@ -39,7 +39,7 @@ class Box {
   async button(id) { return (await this.parts()).find((p) => p.class === 'Button' && p.id === id && p.visible); }
   async edit() {
     const all = (await this.parts()).filter((p) => p.class === 'Edit' && p.visible);
-    return all.find((p) => NAME.includes(p.id)) || (all.length === 1 ? all[0] : undefined); // 番号がほかの値でも，1つしかなければそれ
+    return all.find((p) => NAME.includes(p.id)) || all.find((p) => p.id === PLACE) || (all.length === 1 ? all[0] : undefined); // 番号がほかの値でも，1つしかなければそれ
   }
   async name() { const edit = await this.edit(); return edit && this.exe.win('text', edit.hwnd); }
   /* 場所の欄の文字．「Address: C:\…」の形．確かめには使わない */

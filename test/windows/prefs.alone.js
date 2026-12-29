@@ -1,15 +1,76 @@
-// 環境設定のうち，本物の窓にだけ出るもの：窓の大きさと位置の復元，最大化で起動，終了の確認．計算と文は test/test_main.py で見ている
+// 環境設定のうち，本物の窓とキーとファイルで見るもの：Ctrl+,，起動し直しても残ること，記録の保存先を選ぶ窓，窓の大きさと位置の復元，最大化で起動，終了の確認．計算と文は test/test_main.py で見ている
 'use strict';
 const A = require('node:assert/strict');
-const { suite, scene, sleep } = require('./_exe.js');
-const { main } = require('./_dialog.js');
+const fs = require('node:fs');
+const path = require('node:path');
+const { suite, scene, sleep, ROOT, WINDOWS } = require('./_exe.js');
+const { main, opened, ways } = require('./_dialog.js');
 
 const prefs = (values, more = {}) => ({ settings: { version: 1, prefs: values, ...more } });
 const place = async (exe) => { const one = await main(exe); return [one.rect, one.maximized]; };
 const box = async (exe) => (await exe.win('windows')).find((one) => one.class === '#32770' && one.title === 'UM-center');
 const words = async (exe) => (await exe.win('children', (await box(exe)).hwnd)).filter((p) => p.class === 'Static').map((p) => p.title).join('').replaceAll('\r', '');
 
+/* 本物のキー．WebView2が先に取らないかを見るので，一番前の窓に送る */
+async function key(exe, name, plain) {
+  if (!WINDOWS) return exe.page.keyboard.press(plain);
+  await exe.win('activate');
+  await exe.until('一番前に出る', async () => ((await exe.win('front')) || {}).title, 'UM-center');
+  return exe.win('press', name);
+}
+const saved = (exe) => () => exe.settings()?.prefs ?? {};
+const shown = (exe) => () => exe.page.locator('#prefs').isVisible();
+
 suite(() => {
+  scene('Ctrl+,で開き，Escで閉じる．変えた値はすぐ効き，閉じて起動し直しても残る．戻せば消える．基板へは何も送らない', async (exe) => {
+    const board = await exe.board({ first: exe.BASIC }), look = () => exe.page.evaluate(() => [document.documentElement.dataset.theme || '標準', PREFS.get('fmt.length')]);
+    await exe.connect(board);
+    const before = (await board.commands()).length;
+    await key(exe, 'Ctrl+,', 'Control+Comma');
+    await exe.until('Ctrl+,で開く', shown(exe), true);
+    const { page } = exe, row = (id) => page.locator(`#prefs tr[data-id="${id}"]`), pick = async (id, name) => { await page.evaluate((id) => APP.act('prefs', id), id); await row(id).locator('button.pick').click(); await page.locator('.pop').getByText(name, { exact: true }).click(); };
+    await pick('look.theme', '暗い');
+    await pick('fmt.length', 'cm');
+    await exe.until('すぐ効く', look, ['dark', 'cm']);
+    await exe.until('ファイルに残る', saved(exe), { 'look.theme': 'dark', 'fmt.length': 'cm' });
+    await key(exe, 'Esc', 'Escape');
+    await exe.until('Escで閉じる', shown(exe), false);
+    A.deepEqual((await board.commands()).slice(before), []);
+    await exe.restart();
+    await exe.until('起動し直しても残る', look, ['dark', 'cm']);
+    await exe.page.evaluate(() => APP.act('prefs', 'look.theme'));
+    for (const id of ['look.theme', 'fmt.length']) { await exe.page.evaluate((id) => APP.act('prefs', id), id); await exe.page.locator(`#prefs tr[data-id="${id}"]`).getByText('戻す', { exact: true }).click(); }
+    await exe.until('戻す', saved(exe), {});
+    A.equal((await look())[0], '標準');
+  });
+
+  scene('記録の保存先：フォルダを選ぶ窓が出て，やめれば変わらず，選べばそこに記録する', async (exe) => {
+    const place = path.join(exe.root, '記録 先（試験）'), { page } = exe, list = (folder) => (fs.existsSync(folder) ? fs.readdirSync(folder).filter((f) => f.endsWith('.log')) : []);
+    fs.mkdirSync(place);
+    const usual = list(exe.logs);
+    const ask = async () => { await page.evaluate(() => APP.act('prefs', 'rec.folder')); await page.locator('#prefs tr[data-id="rec.folder"]').getByText('参照', { exact: true }).click(); return opened(exe); };
+    let box = await ask();
+    await exe.win('picture', path.join(ROOT, 'artifacts/windows/prefs-フォルダの窓.png'), true);
+    exe.note('フォルダを選ぶ窓の部品', (await box.parts()).filter((p) => ['Edit', 'Button'].includes(p.class) && p.visible).map((p) => [p.class, p.id, p.title]));
+    await box.cancel();
+    await sleep(500);
+    A.deepEqual(saved(exe)(), {});
+    box = await ask();
+    await box.fill(place);
+    await box.ok();
+    await exe.until('保存先', saved(exe), { 'rec.folder': place });
+    exe.note('フォルダの窓で効いた押し方', [...ways]);
+    await page.evaluate(() => APP.prefs.close());
+    await exe.connect(await exe.board({ first: exe.BASIC }));
+    await exe.press('F3');
+    await exe.until('記録', async () => (await exe.status()).rec, (x) => /^記録 /.test(x));
+    await sleep(1500);
+    await exe.press('F3');
+    await exe.until('記録の終わり', async () => (await exe.status()).rec, (x) => /^記録終了 /.test(x));
+    A.deepEqual([list(place).length, list(exe.logs)], [1, usual]);
+    A.ok(fs.statSync(path.join(place, list(place)[0])).size > 1000);
+  });
+
   scene('窓の大きさと位置の復元：閉じて開くのをくり返しても，1画素もずれない．最大化も戻る', prefs({ 'window.restore': true }, { window: { x: 40, y: 30, w: 900, h: 640, max: false } }), async (exe) => {
     const first = await place(exe);
     A.equal(first[1], false);

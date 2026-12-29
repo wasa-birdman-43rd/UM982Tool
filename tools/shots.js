@@ -45,11 +45,15 @@ const MARKS = [
    what    写っているはずのもの
    state   STATES の名前
    size    窓の大きさ．省くと1440×860．scale はWindowsの表示倍率にあたる
+   prefs   撮る間だけ変える環境設定 {番号: 値}．次の行の前に，初期値に戻す
    act     (p, ui) 撮る前の操作．p は Playwright の Page．ヘルプ，メニュー，確認，使い方，一時停止は，次の行の前に戻る
    marks   重ねる番号の表
    readme  真なら，python tools/shots.py --readme で docs/images/ にも撮る．右下に「擬似UM982」と出ていなければ，撮らずに失敗する */
 const SIZES = [['1440', [1440, 860]], ['1366', [1366, 768]], ['1280', [1280, 720]], ['911', [911, 512]], ['1440x1.5', [1440, 860], 1.5]];
 const every = (state, what) => SIZES.map(([name, size, scale]) => ({ name: `${state}-${name}`, what: `${what}　${size.join('×')}${scale ? `の${scale}倍` : ''}`, state, size, scale, readme: state === 'std' && name === '1440' }));
+/* 配色．標準の配色は，every() の 名前-1440 で撮っている */
+const THEMES = [['high', '高コントラスト'], ['dark', '暗い']];
+const themes = (state) => THEMES.map(([theme, name]) => ({ name: `${state}-${theme}`, what: `配色 ${name}`, state, prefs: { 'look.theme': theme } }));
 const SHOTS = [
   ...every('std', '標準．正常'),
   { name: 'std-marks', what: '標準．枠の番号つき', state: 'std', marks: MARKS, readme: true },
@@ -67,6 +71,8 @@ const SHOTS = [
   { name: 'corr-list', what: '配信局の一覧', state: 'corr', act: list },
   { name: 'corr-lost', what: '補正．途中で切れたあと', state: 'corrlost' },
   ...every('conf', '設定．読んだ値と，変えた2つ'),
+  ...['std', 'head', 'corr', 'conf'].flatMap(themes),
+  ...[['std', '標準'], ...THEMES].map(([theme, name]) => ({ name: `prefs-${theme}`, what: `環境設定の窓．配色 ${name}`, state: 'std', prefs: { 'look.theme': theme }, act: async (p) => { await p.evaluate(() => { APP.act('prefs', 'look.theme'); }); await p.locator('#prefs').waitFor(); } })),
   { name: 'state-weak', what: '副アンテナが弱い', state: 'weak', readme: true },
   { name: 'state-noslave', what: '副アンテナ未接続', state: 'noslave', readme: true },
   { name: 'state-silent', what: '無出力．つないだだけの基板', state: 'silent', readme: true },
@@ -288,8 +294,10 @@ async function clear(p) {
     if (!window.pointed) for (const type of ['pointermove', 'pointerleave', 'pointerdown', 'wheel', 'focusin', 'keydown']) document.documentElement.addEventListener(type, (e) => { (window.pointed ||= []).push([Math.round(performance.now()), type, e.clientX, e.clientY]); }, { capture: true, passive: true });
     window.pointed = [];
     document.getElementById('marks')?.remove();
+    APP.prefs.close();
+    for (const id of window.dressed || []) PREFS.reset(id);
   });
-  await p.mouse.move(800, 5); // メニューの右の，何もないところ
+  await p.mouse.move(1, 5); // メニューの左の端の，何もないところ．倍率を変えた直後は，半分や2倍の場所にあることになるので，そこにも何もない所を選ぶ
   for (let i = 0; i < 5 && await p.locator('.pop, #ask, #p-manual:not([hidden])').count(); i++) await p.keyboard.press('Escape');
   await p.evaluate(() => { document.activeElement.blur(); if (APP.frozen) APP.act('pause'); });
 }
@@ -300,6 +308,7 @@ async function take(ui, rows, folder, fine = 1) {
   for (const row of rows) try {
     await clear(p);
     await resize(p, ui.session, row.size || [1440, 860], (row.scale || 1) * fine);
+    if (row.prefs) await p.evaluate((all) => { window.dressed = Object.keys(all); for (const [id, v] of Object.entries(all)) { const r = PREFS.set(id, v); if (!r.ok) throw new Error(`${id} ${r.why}`); } }, row.prefs);
     if (row.act) again += await row.act(p, ui) || 0;
     await drawn(p);
     if (row.marks) A.deepEqual(await p.evaluate(mark, [row.marks, await photo()]), [], '番号の場所');

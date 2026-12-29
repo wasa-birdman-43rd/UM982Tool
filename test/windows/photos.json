@@ -1,7 +1,9 @@
 {
-  "look": ["std-1440", "std-1366", "std-1440x1.5", "help-series", "help-menu", "help-corner", "menu-pane", "manual", "head-1440", "corr-1440", "conf-1440", "state-weak"],
+  "look": ["std-1440", "std-1366", "std-1440x1.5", "help-series", "help-menu", "help-corner", "menu-pane", "manual", "head-1440", "corr-1440", "conf-1440", "state-weak",
+    "std-high", "std-dark", "head-high", "head-dark", "corr-high", "corr-dark", "conf-high", "conf-dark", "prefs-std", "prefs-high", "prefs-dark"],
   "connect": ["出力なし", "正常", "WEAK", "NOSLAVE", "NOANT", "OK"],
   "files": ["保存の窓", "上書きの確認", "開く窓"],
   "icon": ["画面"],
+  "prefs": ["フォルダの窓"],
   "rig": ["窓"]
 }

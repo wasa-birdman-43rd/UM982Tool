@@ -83,6 +83,24 @@ async function puppet(exe) {
   await page.evaluate(look.fill);
 }
 
+/* 環境設定の書体を1つずつ選び，全部の配置を見る．崩れたら，書体ごとに，何がどこで足りないかを出す．選んだ書体が実際に使われたかも残す */
+async function each(exe, id, selectors, state = 'std') {
+  const { page, session } = exe, list = await page.evaluate((id) => PREFS.item(id).choices.filter(([v]) => v !== 'std'), id), broken = [];
+  await look.resize(page, session, [1440, 860]);
+  await STATES[state].reach(exe);
+  await session.send('DOM.enable');
+  await session.send('CSS.enable');
+  for (const [value, name] of list) {
+    await page.evaluate(([id, v]) => { const r = PREFS.set(id, v); if (!r.ok) throw new Error(r.why); }, [id, value]);
+    const lacking = await page.evaluate((id) => PREFS.item(id).note(), id), used = Object.keys(await faces(exe, selectors)).join('と');
+    const { bad, count } = await look.every(page, session, Object.keys(look.LAYOUTS), [[[1440, 860], 1], [[1024, 600], 1.25], [[911, 512], 1.5]]), found = look.digest(bad);
+    exe.note(`書体「${name}」`, `使われた書体 ${used}${lacking ? `（${lacking}）` : ''}．字の切れ，はみ出し，重なり ${bad.length}件／見た字 ${count}か所`);
+    if (bad.length) broken.push(`書体「${name}」（使われた書体 ${used}）で ${bad.length}件\n${found.slice(0, 6).join('\n')}${found.length > 6 ? `\nほかに${found.length - 6}種類` : ''}`);
+    await page.evaluate((id) => PREFS.reset(id), id);
+  }
+  A.ok(!broken.length, `崩れる書体が${broken.length}つ．選ぶものから外すか，欄を直す\n${broken.join('\n')}`);
+}
+
 const open = (layout) => ({ settings: { version: 1, base: 0.5, layout } });
 suite(() => {
   // 値は擬似UM982のもの．8倍の速さで動かし，60秒ぶんの波形が入ったところで時計を止めて見る
@@ -91,6 +109,9 @@ suite(() => {
   scene('補正：RTK Fix．字の切れ，画像', open('corr'), (exe) => check(exe, 'corr', ['corr']));
   scene('設定：読んだ値と，変えた2つ．字の切れ，画像', open('conf'), (exe) => check(exe, 'conf', ['conf']));
   scene('副アンテナが弱い：4つの配置の字の切れ，画像', open('std'), (exe) => check(exe, 'weak', ['std', 'head', 'corr', 'conf']));
+
+  scene('環境設定の「画面の書体」を1つずつ：4つの配置の字の切れ，はみ出し，重なり', { ...open('std'), limit: 300000 }, (exe) => each(exe, 'look.font', '.p:not([hidden]) > h2 > span'));
+  scene('環境設定の「コンソールの書体」を1つずつ：4つの配置の字の切れ，はみ出し，重なり', { ...open('std'), limit: 300000 }, (exe) => each(exe, 'look.mono', '#raw div'));
 
   scene('枠の差し替えと，列を広げる動き', { limit: 300000 }, async (exe) => {
     const { page, session } = exe, bad = [];

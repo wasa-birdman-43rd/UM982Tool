@@ -13,8 +13,8 @@
 | こと | 決まり |
 |---|---|
 | 画面のJS | 通常の`<script>`．1ファイルが大域の名前を1つ出し，Nodeでは`module.exports`で同じものを出す |
-| 名前 | `prefs.js`→`PREFS`，`units.js`→`UNITS`，`core.js`→`UM`，`rtcm.js`→`RTCM`，`stats.js`→`STATS`，`help.js`→`HELP`，`plot.js`→`PLOT`，`source.js`→`SRC`，`alarm.js`→`ALARM`，`shell.js`→`APP`．`prefwin.js`は`APP.prefs`を足す |
-| 読む順 | prefs，units，core，rtcm，stats，help，plot，source，alarm，shell，prefwin，`panes/*.js`，最後に`APP.boot()` |
+| 名前 | `prefs.js`→`PREFS`，`units.js`→`UNITS`，`core.js`→`UM`，`rtcm.js`→`RTCM`，`stats.js`→`STATS`，`help.js`→`HELP`，`plot.js`→`PLOT`，`source.js`→`SRC`，`alarm.js`→`ALARM`，`report.js`→`REPORT`，`shell.js`→`APP`．`prefwin.js`は`APP.prefs`を足す |
+| 読む順 | prefs，units，core，rtcm，stats，help，plot，source，alarm，report，shell，prefwin，`panes/*.js`，最後に`APP.boot()` |
 | 時刻`t` | 受信元の時計のms（数値）．単調に進む．壁時計ではない．画面に時刻を出すときは`rx.utc(t)`で直す |
 | 古い | 値は，最後の更新から3000 ms**以上**（`UM.STALE`）．衛星は4000 ms以上．画面では`—` |
 | 止まった | メッセージとRTCMの周期の表示．最後に届いてから，3000 msと「平均の周期の2.5倍」の**長い方**以上．10秒おきの1005が，値と`—`を繰り返さないため．止まったあとの周期は，数え直す |
@@ -94,6 +94,9 @@
 | `importConfig(text)` | `{values,ignored:[読まなかった行]}`．値を返すだけで，何も送らない |
 | `OUTPUTS`，`BASIC`，`READ` | `[[命令名,説明,既定の周期s],…]`，「基本の出力を始める」で送る命令，「今の設定を読む」で送る命令 |
 | `fieldNames(name, f)` | 中身の列の名前．`f`と同じ長さ．分からない欄は「14番目」の形 |
+| `basic()`，`flow()` | 環境設定の回数で頼む，基本の出力の命令の配列（「頼まない」は入らない．保存の命令も入らない）／`{bytes,gap}`．1秒に届くバイト数の目安（デモの行の長さから計算）と，一番長い間隔[s] |
+| `reach(q, need)` | 解の種類`q`が，`need`（`diag.fixLevel`などの値）に届いているか |
+| `lateCorr(state, age)` | 届いた補正データの古さが，`corr.old`を超えたか．0なら，いつも偽 |
 | `QUAL`，`SYS`，`ST`，`TH`，`COLUMNS`，`STALE` | 解の種類の名前，衛星系の順と名前，状態の名前，しきい値（読むたびに環境設定の今の値），CSVの列，3000 |
 | `nmea(b)`，`uni(b)`，`reply(text)` | 検査の値を付けた行を作る（試験と擬似データ用） |
 
@@ -118,6 +121,7 @@
 - 補正データの「受信待ち」の処置に「位置の送信間隔」を入れるのは，`corr.kind`が`ntrip`のときだけ．ほかの受け取り方には，その設定がない．
 - 方位が「解なし」のとき，処置が指すのは副アンテナ．主アンテナが`bad`で，測位もしていないときだけ，主アンテナを指す（GSVを出していないだけでも，主アンテナは`bad`になるため）．
 - 「RTCMなし」の処置は「データの形式」．`corr.kind`が`serial`なら「通信速度，データの形式」．
+- 表の数字は初期値．環境設定の`diag.*`で変わる．`diag.use*`で外した項目は，計算はしたうえで，`off`の「対象外」にする（方位の処置が，主アンテナの結果を使うため）．「通信」は外せない．
 - 境目は「超える」「未満」のとおり．差がちょうど3.0 cm，σがちょうど1.0°なら正常．
 
 ### `new UM.Demo({start})`
@@ -153,7 +157,7 @@
 | `diffDeg(a, b)` | a−b．−180より大きく180以下 |
 | `percentile(v, p)` | `p`は0〜100．並べた値の間は直線でつなぐ |
 | `enu(ref, p)` | `{e,n,u}`[m]．`ref`と`p`は`{lat,lon,alt}`．`e`，`n`は，WGS84の楕円体の上（高さ0）の距離と方位から作る．接平面への投影ではない．`u`は**標高の差**`p.alt−ref.alt`で，どちらかがなければ`null` |
-| `scatter(pos)` | `{n,lat,lon,alt,pts:[{t,e,n,u,q}],r50,r95}`．中心は平均位置．`r50`，`r95`は中心からの水平距離[m]の50%と95%．0点なら`null` |
+| `scatter(pos, ref)` | `{n,lat,lon,alt,pts:[{t,e,n,u,q}],r50,r95}`．中心は，`ref`（`{lat,lon}`）があればそこ，なければ平均位置．`r50`，`r95`は中心からの水平距離[m]の50%と95%．0点なら`null` |
 | `avgPos(pos)` | `{lat,lon,alt,n,se,sn,su,q}`．東西，南北，高さのσ[m]．`q`は全部同じならその値，混ざっていれば`null`．0点なら`null` |
 | `twoPoint(a, b)` | `a`，`b`は`avgPos`の結果．`{e,n,u,h,d,az,sh}`．aから見たb．`h`水平距離，`d`距離（`h`と`u`の2乗和の平方根．`u`が`null`なら`null`），`az`方位（`h`が0なら`null`），`sh`は2点の水平σの2乗和の平方根 |
 | `new Static()` | `start(t)`，`add(rx)`，`stop(t)`，`result(t, 'alt')`．2つ目は高さの基準（`'ell'`なら楕円体高） |
@@ -222,7 +226,7 @@
 | `APP.src`，`APP.api`，`APP.poller` | 今の受信元．第7節の関数と，第5節の`poller`．ブラウザで開いたときは，あとの2つが`null` |
 | `APP.link` | `{kind,name,state,opens,port,baud,since,error,dropped,ended}`．`state`は第8節と同じ．デモとログは，動いている間が`open`．ログが最後まで来たら`closed`で，`ended`が真 |
 | `APP.rec`，`APP.corr` | `{on,path,bytes}`（止める命令が済んだら，次の`poll()`を待たずに，止まった状態にする．止める前に聞いた`poll()`が遅れて届いても，戻さない）．第9節の状態（接続していなければ`{state:'closed',…}`） |
-| `APP.recEnd` | 最後の記録の終わり．`{time,byHand}`．`time`はPCの時計の`時:分:秒`，`byHand`は利用者が「記録停止」で止めたか．記録中と，起動してからまだ記録していないときは`null`．下の「記録の終わり」 |
+| `APP.recEnd` | 最後の記録の終わり．`{time,byHand,auto}`．`auto`は，`rec.limit`で止まったか．`time`はPCの時計の`時:分:秒`，`byHand`は利用者が「記録停止」で止めたか．記録中と，起動してからまだ記録していないときは`null`．下の「記録の終わり」 |
 | `APP.corrAt` | 表に出す補正データの状態．一時停止中は，止めた時点のもの．ボタンの字と，押せるかは，今の`APP.corr`で決める |
 | `APP.sim` | 相手の基板が擬似UM982と分かっているか．下の「偽データの表示」 |
 | `APP.base` | ツールバーの基線長[m]．空なら`null` |
@@ -231,6 +235,7 @@
 | `APP.send(text)` → `Promise` | 今の受信元へ送り，`rx.note('tx',…)`で残す．続けて呼ばれたら，前の送信が終わってから渡す．待っている間に受信元が替われば，送らずに`ok:false`，`error:'切断'` |
 | `APP.run(cmds)` → `Promise<[{cmd,ok,text}]>` | 1つずつ送り，`rx.replies`に同じ命令の返事が来るか1秒たってから次を送る．返事がなければ`ok:false`，`text:'返事なし'`．同時に呼ばれたら順番に行う．再起動する命令は下の「再起動」 |
 | `APP.ask(text, yes)` → `Promise<boolean>` | 確認．既定は「やめる」 |
+| `APP.risk(cmd)` → `Promise<boolean>` | 危険な命令の確認．文はメニューのものと同じ．送るのは，真が返ったあとの呼んだ側．「よく使う命令」から入れた危険な命令に使う |
 | `APP.sure(題, text, yes)` → `Promise<boolean>` | 基板へ送る前の確認．出している間に，利用者がつなぎ直したか`opens`が変わったら，「題　送信なし　接続の変化」と知らせて偽．別の基板へ送らないため |
 | `APP.values()` | 今の値の`{項目:値}`．`UM.values(rx.cfg)`と同じ形．「今の値」として出すものと，ファイルに書くものは，ここから読む．出力の一覧を読んでいる間（下の「再起動」の節の`APP.run`），つないでいるポートが分からなければ，出力の項目を除く |
 | `APP.unsent()` | 設定の枠にある，まだ送っていない新しい値の数．設定の枠が入れる．「基板に保存」の確認に出す |
@@ -288,7 +293,7 @@
 - `APP.t`は，`onLines`が渡す`t`．**受信元がない間（切断したあとも）と，つなぐ途中は，`shell.js`が`performance.now()`の経過ぶん進める．** 止まった受信元の値が，今の値として残らないようにするため（3秒で全部`—`になる）．
 - `lost`の間も，`onLines([], t)`が来るので進む．止まるのは，ログの一時停止だけ．終わったログの時計は，受信元が進め続ける（値は3秒で`—`になる）．
 - 3000 msで消すのは，今の値として読むもの．「メッセージの中身」は，周期が数えられる間（第1節の「止まった」まで）は残し，1回しか届かない`VERSIONA`は，ずっと残す．
-- 時刻を出すところ：時系列と散らばりのヒントは`UM.hms(rx.utc(t))`．RTCMの「最後に届いた時刻」は，PCの時計で，`Date.now()−(APP.tc−last)`を`UM.hms`と同じUTCの形にしたもの（基板につながずに補正データだけを見ることがあるため）．
+- 時刻を出すところ：時系列と散らばりのヒントは`UNITS.time(rx.utc(t))`．RTCMの「最後に届いた時刻」は`APP.clock(last)`．PCの時計で，`Date.now()−(APP.tc−last)`を同じ形にしたもの（基板につながずに補正データだけを見ることがあるため）．
 
 ### つなぐ，途切れる，つなぎ直す
 
@@ -297,10 +302,14 @@
 3. `rx.ver`がなく，正しい行が届いている間は，3秒おきに`VERSIONA`を送り直す．1つの接続で10回まで．基板が起動し直したら（`$devicename`），10回を数え直す．
 4. 記録のファイルが始まるたびに`VERSIONA`を送る．`record(True)`のあとと，90 MBを超えて`rec.path`が替わったとき．そのあとに版の行が届くまで，3と同じに送り直す（黙っている間に送った命令は，消えることがある）．記録を止めるときは，`poll()`の結果を待って（0.2秒まで）今のファイルを確かめ，版の行がまだ届いていなければ，1秒まで待つ．前に聞いてから0.5秒たっていれば，3秒を待たずに，待つ前に聞き直す．待っている間は，次の「記録」を受け付けない（あとの「止める」が，次に始めた記録を止めるため）．どのファイルにも版の行がないと，開いたときに，擬似UM982の記録だと分からない．
 
-**利用者の操作なしに送ってよい命令は，`VERSIONA`だけ．**
+**利用者の操作なしに送ってよい命令は，`VERSIONA`だけ．** 例外は，環境設定の`start.basic`（接続したとき）と`start.again`（自動でつなぎ直したとき．`start.basic`も入のときだけ）を入にしたときの，`UM.basic()`の命令だけ．
+
+- 送るのは，版の行が届いてから，1つの`opens`に1回．15秒待っても届かなければ，送らずに知らせる．待つ間に切にしたら，送らない．
+- 効くのは，つなぎ始めたときに入だったものだけ．`connect()`が`chosen`に控える（`start.record`も同じ）．つないだあとに入にしたものは，次の接続から．
+- `FRESET`のあとのつなぎ直しでは，送らず，記録も始めない．デモとログでは，どちらも何もしない．
 
 - `APP.link.error`は，ステータスバーのポートの欄に出す．`APP.corr.error`は，補正データの枠の表の下に出す．
-- 起動時にポートを選んでおく決まりは第10節．自動では接続しない．
+- 起動時にポートを選んでおく決まりは第10節．初期値では，自動では接続しない．`start.connect`が入なら，そのポートへ1回つなぐ．`start.wait`も入なら，なければ1秒ごとに探し，つながらなければやり直す．利用者がポートを選ぶか「切断」を押したら，やめる．
 - 補正データ：`corr_open`を呼ぶ**直前**に`APP.mon.reset()`．返事を待ってからでは，先に届いた枠まで消える．受信元を替えても`APP.mon`は消さない．`APP.corr`が`closed`に変わったあとも，`error`は次の接続まで残す．
 
 ### 再起動
@@ -330,6 +339,7 @@
 
 ステータスバーの記録の欄に，「記録終了 時:分:秒」（PCの時計）を，次に記録を始めるまで出し続ける．つなぎ直し，ログの再生，一時停止では消えない．起動したときは出さない．
 
+- 環境設定の`rec.limit`で止めたときは，「自動停止 時:分:秒」．色は注意の黄．
 - 利用者が「記録停止」で止めたときは，色を付けない．ほか（切断，115200以外の速度での初期化，ログを開く，書けなくなった）で終わったときは，注意の黄．
 - 「保存　場所」と，書けなくなった理由は，これとは別に出す．
 
@@ -427,23 +437,25 @@
 
 公開するのは次の関数だけ．JSからは`Promise`で返る．例外は外へ出さず`{ok:false,error}`にする．
 
-`Api(link, corr, store, window)`．`window`は窓の操作：`save(name)`→ファイルの場所か`''`，`open(kind)`→ファイルの場所か`''`，`quit()`，`flash()`．試験では，どれも偽物を渡す．
+`Api(link, corr, store, window)`．`window`は窓の操作：`save(name)`→ファイルの場所か`''`，`open(kind)`→ファイルかフォルダの場所か`''`，`quit()`，`flash()`，`browse(url)`，`machine()`，`configure(値)`．試験では，どれも偽物を渡す．
 
 | 関数 | 返すもの |
 |---|---|
 | `info()` | `{version}`．`app/__init__.py`の版 |
+| `browse(name)` | `{ok,error}`．決まったページを，ふだんのブラウザで開く．`name`は`home`（配布ページ）か`report`（不具合の報告）だけで，**画面からURLは渡せない．** 利用者が選んだときだけ呼ぶ |
+| `machine()` | `{ok,os,webview2,error}`．WindowsとWebView2の版．「報告用の情報」のため |
 | `quit()` | `{ok,error}`．窓を閉じる．返事が画面に届かないことがあるので，JSは待たない |
 | `ports()` | `[{device,name,id}]` |
 | `open(port, baud)`，`close()` | `{ok,baud,error}`，`{ok,error}` |
 | `write(text)` | `{ok,error}`．終わりにCRLFを付ける．latin-1で表せない文字と，改行などの制御文字があれば送らない（確認を通っていない2つ目の命令が混ざらないように） |
 | `poll()` | 第8節の`poll()`に，`corr`（第9節の状態）と`rtcm`（写し．`[[到着時刻ms, base64],…]`）を足したもの |
-| `record(on)` | `{ok,path,bytes,error}` |
+| `record(on)` | `{ok,path,bytes,error}`．保存先は環境設定の`rec.folder`．使えずに標準の場所で始めたときは，`ok`は真のまま，`error`にそのことが入る |
 | `corr_open(config)`，`corr_close()`，`corr_list(config)` | `{ok,error}`，`{ok,error}`，`{ok,error,list}` |
 | `load()`，`save(settings, before)` | 設定（なければ`{}`，読めなければ`{error}`．第10節），`{ok,error}` |
-| `prefs(values)` | `{ok,error}`．環境設定のうち，Pythonで使う項目（`py`）の，初期値と違う値の全部`{番号:値}`．変わるたびに呼ぶ．**入っていない番号は初期値に戻す．** 全部が初期値なら，起動のときは呼ばない．起動では，返事を待ってから`poll()`を始める．受けた値は`Api._values`．検査は画面の側でするが，渡した先は，おかしな値でも落ちないこと |
+| `prefs(values)` | `{ok,error}`．環境設定のうち，Pythonで使う項目（`py`）の，初期値と違う値の全部`{番号:値}`．変わるたびに呼ぶ．**入っていない番号は初期値に戻す．** 全部が初期値なら，起動のときは呼ばない．渡し先は，`_deliver()`が，`link`，`corr`，`window`の`configure(値)`を呼ぶ1か所だけ．起動では，返事を待ってから`poll()`を始める．受けた値は`Api._values`．検査は画面の側でするが，渡した先は，おかしな値でも落ちないこと |
 | `flash()` | `{ok,error}`．タスクバーのボタンを，窓が前に出るまで点滅させる．Windowsのほかでは何もしない |
 | `save_file(name, text)` | `{ok,path,text,error}`．保存先を選ぶ窓を出し，UTF-8で書く．やめたら`ok:false`，`error:''` |
-| `open_file(kind)` | 同じ．`kind`は`log`（latin-1で読む），`config`（UTF-8），`rtcm`（読まずに`path`だけ返す）．`log`と`config`は100 MBまで．文字でないデータが多く，画面へ渡す文が5億文字を超えるものも断る（WebView2が受け取れないため） |
+| `open_file(kind)` | 同じ．`kind`は`log`（latin-1で読む），`config`（UTF-8），`rtcm`（読まずに`path`だけ返す），`folder`（記録の保存先のフォルダ．`path`だけ返す）．`log`と`config`は100 MBまで．文字でないデータが多く，画面へ渡す文が5億文字を超えるものも断る（WebView2が受け取れないため） |
 
 **pywebviewは，呼び出しごとに別のスレッドで動かす．** 続けて呼んだものが，呼んだ順に動くとは限らない．
 
@@ -462,12 +474,16 @@
 | `open(port, baud)` | `{ok,baud,error}`．`baud`は整数か`'auto'`．`socket://`も開ける．開いていれば先に閉じる．失敗したら`closed`に戻り，理由は返り値だけに入れる |
 | `close()`，`write(bytes)` | `{ok,error}` |
 | `poll()` | `{state,opens,port,baud,lines,t,now,dropped,error,rec}` |
-| `record(on, folder)` | `{ok,path,bytes,error}`．ファイル名は`um982_年月日_時分秒.log`．なければフォルダを作る |
+| `record(on, folder, spare)` | `{ok,path,bytes,error}`．ファイル名の形は`rec.name`で，初期値は`um982_年月日_時分秒.log`．なければフォルダを作る．`folder`が使えなければ`spare`に書き，`ok`は真のまま，`error`に知らせる．記録の途中で使えなくなったときも同じ |
+| `configure(値)` | 環境設定の値の全部．入っていない番号は初期値．つないだままでも，次に使うときから効く |
+| `bauds()`，`status()` | 自動判定で試す速度の並び／`{state,port,path}`．行を取り出さず，待たない．窓を閉じるときに，記録中かを見るため |
 | `last_gga` | 最後に届いたGGAの行（`bytes`，改行なし）．NMEAの検査の合う行だけ．まだないとき，届いてから`GGA_KEEP`（10秒）を過ぎたときは`None`．化けた位置と古い位置を，配信局へ送らないため |
 
 状態
 
 - `state`は`closed`，`opening`，`open`，`lost`．`opening`は`open()`が戻るまでの間で，`port`は開くポート，`baud`は試している速度．
+- この節の数字のうち，速度の並び，つなぎ直しの有無と間隔（1秒），ファイルを分ける大きさ（90 MB）と時間は，環境設定の初期値．
+- `link.retry`が切なら，途切れても開き直さず，`lost`のまま待つ．`error`は「COM3が切れました」．1秒ごとに設定を見直すので，入に戻せば，また開き直す．
 - `lost`は開いたあとに途切れた状態．1秒ごとに，前と同じ速度で開き直す．`close()`するまで続ける．速度の判定はやり直さない．
 - `opens`は開いた回数．`open()`でも開き直しでも1増える．減らない．
 - `lost`の間の`record(True)`は`ok:false`．記録中の`record(True)`は，今の記録をそのまま返す．
@@ -480,7 +496,7 @@
 - `close()`と`open()`は，取られていない前の行を捨てる．
 - `maxlines`（既定20000）を超えたら古い方から捨て，`dropped`に**`open()`してからの累計**を入れる．自動の開き直しでは0に戻さない．
 - 開いた直後と，つなぎ直した直後の最初の行は，`$`か`#`で始まらなければ捨てる．改行が来ないまま20000バイトたまったら，そこで1行にする．
-- 記録は，捨てた断片も含めて受信したままのバイト列．`rec`は`{on,path,bytes}`．途切れても同じファイルに続ける．90 MBを超えたら，次の行から新しいファイルに分ける（`open_file`が100 MBまでのため）．`path`は今のファイル，`bytes`は始めてからの合計．`close()`で終わる．`open`でなければ`record(True)`は`ok:false`．書けなくなったら，記録を止めて`error`に入れる．
+- 記録は，捨てた断片も含めて受信したままのバイト列．`rec`は`{on,path,bytes}`．`rec.free`（空き容量の警告）を決めている間だけ，保存先の空き`free`[B]も入る．途切れても同じファイルに続ける．90 MBを超えたら，次の行から新しいファイルに分ける（`open_file`が100 MBまでのため）．`path`は今のファイル，`bytes`は始めてからの合計．`close()`で終わる．`open`でなければ`record(True)`は`ok:false`．書けなくなったら，記録を止めて`error`に入れる．
 
 送信と，開き方
 
@@ -504,6 +520,7 @@ config = {kind:'ntrip', host, port, mount, user, password, gga}      ggaは送�
 |---|---|
 | `open(config)`，`close()` | `{ok,error}`．`open`は待たずに戻る．設定の間違いは，返り値と`poll()`の`error`の両方に入れる |
 | `list(config)` | `{ok,error,list:[{mount,name,format,nav,lat,lon}]}`．`lat`，`lon`は数か`None`．10秒で打ち切る．途中で切れたら，届いた行までを返し，`ok`は真のまま，`error`は「一覧の途中で切断」か「一覧の途中で打ち切り」 |
+| `configure(値)` | 環境設定の値の全部．つなぎ直しの間隔（`corr.retryMin`，`corr.retryMax`），`SILENCE`（`corr.silence`），`ANSWER`（`corr.answer`）．この節の数字は初期値 |
 | `poll()` | `(状態, [(到着時刻ms, bytes),…])`．2つ目は前の`poll()`からの写しで，時計は`link.now_ms()`と同じ．たまって1 MBを超えたら古い方から捨てる |
 
 状態は`{state,kind,name,bytes,sent,rate,age,sent_age,rtcm,error}`．`name`はマウントポイントかポートかファイル名，`bytes`は受け取った量，`sent`は基板へ書けた量，`rate`は直近5秒の平均[B/s]．`age`は最後に受け取ってから，`sent_age`は最後に基板へ書けてからの秒で，まだなければ`None`．`rtcm`は，枠が1つでもそろったら`True`，1029バイト（枠の最大）を超えて届いたのに1つもなければ`False`，まだ分からなければ`None`．
@@ -532,10 +549,11 @@ config = {kind:'ntrip', host, port, mount, user, password, gga}      ggaは送�
 `Store(folder)`の`load()`は設定の`dict`，`save(settings, before=None)`は`{ok,error}`．`before`は，その画面が前に読んだか書いた設定で，渡すと，そこから変わった欄だけを今のファイルに重ねる（2つ起動していて，もう片方が変えた設定を消さないため）．`layouts`，`corr`，`prefs`は中の欄ごと，ほかはひとまとまりで比べる．同じ欄は，あとの方が残る．今のファイルがないか壊れていれば，全部を書く．読めなければ，書かずに理由を返す．名前に`pass`か`pw`を含む欄は，どの深さでも保存しない．`host`の欄は，文字，数字，`.`，`-`，`_`だけ（前の`http://`と`ntrip://`は可）でなければ，空にして保存する．`user`の欄に`:`があれば，空にして保存する（`名前:パスワード@アドレス`や`名前:パスワード`と書く人がいるため．どちらも，つながらない形なので，失うものはない）．別の名前で書いてから置き換える．壊れたファイルは`settings.broken.json`に移し，`{error}`だけを返す．読めないとき（ほかのソフトが使用中など）も`{error}`だけを返し，次に`load()`で読めるまで，`save()`を断る（画面は空の設定で始まっていて，書くと，前の設定が全部消えるため）．`error`は，画面が起動のときに知らせる．
 
 ```
-{ version:1, port:{device,id}, baud:'auto'|整数, base:m|null, hints:true, layout:'std', layouts:{…}, corr:{passwordを除いたconfig}, prefs:{番号:値} }
+{ version:1, port:{device,id}, baud:'auto'|整数, base:m|null, hints:true, layout:'std', layouts:{…}, corr:{passwordを除いたconfig}, prefs:{番号:値}, window:{x,y,w,h,max} }
 ```
 
 - `layouts`の中身はEが決める．欄の名前に`pass`と`pw`を使わない（保存されないため）．
+- `window`は，閉じたときの窓の場所．`window.restore`が入のときだけ，`app/main.py`が書き，次の起動で使う．画面の外なら，見える所へ戻す．`peek()`は，窓を作る前に設定を読むためのもので，`load()`と違い，次の`save()`の比べ方に影響しない．`chosen_folder(値)`は，環境設定で選んだ記録の保存先．選んでいないとき，場所として使えない値のときは`None`で，標準の場所（`log_folder()`）を使う．
 - `prefs`は環境設定で，初期値から変えたものと，読めなかった生の値（第14節）．`version`は1のまま．版の違いは，番号ごとの検査で受ける．
 - `load()`は，無限大とNaN（`1e999`，`NaN`）を`None`にして返す．Pythonでは読めるが，画面の`JSON.parse`が例外になり，起動が止まるため．ファイルの字は，その欄を変えるまで残る．
 - `APP.save()`は設定が変わるたびに呼び，500 ms以内にまとめて1回書く．前に読んだか書けた設定を，`before`に渡す．失敗したら知らせる．同じ理由が続く間は1回だけ．閉じるときの保存だけに頼らない．
@@ -599,7 +617,7 @@ config = {kind:'ntrip', host, port, mount, user, password, gga}      ggaは送�
 - 全部まとめて`python tools/check.py --final`．1つずつなら`node --test ファイル`と`python -m unittest test.test_link`の形．外部の部品を増やさない．外部のサーバーと実在のポートにつながない．
 - 1ファイルは30秒以内に終わらせる．長く待つものは，時計を渡すか，待つ秒数を縮めて早送りする．
 - 通し試験は`test/e2e/`．1つずつなら`node test/e2e/connect.js`．土台は`_kit.js`（使い方は先頭）と`_bridge.py`．本物の部品と画面をつなぎ，偽物は，pywebviewの代わりのHTTPと，窓の操作だけ．1ファイル60秒以内．同時に動かすので，ポートの番号を決め打ちしない．失敗したら，画面の写しと値を`artifacts/e2e/`に残す．
-- 撮影は`python tools/shots.py`（`check.py`の段5）．撮るものは`tools/shots.js`の表`SHOTS`に1行ずつ書き，`artifacts/shots/`に置く．段5は，表の画像が全部あり，どれも1色でないことを確かめる．READMEの画像（`readme`が真の行）は，`python tools/shots.py --readme`で`docs/images/`に撮り直す．縦横2倍の画素で撮り，右下に「擬似UM982」がなければ失敗する．番号つきの画像の番号，名前，場所は`MARKS`の1か所に書き，READMEの表と同じことを`test/readme.test.js`が見る．
+- 撮影は`python tools/shots.py`（`check.py`の段5）．撮るものは`tools/shots.js`の表`SHOTS`に1行ずつ書き，`artifacts/shots/`に置く．行の`prefs`は，撮る間だけ変える環境設定（配色など）．段5は，表の画像が全部あり，どれも1色でないことを確かめる．READMEの画像（`readme`が真の行）は，`python tools/shots.py --readme`で`docs/images/`に撮り直す．縦横2倍の画素で撮り，右下に「擬似UM982」がなければ失敗する．番号つきの画像の番号，名前，場所は`MARKS`の1か所に書き，READMEの表と同じことを`test/readme.test.js`が見る．
 - 見本との照合は`test/ui/mock.test.js`．`docs/ui/mock.html`と同じ偽データで動かし，画素で比べる．`docs/ui/mock.html`を直したら，この試験の書き換えの文字列も見る．
 - 画面の番号（`data-help`）を足すか消すかしたら，`web/help.js`の文も合わせる．合っていないと`test/help.test.js`が落ちる．
 - `--speed`で速くなるのは，擬似UM982の時計だけ．ツールの「3秒で古い」，周期の表示，配信局の間隔は実時間のまま．無音と古さの試験は`--speed 1`で行う．補正データを早送りするときは，`Caster`の`period`も倍率ぶん短くする．
@@ -637,10 +655,12 @@ config = {kind:'ntrip', host, port, mount, user, password, gga}      ggaは送�
 | `load(saved)`，`saved()` | 保存した`{番号:値}`を入れる．`{bad:[名前],unknown:数}`を返す／保存する形．**使えない値と知らない番号は，使わずに，生の値のまま`saved()`に入れる．** その項目を変えるか戻すと消える |
 | `forPython()` | `py`の項目のうち，初期値と違う値 |
 | `exportText(版)`，`importText(文字列)` | 書き出しの文／`{ok,why,changes,bad,apply()}`．`apply()`まで何も変えない．`apply()`は，ファイルにない項目を初期値へ戻す．`local`の項目は，どちらも触らない |
+| `item(id).note` | 行に出す注意を返す関数（今の窓に入らない大きさ，使えない色，ない書体）．画面のことを知っている`shell.js`が入れる |
 | `text(id, v?)`，`range(行)` | 表示の字（単位なし），範囲の字 |
 | `label(id)`，`keyText(v)` | キーの字（`Ctrl+,`．なければ「なし」） |
-| `bind(id, {get,set})`，`touch(ids)` | 値の置き場所が`settings.prefs`の外にある項目（ヒント，時系列の時間と段）．ほかの入口から変わったら`touch`で知らせる |
+| `bind(id, {get,set})`，`touch(ids)` | 値の置き場所が`settings.prefs`の外にある項目（`look.hints`は`settings.hints`，`graph.span.*`と`graph.bands.*`の8つは`settings.layouts`．`settings.prefs`には書かない）．ほかの入口から変わったら`touch`で知らせる |
 
+- `importText`も，キーの重なりを`mend`で直してから見せる．一部のキーだけを書いたファイルでも，読める．
 - `RULES`の1つ：`{ids, ok(get), why, mend?(get)}`．`why`は文字か`(get, 番号)=>文字`．保存した値の組が合わないときは，`mend`が返す`{番号:値}`で動かす．なければ組の全部を初期値にする．どちらも，生の値は残る．
 - 変わったときの流れは`shell.js`の1か所だけ：保存 → `api.prefs`（`py`が入っていれば）→ `HELP.fill()` → `APP.on('prefs')` → 1回描き直す．**ここから基板へは何も送らない．**
 - 番号に`pass`と`pw`を入れない．最後の語を`host`と`user`にしない（保存のときに落とされるため）．
@@ -656,6 +676,7 @@ config = {kind:'ntrip', host, port, mount, user, password, gga}      ggaは送�
 | `unit(種類)`，`name(種類)`，`column(種類,はじめの列名)` | 単位の字，「標高」「UTC」などの名前，CSVの列名．種類は`length speed height heading lat lon time date` |
 | `signed(s)`，`heightKey()` | 正の数の字に`+`を付ける．0には付けない／今の高さの基準の欄の名前（`'alt'`か`'ell'`） |
 | `value(種類,v,桁)`，`forCsv(fn)` | CSVの1つの値．値がなければ空で，`-0.00`は直さない／「CSVの時刻と単位」が「UTCとm」なら`fixed(fn)`，そうでなければ`fn()` |
+| `separator()` | CSVの区切りの字（`csv.sep`） |
 | `fixed(fn)` | `fn`の間だけ，はじめの形（UTC，m，0〜360など）で動かす |
 | `turn(deg,桁)`，`hms(ms)`，`plain(s)`，`cell(v,桁,区切り)` | 0以上360未満の字，いつもUTCの時刻，`-0.00`を`0.00`に，CSVの1つの欄 |
 
@@ -689,12 +710,24 @@ config = {kind:'ntrip', host, port, mount, user, password, gga}      ggaは送�
 | `{first:番号,…}` | 変えているときだけ「の初期値」 |
 | `{in:種類}` | 題の後ろの単位．「 [m]」の形で，単位がなければ（度分など）空 |
 | `{csv:種類}` | CSVでの`UNITS.name`（「CSVの時刻と単位」に従う） |
+| `{by:名前}` | 「（`Ctrl+1`）」の形．キーが「なし」なら，かっこごと消える |
 | `{tell:名前}` | 文ごと替わる所．`help.js`の`TELL`に，選び方ごとの文を書く．欄の全部が空になったら，その欄はないのと同じ |
 
 6. `node tools/manual.js`で`docs/MANUAL.md`を作り直す．いつも初期値で作る．
 
 - `test/prefs.test.js`は，項目のある分類の試験が1つずつあること，初期値の表に欠けと余りがないこと，表の決まり（番号，`part`ごとに15行まで，初期値が検査を通る）を見る．
 - 窓の部品は，`test/prefs/_types.js`の試験用の行で確かめる（`test/ui/prefs.test.js`）．**表に，効かない項目を置かない．**
+
+### 見た目を変える口
+
+| こと | 決まり |
+|---|---|
+| 配色 | `html`の`data-theme`（`high`，`dark`）．標準では付けない．色は`web/style.css`の`:root`の変数だけに書き，図は`PLOT.paint()`が読む．色と書体が替わると`PLOT.painted`が増えるので，描いた図を使い回す枠は，これを見て描き直す |
+| 大きさ | 変数`--row`（表の行の高さ）と`--zoom`（画面の全部を拡大する比）．`shell.js`の`dress()`が，環境設定と窓の大きさから決める |
+| 色の検査 | `PLOT.contrast(a,b)`（明るさの比．1〜21）と`PLOT.apart(a,b)`（色の離れ具合ΔE） |
+| 縦軸 | `PLOT.ticks`と`PLOT.bands`の`fix`（`[下端,上端]`．`null`は自動）と，`least`（自動のときの，一番狭い幅．`graph.least`の倍率を掛けて渡す），`flat`（値が1つだけのときの幅）．`bands`の`width`は線の太さ |
+| キー | `shell.js`の`onKey`が，環境設定の`key.*`を読む1か所．`ACTS`と`MENUS`に，キーの字を直接書かない．順は，確認の窓，開いている一覧とメニューの帯，環境設定の窓のキー待ち，割り当てたキー，ブラウザの働きを止めるキー，Altとメニューの文字，Esc |
+| コンソールの残す行数 | `console.keep`は`rx.maxRaw`に入れる．減らしたときは，次の行が届いたときに，古い方から捨てる |
 
 ## 17. alarm.js（`ALARM`）　診断の知らせ
 
@@ -709,3 +742,16 @@ config = {kind:'ntrip', host, port, mount, user, password, gga}      ggaは送�
 - 音と点滅がどちらも「なし」なら，何も数えない．受信元が替わったとき（`APP.on('reset')`）は数え直す．
 - 点滅は，`api.flash()`（出来事ごとに1回）と，ステータスバーの`#s-diag`の反転（1秒おき）．
 - 窓を1回も押していなくても鳴るように，`app/main.py`がWebView2に`--autoplay-policy=no-user-gesture-required`を渡す．
+
+## 18. report.js（`REPORT`）　報告用の情報
+
+画面に触らない．「ヘルプ」の「報告用の情報をコピー」が使う．**公開される場所に貼る文なので，入れてよいものだけを並べる．**
+
+| 名前 | 中身 |
+|---|---|
+| `text({version,os,webview2,board,from,diag,said,known})` | 文の全部．`from`は値の出どころ，`diag`は診断の行，`said`は`[{time,text}]`の知らせ，`known`は落とす字 |
+| `clean(text, known)` | 知らせの文から，外に出せないものを「（省略）」にする．落とす字を並べるのでなく，残してよい字だけを残す |
+| `prefs()`，`mine()`，`hidden(行)` | 変えた項目の行／利用者が書いた字と場所（`known`に入れる）／値を出さない項目か |
+
+- 値を「変更あり」とだけ書くのは，型が`text`，`list`，`path`の項目，番号が緯度，経度，高さで終わる数の項目，表の行に`secret: true`のある項目．位置や利用者の名前が分かる項目を足したら，`secret`を付ける．
+- 知らせの新しい文を足したら，`test/ui/report.test.js`で，要る字まで消えていないかと，場所や名前が残っていないかを見る．
