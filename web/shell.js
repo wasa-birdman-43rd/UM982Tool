@@ -26,6 +26,7 @@
      APP.redraw()      表示の一時停止中でも，止めた時点の値で1回描き直す．枠の中で見るものを選んだあとに呼ぶ
      APP.corrAt        表に出す補正データの状態．一時停止中は止めた時点のもの．ボタンの字と使えるかどうかは，今の APP.corr で決める
      APP.sure(題, 文, 押すボタン)  確認．出している間に接続が替わったら，知らせて偽を返す
+     APP.risk(命令)    危険な命令の確認．文は，メニューの「基板に保存」などと同じ．送るのは，真が返ったあとの呼んだ側
      APP.values()      今の値の {項目:値}．まだ分からないものは，入っていない
      APP.unsent()      設定の枠にある，まだ送っていない新しい値の数
      APP.call(名前, …引数)  Pythonの関数．例外も {ok:false,error} にする
@@ -501,7 +502,13 @@ APP.sure = async (name, text, yes) => {
   APP.say(`${name}　送信なし　接続の変化`);
   return false;
 };
-async function risky(cmd, label, after = [], more = '') { if (await APP.sure(label, UM.danger(cmd).text + more, label)) await order(label, [cmd, ...after]); }
+/* 危険な命令の確認．文は，どの入口でも同じ．cmd は UM.danger に当たるもの */
+const RISKY = { SAVECONFIG: '基板に保存', RESET: '再起動', FRESET: '初期化' };
+APP.risk = (cmd) => {
+  const { name, text } = UM.danger(cmd), label = RISKY[name], n = name === 'SAVECONFIG' ? APP.unsent() : 0;
+  return APP.sure(label || '設定', text + (n ? `\n送っていない新しい値 ${n}件は入らない` : ''), label || '送る');
+};
+async function risky(cmd, after = []) { if (await APP.risk(cmd)) await order(RISKY[cmd], [cmd, ...after]); }
 
 /* ---- 操作 ---- */
 const has = (id) => panes.has(id);
@@ -510,10 +517,10 @@ const corrOn = () => APP.corr.state !== 'closed';
 let corrBusy = false;
 let stopping = false; // 記録を止める前の，待ちの間．もう1度の「止める」が，次に始めた記録を止めないように，その間は受け付けない
 const closed = () => !APP.src && APP.link.state !== 'opening';
-/* 名前：{label 文か関数, key 右に出すキー, can できるか, check 印, run} */
+/* 名前：{label 文か関数, can できるか, check 印, run}．環境設定の key.名前 があれば，そのキーで動き，メニューの右に字が出る */
 const ACTS = {
   logOpen: { label: 'ログを開く', run: async () => { const f = await APP.openFile('log'); if (f.ok) await connect(() => SRC.log(f.text, f.name)); } },
-  record: { label: () => (APP.rec.on ? '記録停止' : '記録開始'), key: 'F3', can: () => !stopping && (serialOpen() || (!!APP.api && APP.rec.on)), run: async () => {
+  record: { label: () => (APP.rec.on ? '記録停止' : '記録開始'), can: () => !stopping && (serialOpen() || (!!APP.api && APP.rec.on)), run: async () => {
     const on = !APP.rec.on, seen = polls;
     if (!on) {
       stopping = true;
@@ -542,7 +549,7 @@ const ACTS = {
     const lack = UM.SETTINGS.filter((s) => s.type !== 'read').length - Object.keys(UM.importConfig(text).values).length; // 基板から読めていない項目は，ファイルに入らない
     if (r.ok) APP.say(`保存　${r.path}${lack ? `　—の項目 ${lack}` : ''}`);
   } },
-  prefs: { label: '環境設定', key: 'Ctrl+,', run: (id) => { if (maxed === 'manual') closeManual(); APP.prefs.open(id); } }, // 使い方の間は，窓が隠れている．先に閉じる
+  prefs: { label: '環境設定', run: (id) => { if (maxed === 'manual') closeManual(); APP.prefs.open(id); } }, // 使い方の間は，窓が隠れている．先に閉じる
   quit: { label: '終了', can: () => !!APP.api, run: async () => { await APP.save(); call('quit'); } },
 
   layout: { check: (id) => settings.layout === id, run: (id) => { if (LAYOUTS[id]) { settings.layout = id; useLayout(); APP.save(); } } },
@@ -551,7 +558,7 @@ const ACTS = {
   pane: { can: has, check: (id) => inView(id), run: (id) => (inView(id) ? hide(id) : show(id)) },
   show: { can: has, run: (id) => show(id) },
 
-  connect: { label: () => (closed() ? '接続' : '切断'), key: 'F2', run: toggleLink },
+  connect: { label: () => (closed() ? '接続' : '切断'), run: toggleLink },
   port: { can: () => !!APP.api && closed(), run: (p) => { port = p; if (!p.demo) { settings.port = { device: p.device, id: p.id }; APP.save(); } } },
   baud: { can: () => !!APP.api && closed(), run: (v) => { settings.baud = v; APP.save(); } },
   base: { run: (m) => { APP.base = settings.base = m; if (tools.base !== document.activeElement) tools.base.value = showBase(); dirty = true; APP.save(); } },
@@ -562,11 +569,11 @@ const ACTS = {
   seek: { can: isLog, run: rewind },
   scene: { can: () => !!APP.src && !!APP.src.machine, check: (s) => !!APP.src && !!APP.src.machine && APP.src.machine.scn === s, run: (s) => { APP.src.machine.scn = s; } },
 
-  basic: { label: '基本の出力を始める', key: 'F5', can: canSend, run: () => order('基本の出力', [...UM.BASIC, ...UM.READ]) },
+  basic: { label: '基本の出力を始める', can: canSend, run: () => order('基本の出力', [...UM.BASIC, ...UM.READ]) },
   read: { label: '今の設定を読む', can: canSend, run: () => order('設定の読み取り', UM.READ) },
-  store: { label: '基板に保存', can: canSend, run: () => { const n = APP.unsent(); return risky('SAVECONFIG', '基板に保存', [], n ? `\n送っていない新しい値 ${n}件は入らない` : ''); } },
-  reset: { label: '再起動', can: canSend, run: () => risky('RESET', '再起動', UM.READ) },
-  factory: { label: '初期化', can: canSend, run: () => risky('FRESET', '初期化', UM.READ) },
+  store: { label: '基板に保存', can: canSend, run: () => risky('SAVECONFIG') },
+  reset: { label: '再起動', can: canSend, run: () => risky('RESET', UM.READ) },
+  factory: { label: '初期化', can: canSend, run: () => risky('FRESET', UM.READ) },
 
   corr: { label: () => (corrOn() ? '切断' : '接続'), can: () => !!APP.api && has('corr') && !corrBusy, run: async () => {
     if (!corrOn() && !APP.corrConfig) show('corr'); // 枠が出ると，前回の設定が入る
@@ -585,7 +592,7 @@ const ACTS = {
   corrSetup: { label: '受け取り方', can: () => has('corr'), run: () => { show('corr'); emit('corr', 'setup'); } },
   clear: { label: '統計を消去', run: () => APP.rx.clear() },
 
-  manual: { label: '使い方', key: 'F1', can: () => has('manual'), run: (at) => { APP.manualAt = at || ''; if (maxed !== 'manual') peek = { back: maxed }; maxed = 'manual'; place(); } },
+  manual: { label: '使い方', can: () => has('manual'), run: (at) => { APP.manualAt = at || ''; if (maxed !== 'manual') peek = { back: maxed }; maxed = 'manual'; place(); } },
   hints: { label: 'ヒントを出す', check: () => settings.hints, run: () => { settings.hints = !settings.hints; unhint(); APP.save(); } },
   about: { label: '版の情報', run: async () => { const r = APP.api ? await call('info') : {}; await dialog('版の情報', `UM-center　${r.version || '—'}\n作者　WASA 43代 鳥人間電装班\n© 2026 WASA 43代 鳥人間電装班\nWASA電装班の自作ソフト．u-blox，Unicoreとは関係ありません`, ['閉じる']); } },
   console: { can: () => has('console'), run: () => { show('console'); requestAnimationFrame(() => { const i = document.querySelector('#cmd input'); if (i) i.focus(); }); } },
@@ -611,13 +618,14 @@ function freeze(on) {
 }
 
 /* ---- メニューの中身 ---- */
+const keyOf = (id) => (PREFS.item(`key.${id}`) && PREFS.get(`key.${id}`) ? PREFS.label(`key.${id}`) : null); // 「なし」なら出さない
 const item = (name, arg, text, help) => {
   const a = ACTS[name];
-  return { label: text || label(a), key: a.key, help: help || `menu.${name}`, off: !APP.can(name, arg), check: a.check && a.check(arg), run: () => APP.act(name, arg) };
+  return { label: text || label(a), key: keyOf(name), help: help || `menu.${name}`, off: !APP.can(name, arg), check: a.check && a.check(arg), run: () => APP.act(name, arg) };
 };
 const MENUS = [
   ['ファイル', 'F', 'file', () => [item('logOpen'), item('record'), item('csv'), null, item('configOpen'), item('configSave'), null, item('prefs'), null, item('quit')]],
-  ['表示', 'V', 'view', () => [...Object.keys(LAYOUTS).map((id, i) => ({ ...item('layout', id, LAYOUTS[id].name, 'menu.layout'), key: `Ctrl+${i + 1}` })), null, item('layoutReset'), item('maximize')]],
+  ['表示', 'V', 'view', () => [...Object.keys(LAYOUTS).map((id, i) => ({ ...item('layout', id, LAYOUTS[id].name, 'menu.layout'), key: keyOf(`layout${i + 1}`) })), null, item('layoutReset'), item('maximize')]],
   ['受信機', 'R', 'device', () => [item('connect'), null, item('basic'), item('read'), item('store'), item('reset'), item('factory'),
     ...(APP.link.kind === 'demo' ? [null, ...Object.entries(SCENES).map(([k, s]) => item('scene', k, `デモ：${s}`))] : [])]],
   ['補正データ', 'C', 'corr', () => [item('corr', undefined, null, 'menu.corrOpen'), item('corrList'), item('corrSetup')]],
@@ -1149,8 +1157,23 @@ function buildTips() {
 /* ---- キー ---- */
 const typing = (n) => !!n && (n.isContentEditable || /^(TEXTAREA|SELECT)$/.test(n.tagName) || (n.tagName === 'INPUT' && n.type !== 'range'));
 /* キーで選んだ操作．できないときは，押せないボタンの代わりに理由を出す */
-const press = (name, what) => (APP.can(name) ? APP.act(name) : APP.say(reason(what), true));
-const KEYS = { F1: (at) => APP.act('manual', at), F2: () => press('connect'), F3: () => (stopping ? APP.say('記録　停止中') : press('record', '記録できません')), F5: () => press('basic') };
+const CANT = {
+  record: () => (stopping ? '記録　停止中' : reason('記録できません')), csv: () => '書き出す値なし', configSave: () => (live() ? '今の値　未読' : reason()),
+  step: () => 'ログなし', corr: () => (APP.api ? '補正データ　処理中' : 'ブラウザでは使えない操作'),
+};
+const press = (name) => (APP.can(name) ? APP.act(name) : APP.say((CANT[name] || reason)(), true));
+/* 環境設定の key.名前 → 働き */
+const KEYS = { ...Object.fromEntries(['connect', 'record', 'basic', 'pause', 'logOpen', 'csv', 'configOpen', 'configSave', 'read', 'maximize', 'layoutReset', 'clear', 'step', 'corr'].map((name) => [name, () => press(name)])),
+  ...Object.fromEntries(Object.keys(LAYOUTS).map((id, i) => [`layout${i + 1}`, () => APP.act('layout', id)])),
+  manual: (at) => APP.act('manual', at), console: () => APP.act('console'), prefs: () => APP.act('prefs') };
+/* 押したキー．環境設定と同じ書き方 */
+function chord(e) {
+  if (e.key === ' ' && !e.ctrlKey && !e.altKey) return 'Space';
+  const code = /^F\d+$/.test(e.key) ? e.key : e.code.replace(/^Numpad(\d)$/, 'Digit$1');
+  return `${e.ctrlKey ? 'Ctrl+' : ''}${e.altKey ? 'Alt+' : ''}${e.shiftKey ? 'Shift+' : ''}${code}`;
+}
+/* ブラウザの，読み直し，印刷，検索など．割り当てがなくても，いつも止める．読み直すと，デモの値とグラフが消える */
+const BROWSER = /^(Ctrl\+)?(Shift\+)?F([1-9]|10)$|^Ctrl\+(Shift\+)?Key[RPF]$/;
 function onKey(e) {
   byKey = true;
   skip = null;
@@ -1164,16 +1187,20 @@ function onKey(e) {
   if (barKey(e)) return stop();
   if (APP.prefs.key(e)) return stop(); // キー入力待ち
   if (e.key === 'Alt') return e.preventDefault();
-  if (KEYS[e.key] && !e.ctrlKey && !e.altKey && !e.shiftKey) { stop(); if (!e.repeat) { const at = helpAt(); closePop(); unhint(); KEYS[e.key](at); } return; } // 選んでいる項目は，一覧を閉じる前に見る
-  if (e.altKey && !e.ctrlKey) { const i = MENUS.findIndex(([, k]) => e.code === `Key${k}`); if (i >= 0) { stop(); openMenu(i); } return; }
-  if (e.ctrlKey && !e.altKey && !e.shiftKey) {
-    const id = Object.keys(LAYOUTS)[+(/^(?:Digit|Numpad)([1-4])$/.exec(e.code) || [])[1] - 1];
-    if (id) { stop(); closePop(); APP.act('layout', id); } else if (e.code === 'KeyL') { stop(); closePop(); APP.act('console'); } else if (e.code === 'Comma') { stop(); closePop(); APP.act('prefs'); }
+  // Spaceは，文字の入力中と，環境設定の窓の中では，キーとして使わない．ほかでは，いつも割り当てた働き（docs/UI.md）．ボタンはEnterで押す
+  const keys = chord(e), hit = PREFS.ITEMS.find((x) => x.group === 'key' && PREFS.get(x.id) === keys);
+  const free = keys === 'Space' && (typing(e.target) || APP.prefs.has(e.target));
+  if (hit && !free) {
+    stop();
+    if (e.repeat) return;
+    const at = helpAt(); // 選んでいる項目は，一覧を閉じる前に見る
+    if (keys !== 'Space') { closePop(); unhint(); }
+    KEYS[hit.id.slice(4)](at);
     return;
   }
+  if (BROWSER.test(keys) || (keys === 'Space' && !free)) return stop(); // Spaceは，外してあっても，ボタンを押さない
+  if (e.altKey && !e.ctrlKey) { const i = MENUS.findIndex(([, k]) => e.code === `Key${k}`); if (i >= 0) { stop(); openMenu(i); } return; }
   if (e.key === 'Escape') { if (tip.node && tip.node.isConnected) unhint(); else if (APP.prefs.close()) stop(); else if (maxed === 'manual') closeManual(); return; }
-  // Spaceは，文字の入力中と，環境設定の窓の中のほかは，いつも一時停止（docs/UI.md）．ボタンはEnterで押す
-  if (e.key === ' ' && !typing(e.target) && !APP.prefs.has(e.target)) { stop(); if (!e.repeat) press('pause'); }
 }
 let altOnly = false;
 function onKeyUp(e) {
