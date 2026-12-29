@@ -288,5 +288,6 @@ READMEに画像を足し，リリースの下書きを作るジョブを作っ�
 - `packaging/UM-center.ico`を，exe，窓，タスクバーのアイコンにした．exeのプロパティに会社名と著作権を，画面の「版の情報」に作者と著作権を入れた．決めたことは[DECISIONS.md](DECISIONS.md#2026-12-29-アイコンと作者)．
 - 確かめたこと：
   - Linux：`tools/check.py --final`が合格．Wineの中で，本物のPyInstallerでexeを組み立て，9枚の絵が元のファイルと同じことと，会社名と著作権を読んだ．絵を比べる道具は，同じ絵で差が0，違う絵で80以上だった．
-  - Windows：**まだ確かめていない．** GitHub Actionsが通ったら，ここに実行の番号を書く．
+  - GitHub Actions（Windows Server 2025）：`b727394`の実行52430701721で，4つの仕事が全部，1回で成功した．linux 10分49秒，windows 19分34秒，esp 1分37秒，package 9秒．exeの中の絵は，9枚とも元のファイルと同じ．Windowsが取り出した絵と，窓に付いた絵（32 pxと16 px）は，画素の差が0．会社名と著作権も，Windowsが読んだ字で合った．タスクバーそのものの絵は，自動では見ていない（`artifacts-windows`の`icon-画面.png`）．
+  - 1つ前の`7f177f6`は，試験の期待2か所が古いままpushしたもの．`b727394`で直した．
   - Windows 10/11のPC：確かめていない．
