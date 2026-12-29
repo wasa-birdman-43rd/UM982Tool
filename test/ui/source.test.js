@@ -456,6 +456,26 @@ test('記録を止め終わった直後に押した「記録」は，次の poll
   A.deepEqual((await did()).slice(3), ['record false']);
   await run('');
 });
+test('始める命令の返事より先に「記録中」が届いても，止めたあとの「保存」は1度だけで，最後のファイルの場所', async () => {
+  const run = async (path) => { await ev((path) => poll([ver('SIM-ESP32')], 50, { rec: { on: !!path, path, bytes: 1 } }), path); await pass(50); await settle(); };
+  await ev(() => { calls.length = 0; api.record = (on) => { calls.push('record ' + on); return new Promise((r) => { window.letGo = (path) => r({ ok: true, path, bytes: 1, error: '' }); }); }; });
+  await p.keyboard.press('F3');
+  await p.waitForFunction(() => calls.length);
+  await run('C:/log/k1.log');
+  await ev(() => letGo('C:/log/k1.log'));
+  await run('C:/log/k1.log');
+  await run('C:/log/k2.log'); // 90 MBを超えて分かれた
+  await p.keyboard.press('F3');
+  for (let i = 0; i < 10 && await ev(() => calls.length) < 2; i++) await run('C:/log/k2.log');
+  await ev(() => letGo('C:/log/k2.log'));
+  await settle();
+  await pass(7000); // 知らせが消えるまで
+  A.equal(await text('say'), '');
+  await run('');
+  await run('');
+  await pass(110);
+  A.deepEqual([await text('say'), (await recCell())[0].slice(0, 5)], ['', '記録終了 ']);
+});
 test('記録が終わったこと：次に記録を始めるまで，何をしても出し続ける．止めたときより前に聞いた結果で，戻らない', async () => {
   const on = (path, more = {}) => ev(([path, more]) => poll([ver('SIM-ESP32')], 50, { rec: { on: true, path, bytes: 1 }, ...more }), [path, more]);
   const start = async (path) => { await ev((path) => { api.record = async (on) => { calls.push('record ' + on); return { ok: true, path, bytes: 0, error: '' }; }; }, path); await p.keyboard.press('F3'); await settle(); await on(path); await pass(110); };

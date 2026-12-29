@@ -296,8 +296,8 @@ function sign(path) { if (path === logged) return; logged = path; bare = APP.tc;
 /* 記録の始まりと終わり．終わったことは，次に始めるまで，ステータスバーに出し続ける．byHandは，利用者が「記録停止」で止めたか．偽なら注意の色にする */
 let halting = false; // 「止める」をPythonに渡して，返事を待っている間
 let finished = []; // 最後に終わった記録のファイル
-let begun = null; // 始めたあと，まだ poll() で記録中と聞いていない記録．{path, at: 始めたときの polls}
-function startRec(path) { APP.recEnd = null; finished = []; begun = path ? { path, at: polls } : null; }
+let begun = null; // 始めたあと，まだ poll() で記録中と聞いていない記録．{path, at: 始めたときの polls}．返事より先に聞いていれば null
+function startRec(path) { APP.recEnd = null; finished = []; begun = path && !APP.rec.on ? { path, at: polls } : null; }
 function endRec(byHand, ...files) { finished.push(...files); APP.recEnd ||= { time: new Date().toTimeString().slice(0, 8), byHand }; }
 const receiving = () => APP.rx.last !== null && APP.t - APP.rx.last < UM.STALE;
 
