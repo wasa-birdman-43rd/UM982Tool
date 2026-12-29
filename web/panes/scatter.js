@@ -2,7 +2,7 @@
    目盛りの数字は円の上に書かない（点が隠れて，数字も読めなくなる）．円の間隔と，一番外の円の半径を，図の上の隅に出す */
 (function () {
 'use strict';
-const { el, text, num } = APP, { main: M, gray, ink } = PLOT.COLOR;
+const { el, text, num } = APP;
 /* 解の種類ごとの点の形．並びは凡例の順．四角は，縁がにじまないように画素に合わせる */
 const SHAPES = [
   [4, 'Fix', (g, x, y) => g.fillRect(Math.round(x) - 2, Math.round(y) - 2, 4, 4)],
@@ -26,13 +26,14 @@ function far(pts) { let m = 0; for (const p of pts) m = Math.max(m, Math.hypot(p
 function plot() {
   const area = PLOT.fit(canvas);
   if (!area) return;
+  const { main: M, gray, ink, ring, cross } = PLOT.COLOR;
   const { g, w, h } = area, R = Math.max(20, Math.min(w / 2 - 20, h / 2 - 16)), cx = Math.round(w / 2), cy = Math.round(h / 2);
   const { step, n, digits } = rings(now ? far(now.pts) : 1), k = R / (n * step);
   g.lineWidth = 1;
-  g.strokeStyle = '#bbb';
+  g.strokeStyle = ring;
   for (let i = 1; i <= n; i++) { g.beginPath(); g.arc(cx, cy, i * step * k, 0, 7); g.stroke(); }
-  PLOT.rule(g, cx - R, cy, cx + R, cy, '#ccc');
-  PLOT.rule(g, cx, cy - R, cx, cy + R, '#ccc');
+  PLOT.rule(g, cx - R, cy, cx + R, cy, cross);
+  PLOT.rule(g, cx, cy - R, cx, cy + R, cross);
   for (const [s, a, b] of [['N', 0, -1], ['E', 1, 0], ['S', 0, 1], ['W', -1, 0]]) PLOT.text(g, s, cx + a * (R + 9), cy + b * (R + 8) + 4, { align: 'center', color: gray, size: 11 });
   marks = [];
   if (now) {
@@ -69,7 +70,7 @@ APP.pane({
     APP.on('reset', () => { at = -Infinity; });
   },
   draw(rx) {
-    const time = performance.now(), b = box.getBoundingClientRect(), size = [b.left, b.top, b.width, b.height, devicePixelRatio].join(' '); // canvasの大きさは，描いたときに決めた値のままなので，入れ物で比べる
+    const time = performance.now(), b = APP.rect(box), size = [b.left, b.top, b.width, b.height, devicePixelRatio].join(' '); // canvasの大きさは，描いたときに決めた値のままなので，入れ物で比べる
     // 3600点の計算と描画は毎秒1回まで．大きさが変わったら，前の結果ですぐ描き直す
     if (rx !== seen || time - at >= 1000 || !rx.pos.length !== !now) { at = time; seen = rx; now = STATS.scatter(rx.pos); turn++; }
     if (drawn === `${size} ${turn}`) return;

@@ -81,10 +81,18 @@ const APP = {
   corrAt: CLOSED, view: null, diag: [], pick: 'UNIHEADINGA', manualAt: '', corrConfig: null, unsent: () => 0,
 };
 const DAY = 86400e3;
-APP.clock = (t) => UM.hms((((Date.now() - (APP.tc - t)) % DAY) + DAY) % DAY);
-APP.num = (v, digits) => (v == null ? '—' : v.toFixed(digits).replace(/^-(0\.?0*)$/, '$1')); // −0.00 は 0.00
-APP.deg = (v, digits) => { const s = APP.num(v, digits); return +s === 360 ? APP.num(0, digits) : s; };
+APP.clock = (t) => UNITS.hms((((Date.now() - (APP.tc - t)) % DAY) + DAY) % DAY);
+APP.num = (v, digits) => (v == null ? '—' : UNITS.plain(v.toFixed(digits)));
+APP.deg = (v, digits) => (v == null ? '—' : UNITS.plain(UNITS.turn(v, digits)));
 const $ = (id) => document.getElementById(id);
+/* 長さの読み替え．枠の中の長さ（CSSの px）で返す．画面を拡大しているときも，ここの2つと PLOT.fit だけで合わせる */
+APP.rect = (node) => { // nodeを渡さなければ，窓
+  const k = PLOT.scale;
+  if (!node) return new DOMRect(0, 0, innerWidth / k, innerHeight / k);
+  const r = node.getBoundingClientRect();
+  return k === 1 ? r : new DOMRect(r.x / k, r.y / k, r.width / k, r.height / k);
+};
+APP.at = (e) => ({ x: e.clientX / PLOT.scale, y: e.clientY / PLOT.scale }); // カーソルの場所
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /* ---- 小さな道具 ---- */
@@ -621,9 +629,9 @@ APP.popup = (items, at, { done, from = document.activeElement } = {}) => {
     return row;
   }));
   document.body.append(node);
-  const r = at instanceof Element ? at.getBoundingClientRect() : { left: at.x, bottom: at.y, top: at.y }, { width, height } = node.getBoundingClientRect();
-  node.style.left = `${Math.max(2, Math.min(r.left, innerWidth - width - 2))}px`;
-  node.style.top = `${r.bottom + height <= innerHeight - 2 ? r.bottom : Math.max(2, r.top - height)}px`;
+  const r = at instanceof Element ? APP.rect(at) : { left: at.x, bottom: at.y, top: at.y }, { width, height } = APP.rect(node), win = APP.rect();
+  node.style.left = `${Math.max(2, Math.min(r.left, win.width - width - 2))}px`;
+  node.style.top = `${r.bottom + height <= win.height - 2 ? r.bottom : Math.max(2, r.top - height)}px`;
   pop = { node, done, from, at };
   if (byKey) (node.querySelector('[aria-checked=true]') || node.querySelector('[role^=menuitem]')).focus();
   return node;
@@ -673,13 +681,13 @@ function leaveBar() { const f = barFrom; barFrom = null; if (f && f.isConnected 
 
 /* ---- ツールバー ---- */
 const ICONS = {
-  connect: '<path d="M2 8h3M11 8h3M5 5h6v6H5z"/>', record: '<circle cx="8" cy="8" r="4.5" fill="#c00000" stroke="none"/>', play: '<path d="M5 3l8 5-8 5z" fill="#222"/>',
-  pause: '<path d="M5 3v10M11 3v10" stroke-width="2.5"/>', step: '<path d="M3 3l6 5-6 5zM12 3v10" fill="#222"/>',
+  connect: '<path d="M2 8h3M11 8h3M5 5h6v6H5z"/>', record: '<circle cx="8" cy="8" r="4.5" stroke="none"/>', play: '<path d="M5 3l8 5-8 5z" class="solid"/>',
+  pause: '<path d="M5 3v10M11 3v10" stroke-width="2.5"/>', step: '<path d="M3 3l6 5-6 5zM12 3v10" class="solid"/>',
 };
 const tools = {};
 function icon(name, text) {
   const b = tools[name] = el('button', { class: 'ib', 'aria-label': text, 'data-help': `tool.${name}`, onclick: () => APP.act(name) });
-  b.innerHTML = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#222">${ICONS[name]}</svg>`; // 決まった絵だけ
+  b.innerHTML = `<svg width="16" height="16" viewBox="0 0 16 16">${ICONS[name]}</svg>`; // 決まった絵だけ
   return b;
 }
 const combo = (name, id, open) => (tools[name] = el('button', { class: 'cb', id, 'aria-haspopup': 'menu', 'data-help': `tool.${name}`, onclick: open }));
@@ -845,7 +853,7 @@ function startDrag(e, g) {
   e.preventDefault();
   g.setPointerCapture(e.pointerId);
   g.classList.add('on');
-  const { axis, c, i, k } = g.drag, at = axis === 'x' ? e.clientX : e.clientY;
+  const { axis, c, i, k } = g.drag, at = APP.at(e)[axis];
   const { view } = APP, wide = (n, w) => { view.cols[n] = w; view.thin[n] = w < needs(view, n); };
   // 動き出したら，今見えている大きさを覚えた値にする．枠のために広げている列は，元の幅を覚えたまま．thin は，両側の列にだけ付ける
   const hold = () => {
@@ -856,7 +864,7 @@ function startDrag(e, g) {
   const col = columns.find((q) => q.c === c), a = axis === 'x' ? columns[k].width : col.heights[i], b = axis === 'x' ? columns[k + 1].width : col.heights[i + 1];
   const left = axis === 'x' ? columns[k].c : null, right = axis === 'x' ? columns[k + 1].c : null, least = axis === 'x' ? NARROW : HARD;
   const move = (ev) => {
-    const d = Math.max(Math.min(0, least - a), Math.min(Math.max(0, b - least), (axis === 'x' ? ev.clientX : ev.clientY) - at));
+    const d = Math.max(Math.min(0, least - a), Math.min(Math.max(0, b - least), APP.at(ev)[axis] - at));
     if (!held && !d) return; // 押しただけ
     if (!held) { held = true; hold(); }
     if (axis === 'x') { wide(left, a + d); wide(right, b - d); } else { col.list[i][1] = a + d; col.list[i + 1][1] = b - d; }
@@ -873,7 +881,7 @@ function mount(p) {
   p.node = el('section', { class: 'p', id: `p-${p.id}`, 'aria-label': p.title },
     el('h2', { tabindex: 0, 'data-help': `${p.id}.pane`,
       ondblclick: (e) => { if (!e.target.closest('button')) APP.act('maximize', p.id); },
-      oncontextmenu: (e) => { e.preventDefault(); e.stopPropagation(); const byMouse = e.clientX || e.clientY; paneMenu(p.id, byMouse ? { x: e.clientX, y: e.clientY } : e.currentTarget); },
+      oncontextmenu: (e) => { e.preventDefault(); e.stopPropagation(); const byMouse = e.clientX || e.clientY; paneMenu(p.id, byMouse ? APP.at(e) : e.currentTarget); },
       onkeydown: (e) => { if (e.key === 'Enter' && e.target === e.currentTarget) APP.act('maximize', p.id); } }, el('span', null, p.title), head), body);
   p.node.addEventListener('pointerdown', () => { if (active !== p.id) { active = p.id; for (const q of panes.values()) if (q.node) flag(q.node, 'a', q.id === active); } }, true);
   $('w').append(p.node);
@@ -1039,7 +1047,7 @@ function helpNode(id) {
 function content() {
   const { at } = tip;
   if (!at.fn) return helpNode(at.help);
-  const r = at.el.getBoundingClientRect(), v = at.fn(tip.x - r.left, tip.y - r.top);
+  const r = APP.rect(at.el), v = at.fn(tip.x - r.left, tip.y - r.top);
   if (!v) return null;
   if (v.help) return helpNode(v.help);
   return [el('b', null, v.title), el('table', null, v.rows.map(([a, b]) => el('tr', null, el('td', null, a), el('td', null, b))))];
@@ -1051,15 +1059,15 @@ function hint() {
   if (!tip.node) tip.node = el('div', { id: 'tip', role: 'tooltip' });
   tip.node.replaceChildren(...kids.filter(Boolean));
   if (!tip.node.isConnected) document.body.append(tip.node);
-  const w = tip.node.offsetWidth, h = tip.node.offsetHeight, pointer = { left: tip.x - 6, right: tip.x + 14, top: tip.y - 6, bottom: tip.y + 20 };
-  const fits = ([a, b]) => a >= 2 && b >= 2 && a + w <= innerWidth - 2 && b + h <= innerHeight - 2;
+  const w = tip.node.offsetWidth, h = tip.node.offsetHeight, pointer = { left: tip.x - 6, right: tip.x + 14, top: tip.y - 6, bottom: tip.y + 20 }, win = APP.rect();
+  const fits = ([a, b]) => a >= 2 && b >= 2 && a + w <= win.width - 2 && b + h <= win.height - 2;
   const beside = (r, aside) => {
-    const x = Math.max(2, Math.min(r.left, innerWidth - w - 2)), y = Math.max(2, Math.min(r.top, innerHeight - h - 2));
+    const x = Math.max(2, Math.min(r.left, win.width - w - 2)), y = Math.max(2, Math.min(r.top, win.height - h - 2));
     const under = [x, r.bottom + 3], over = [x, r.top - h - 3], right = [r.right + 3, y], left = [r.left - w - 3, y];
     return (aside ? [right, left, under, over] : [under, over, right, left]).find(fits);
   };
   // 図の中はカーソルの隣．ほかは項目の隣で，周りに空きがないほど大きい項目では，これもカーソルの隣
-  const spot = (!tip.at.fn && beside(tip.at.el.getBoundingClientRect(), pop && pop.node.contains(tip.at.el))) || beside(pointer, true) || [2, 2];
+  const spot = (!tip.at.fn && beside(APP.rect(tip.at.el), pop && pop.node.contains(tip.at.el))) || beside(pointer, true) || [2, 2];
   tip.node.style.left = `${Math.round(spot[0])}px`;
   tip.node.style.top = `${Math.round(spot[1])}px`;
 }
@@ -1076,7 +1084,7 @@ function helpAt() {
   const a = tip.at && tip.at.el.getClientRects().length ? tip.at : find(focused()); // 配置を替えると，乗せていた項目が見えなくなることがある
   if (!a) return '';
   if (!a.fn) return a.help;
-  const r = a.el.getBoundingClientRect(), v = a.fn(tip.x - r.left, tip.y - r.top), section = a.el.closest('.p');
+  const r = APP.rect(a.el), v = a.fn(tip.x - r.left, tip.y - r.top), section = a.el.closest('.p');
   return (v && v.help) || (section ? `${section.id.slice(2)}.pane` : '');
 }
 /* キーで選んでいる要素．木では選んでいる行．番号のないもの（送って見る枠の中身など）は，その枠の見出し */
@@ -1089,14 +1097,13 @@ function focused() {
 APP.focusTip = () => {
   if (!byKey || asking) return;
   const node = focused(), at = find(node), section = at && at.fn && at.el.closest('.p'); // キーで移った図には，カーソルの場所の値ではなく，その枠のヘルプ
-  ({ left: tip.x, top: tip.y } = node.getBoundingClientRect()); // 前にカーソルがあった場所に出さない
+  ({ left: tip.x, top: tip.y } = APP.rect(node)); // 前にカーソルがあった場所に出さない
   arm(section ? { el: at.el, help: `${section.id.slice(2)}.pane` } : at);
 };
 function buildTips() {
   document.addEventListener('pointermove', (e) => {
     byKey = false;
-    tip.x = e.clientX;
-    tip.y = e.clientY;
+    ({ x: tip.x, y: tip.y } = APP.at(e));
     if (arm(asking ? null : find(e.target)) || !tip.at || !tip.at.fn) return;
     if (tip.open) hint(); else if (!tip.timer && !e.buttons) waitTip(); // 図は広いので，押して消えたあとも，中で動けばまた出す
   });
@@ -1182,6 +1189,7 @@ const ready = () => new Promise((done) => {
 });
 
 APP.boot = async ({ source, api } = {}) => {
+  PLOT.paint();
   APP.rx = new UM.Rx();
   APP.mon = new RTCM.Monitor();
   APP.t = APP.tc = lastPerf = performance.now();

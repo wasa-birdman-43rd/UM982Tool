@@ -1,7 +1,7 @@
 /* 時系列：段ごとに縦の目盛りを持ち，時間軸を共有する．縦線のところの値はヒントに出す */
 (function () {
 'use strict';
-const { el, text } = APP, { main: M, sub: S } = PLOT.COLOR;
+const { el, text } = APP;
 /* least は，縦の目盛りの最小の幅．細かいゆらぎを大きく見せないため．floor は，負にならない値の下の端 */
 const BANDS = {
   hdg: { title: '方位', unit: '°', digits: 1, least: 1, wrap: 360, spread: (v) => STATS.circSd(v) },
@@ -13,10 +13,10 @@ const BANDS = {
   sh: { title: '水平 σ', unit: 'm', digits: 3, least: 0.01, floor: 0 },
   q: { title: '解の種類', unit: '', digits: 0, names: [[0, 'なし'], [6, '推測'], [8, '模擬'], [7, '手入力'], [1, '単独'], [3, 'PPS'], [2, 'DGNSS'], [5, 'Float'], [4, 'Fix']], show: (v) => UM.QUAL[v] },
   age: { title: '補正の古さ', unit: 's', digits: 1, least: 1, floor: 0 },
-  cn: { title: '受信強度', unit: 'dB-Hz', digits: 0, least: 5, floor: 0, keys: [['cm', M, '主'], ['cs', S, '副']] },
+  cn: { title: '受信強度', unit: 'dB-Hz', digits: 0, least: 5, floor: 0, keys: [['cm', 'main', '主'], ['cs', 'sub', '副']] },
 };
 const SPANS = [[30, '30 s'], [60, '60 s'], [120, '2 min'], [300, '5 min'], [600, '10 min']];
-const keysOf = (id) => BANDS[id].keys || [[id, M, '']];
+const keysOf = (id) => BANDS[id].keys || [[id, 'main', '']];
 const show = (id, v) => (v == null ? '—' : BANDS[id].show ? BANDS[id].show(v) : `${(BANDS[id].wrap ? APP.deg : APP.num)(v, BANDS[id].digits)} ${BANDS[id].unit}`);
 let body, canvas, cursor, span, labels = [], shape = '', plot = null, seen = null, sigmaAt = -Infinity;
 
@@ -28,7 +28,7 @@ function toggle(id) {
 }
 function menu(e) {
   e.preventDefault();
-  const r = canvas.getBoundingClientRect(), at = e.type === 'contextmenu' ? { x: e.clientX, y: e.clientY } : { x: r.left + PLOT.LEFT, y: r.top }; // キーで開いたときは，図の左上
+  const r = APP.rect(canvas), at = e.type === 'contextmenu' ? APP.at(e) : { x: r.left + PLOT.LEFT, y: r.top }; // キーで開いたときは，図の左上
   APP.popup(Object.entries(BANDS).map(([id, b]) => ({ label: b.title, check: chosen().includes(id), help: `series.${id}`, run: () => toggle(id) })), at);
 }
 /* 段の高さで決まる，右の欄の形．題，値，σの3行．低ければ題と値の2行，もっと低ければ1行 */
@@ -81,7 +81,7 @@ APP.pane({
       const raw = PLOT.window(rx.series(key), t - ms, t);
       // 0°と360°をまたいでも線が続くように，段差のない列にして描く
       const flat = BANDS[id].wrap ? STATS.unwrap(raw.map((p) => p[1])) : null;
-      return { raw, color, points: flat ? raw.map((p, i) => [p[0], flat[i]]) : raw };
+      return { raw, color: PLOT.COLOR[color], points: flat ? raw.map((p, i) => [p[0], flat[i]]) : raw };
     }) }));
     plot = PLOT.bands(canvas, bands, { t, span: ms, right: height < SHORT ? 152 : 92 });
     if (!plot) return;

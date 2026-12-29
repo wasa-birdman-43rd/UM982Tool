@@ -1,7 +1,7 @@
 /* 衛星配置：上が北の上空の図．塗りは主副とも，白抜きは片方だけ */
 (function () {
 'use strict';
-const { el } = APP, { main: M, sub: S, gray } = PLOT.COLOR, NAME = Object.fromEntries(UM.SYS);
+const { el } = APP, NAME = Object.fromEntries(UM.SYS);
 let canvas, marks = [];
 const deg = (v) => (v == null ? '—' : `${v}°`), db = (o) => (o ? `${o.cn} dB-Hz` : '—');
 
@@ -20,16 +20,17 @@ APP.pane({
   draw(rx, t) {
     const area = PLOT.fit(canvas);
     if (!area) return;
+    const { main: M, sub: S, gray, off, ring, cross, pane } = PLOT.COLOR;
     const { g, w, h } = area, R = Math.max(20, Math.min(h, w) / 2 - 14), cx = w / 2, cy = h / 2;
     g.lineWidth = 1;
-    g.strokeStyle = '#bbb';
+    g.strokeStyle = ring;
     for (const k of [1, 2 / 3, 1 / 3]) { g.beginPath(); g.arc(cx, cy, R * k, 0, 7); g.stroke(); }
-    PLOT.rule(g, cx - R, cy, cx + R, cy, '#ccc');
-    PLOT.rule(g, cx, cy - R, cx, cy + R, '#ccc');
+    PLOT.rule(g, cx - R, cy, cx + R, cy, cross);
+    PLOT.rule(g, cx, cy - R, cx, cy + R, cross);
     const taken = []; // 字と印のある場所．番号を重ねない
     if (R > 50) for (const e of [30, 60]) {
       const y = cy - R * (1 - e / 90) + 11;
-      PLOT.text(g, String(e), cx + 2, y, { color: '#888', size: 10 });
+      PLOT.text(g, String(e), cx + 2, y, { color: off, size: 10 });
       taken.push([cx, y - 8, cx + 14, y]);
     }
     for (const [n, a, b] of [['N', 0, -1], ['E', 1, 0], ['S', 0, 1], ['W', -1, 0]]) {
@@ -48,7 +49,7 @@ APP.pane({
     g.lineWidth = g.px;
     const q = R < 60 ? 4 : 8, side = (v) => Math.round((v - (q + g.px) / 2) * g.dpr) / g.dpr + g.px / 2; // 図が小さいときは，印も小さくする．線は画素に合わせる
     for (const m of marks) {
-      g.fillStyle = m.a && m.b ? M : '#fff';
+      g.fillStyle = m.a && m.b ? M : pane;
       g.strokeStyle = m.a ? M : S;
       g.fillRect(side(m.x), side(m.y), q, q);
       g.strokeRect(side(m.x), side(m.y), q, q);

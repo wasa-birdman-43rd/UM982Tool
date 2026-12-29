@@ -3,6 +3,7 @@
 (function (root) {
 'use strict';
 
+const UNITS = typeof module !== 'undefined' ? require('./units.js') : root.UNITS;
 const STALE = 3000; // ms．これ以上更新がない値は古い
 const SAT_STALE = 4000; // ms．衛星だけ
 const MAXLINE = 16384; // 文字．これを超える行は読まない（観測値の行は数千文字になる）
@@ -300,13 +301,13 @@ function degrees(v, side, [form, max, plus, minus]) {
   return d > max ? null : side === minus && d ? -d : d;
 }
 const signal = (f) => (f.length % 4 === 0 ? f[f.length - 1] : ''); // GSVの信号ID．古い形の行にはない
-const COLUMNS = [ // CSVの列．[rowsの欄, 列名, 小数の桁]
-  ['utc', 'UTC'], ['q', '解（0なし 1単独 2DGNSS 4Fix 5Float）', 0], ['lat', '緯度 [°]', 9], ['lon', '経度 [°]', 9], ['alt', '標高 [m]', 4],
-  ['n', '使用衛星 [機]', 0], ['hdop', 'HDOP', 2], ['sn', '緯度σ [m]', 4], ['se', '経度σ [m]', 4], ['su', '標高σ [m]', 4],
-  ['v', '対地速度 [m/s]', 3], ['crs', '進路 [°]', 2], ['age', '補正の古さ [s]', 1],
-  ['hdg', '方位 [°]', 4], ['pitch', 'ピッチ [°]', 4], ['hs', '方位σ [°]', 4], ['ps', 'ピッチσ [°]', 4], ['len', '基線長 [m]', 4], ['type', '方位の解'],
+const COLUMNS = [ // CSVの列．[rowsの欄, 列名, 小数の桁, 単位を替えられるものの種類（units.js）]
+  ['utc', 'UTC', undefined, 'time'], ['q', '解（0なし 1単独 2DGNSS 4Fix 5Float）', 0], ['lat', '緯度 [°]', 9], ['lon', '経度 [°]', 9], ['alt', '標高 [m]', 4, 'height'],
+  ['n', '使用衛星 [機]', 0], ['hdop', 'HDOP', 2], ['sn', '緯度σ [m]', 4, 'length'], ['se', '経度σ [m]', 4, 'length'], ['su', '標高σ [m]', 4, 'height'],
+  ['v', '対地速度 [m/s]', 3, 'speed'], ['crs', '進路 [°]', 2, 'heading'], ['age', '補正の古さ [s]', 1],
+  ['hdg', '方位 [°]', 4, 'heading'], ['pitch', 'ピッチ [°]', 4], ['hs', '方位σ [°]', 4], ['ps', 'ピッチσ [°]', 4], ['len', '基線長 [m]', 4, 'length'], ['type', '方位の解'],
   ['cm', '主 平均受信強度 [dB-Hz]', 1], ['cs', '副 平均受信強度 [dB-Hz]', 1],
-  ['date', '日付（UTC）'],
+  ['date', '日付（UTC）', undefined, 'date'],
 ];
 const LIST_ROW = /^<?\s*([A-Z]\w+)\s+(COM\d)\s+([\d.]+|ON[A-Z]+)$/i, LIST_COUNT = /^<?\s*(\d{1,3})$/; // <とONCHANGEDは推測の形
 /* 命令LOGLISTの返事の1行目．今つないでいるポートが入る．検査の値がないので，形が全部そろったものだけを読む */
@@ -320,8 +321,8 @@ const newRow = (utc) => ({ utc, q: undefined, lat: undefined, lon: undefined, al
   v: undefined, crs: undefined, age: undefined, hdg: undefined, pitch: undefined, hs: undefined, ps: undefined, len: undefined, type: undefined, cm: undefined, cs: undefined, date: undefined });
 
 class Rx {
-  constructor({ maxRows = 72000 } = {}) {
-    this.maxRows = maxRows;
+  constructor({ maxRows = 72000, maxRaw = MAXRAW, maxPos = MAXPOS } = {}) {
+    Object.assign(this, { maxRows, maxRaw, maxPos });
     this._seq = 0;
     this.reset();
   }
@@ -337,12 +338,12 @@ class Rx {
     Object.assign(this, { lines: 0, bad: 0, bytes: 0, _pos: [], _series: {}, _win: new Uint8Array(WINDOW), _winBad: 0 });
   }
   /* 余分にたまった分は，読むときに捨てる */
-  get raw() { return keep(this._raw, MAXRAW); }
-  get pos() { return keep(this._pos, MAXPOS); }
+  get raw() { return keep(this._raw, this.maxRaw); }
+  get pos() { return keep(this._pos, this.maxPos); }
   get rows() { this._oldRows(); return this._rows; }
   note(kind, text, t) {
     this._raw.push({ seq: ++this._seq, kind, text, t });
-    if (this._raw.length > MAXRAW + SLACK) keep(this._raw, MAXRAW);
+    if (this._raw.length > this.maxRaw + SLACK) keep(this._raw, this.maxRaw);
   }
   feed(line, t) {
     const s = trim(line);
@@ -469,7 +470,7 @@ class Rx {
     this._add('age', t, age);
     if (lat !== null && lon !== null) {
       this._pos.push({ t, lat, lon, alt, q });
-      if (this._pos.length > MAXPOS + SLACK) keep(this._pos, MAXPOS);
+      if (this._pos.length > this.maxPos + SLACK) keep(this._pos, this.maxPos);
     }
     const r = this._row(utc, t);
     r.q = q; r.lat = lat; r.lon = lon; r.alt = alt; r.n = n; r.hdop = hdop; r.age = age;
@@ -612,17 +613,11 @@ function days(rows) {
   const a = spread(0, rows.length, 1), b = spread(rows.length - 1, -1, -1);
   return rows.map((_, i) => { const day = a[i] ?? b[i]; return day === null || day !== (b[i] ?? day) ? '' : new Date(day).toISOString().slice(0, 10); });
 }
-const cell = (v, digits) => {
-  const s = v == null ? '' : typeof v === 'number' && digits != null ? v.toFixed(digits) : String(v);
-  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-};
-const turn = (v, digits) => (+v.toFixed(digits) === 360 ? 0 : v).toFixed(digits); // 359.96°を360.0°と書かない
-const clock = (ms) => new Date(ms).toISOString().slice(11, 23);
-const hms = (ms) => (ms == null ? '—' : clock(Math.min(Math.round(ms / 100) * 100, DAY - 100)).slice(0, 10)); // 14:18:49.3．届くまでの数msの差で，0.1秒前にならないように丸める
+const { cell, turn, clock, hms } = UNITS;
 /* 先頭のBOMは，Excelで日本語が化けないようにするため */
 function csv(rows) {
   const lines = [COLUMNS.map(([, label]) => cell(label))], date = days(rows);
-  for (const [i, r] of rows.entries()) lines.push(COLUMNS.map(([key, , digits]) => (key === 'utc' ? clock(r.utc) : key === 'date' ? date[i] : (key === 'crs' || key === 'hdg') && r[key] != null ? turn(r[key], digits) : cell(r[key], digits))));
+  for (const [i, r] of rows.entries()) lines.push(COLUMNS.map(([key, , digits, kind]) => (kind === 'time' ? clock(r.utc) : kind === 'date' ? date[i] : kind === 'heading' && r[key] != null ? turn(r[key], digits) : cell(r[key], digits))));
   return '\ufeff' + lines.map((a) => a.join(',')).join('\r\n') + '\r\n';
 }
 

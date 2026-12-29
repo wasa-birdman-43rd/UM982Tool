@@ -1,5 +1,8 @@
 /* canvasに描く部品．枠だけが使う．
 
+   PLOT.paint()                         色と書体を style.css の変数から読む．起動のときと，配色か書体を替えたとき
+   PLOT.COLOR                           今の色．描くときに読む
+   PLOT.scale                           画面の拡大の比．等倍は1
    PLOT.fit(canvas)                     大きさと表示倍率を合わせて消す．{g,w,h} を返す．見えていなければ null．g.dpr は表示倍率，g.px は一番細い線の太さ
    PLOT.text(g, s, x, y, {align,color,size})
    PLOT.rule(g, x1, y1, x2, y2, color)  にじまない縦横の線
@@ -13,15 +16,21 @@
 (function (root) {
 'use strict';
 
-const COLOR = { main: '#0050b4', sub: '#d04000', grid: '#d9d9d9', line: '#a8a8a8', ink: '#000', gray: '#555', off: '#999' };
-const FONT = '"Yu Gothic UI","Meiryo UI","Noto Sans CJK JP",sans-serif';
+/* 色の名前と，style.css の変数．値は paint() が読む．入れ物は替えない．枠は，描くときに読む（写しておくと，配色を替えても残る） */
+const COLOR = {}, NAMES = { main: 'main', sub: 'slave', grid: 'grid', line: 'line', ink: 'ink', gray: 'sub', off: 'off', old: 'old', ring: 'ring', cross: 'cross', tick: 'tick', dial: 'dial', pane: 'pane' };
+let font = 'sans-serif';
+function paint() {
+  const css = root.getComputedStyle(root.document.documentElement), of = (name) => css.getPropertyValue(`--${name}`).trim();
+  for (const [key, name] of Object.entries(NAMES)) COLOR[key] = of(name);
+  font = of('ui');
+}
 
 function fit(canvas) {
-  const box = canvas.parentElement.getBoundingClientRect(), d = root.devicePixelRatio || 1, at = (v) => Math.floor(v * d + 0.05); // 0.05は計算の端数
+  const box = canvas.parentElement.getBoundingClientRect(), z = api.scale, d = (root.devicePixelRatio || 1) * z, at = (v) => Math.floor(v * d + 0.05); // 0.05は計算の端数
   // 図の端を画面の画素に合わせる．125%や150%で端が半端になると，ブラウザが引き伸ばして，線と字がにじむ
-  const left = at(box.left), top = at(box.top), W = at(box.right) - left, H = at(box.bottom) - top;
+  const left = at(box.left / z), top = at(box.top / z), W = at(box.right / z) - left, H = at(box.bottom / z) - top;
   if (W <= 0 || H <= 0) return null;
-  const w = W / d, h = H / d, css = [left / d - box.left, top / d - box.top, w, h].map((v, i) => `${['left', 'top', 'width', 'height'][i]}:${v + 0.008 / d}px`).join(';'); // 0.008は，ブラウザが1/64画素で切り捨てるぶん
+  const w = W / d, h = H / d, css = [left / d - box.left / z, top / d - box.top / z, w, h].map((v, i) => `${['left', 'top', 'width', 'height'][i]}:${v + 0.008 / d}px`).join(';'); // 0.008は，ブラウザが1/64画素で切り捨てるぶん
   if (canvas.place !== css) canvas.style.cssText = canvas.place = css;
   if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
   const g = canvas.getContext('2d');
@@ -32,7 +41,7 @@ function fit(canvas) {
   return { g, w, h };
 }
 function text(g, s, x, y, { align = 'left', color = COLOR.ink, size = 12 } = {}) {
-  g.font = `${size}px ${FONT}`;
+  g.font = `${size}px ${font}`;
   g.textAlign = align;
   g.fillStyle = color;
   g.fillText(s, x, y);
@@ -156,6 +165,6 @@ function bands(canvas, list, { t, span, right = 92 }) {
   return { x0, x1, top, height, bottom, at: (x) => t - ((x1 - x) / (x1 - x0)) * span };
 }
 
-const api = { COLOR, AXIS, LEFT, fit, text, rule, ticks, window: windowed, near, trace, bands };
+const api = { COLOR, paint, scale: 1, AXIS, LEFT, fit, text, rule, ticks, window: windowed, near, trace, bands };
 if (typeof module !== 'undefined') module.exports = api; else root.PLOT = api;
 })(this);

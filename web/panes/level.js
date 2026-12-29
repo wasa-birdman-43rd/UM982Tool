@@ -1,7 +1,7 @@
 /* 衛星レベル：主と副を並べた棒．番号の下に副の値 */
 (function () {
 'use strict';
-const { el, text } = APP, { main: M, sub: S, gray, line, off } = PLOT.COLOR;
+const { el, text } = APP;
 const NAME = Object.fromEntries(UM.SYS), MAX = 55;
 const db = (o) => (o && o.cn != null ? `${o.cn} dB-Hz` : '—'), deg = (v) => (v == null ? '—' : `${v}°`);
 let canvas, main, sub, bars = [];
@@ -22,11 +22,12 @@ APP.pane({
   draw(rx, t) {
     const A = new Map(rx.live('m', t)), B = new Map(rx.live('s', t));
     // 0機と，衛星の行が来ていないことを区別する
-    const heard = (re) => Object.keys(rx.msgs).some((k) => re.test(k) && t - rx.msgs[k].last < 4000);
+    const heard = (re) => Object.keys(rx.msgs).some((k) => re.test(k) && t - rx.msgs[k].last < UM.SAT_STALE);
     text(main, `主 ${A.size || heard(/GSV$/) ? A.size : '—'}`);
     text(sub, `副 ${B.size || heard(/GSVH$/) ? B.size : '—'}`);
     const area = PLOT.fit(canvas);
     if (!area) return;
+    const { main: M, sub: S, gray, old } = PLOT.COLOR;
     const { g, w, h } = area, x0 = 30, base = h - 34, y = (v) => base - (Math.min(v, MAX) / MAX) * (base - 20);
     const every = [10, 25, 50].find((s) => (s / MAX) * (base - 20) > 12) || 100; // 低い枠では，字が重ならないように間引く
     for (let v = 0; v <= 50; v += every) {
@@ -51,7 +52,7 @@ APP.pane({
       if (b) { g.fillStyle = S; g.fillRect(mid, y(b.cn), c, base - y(b.cn)); }
       if (i % skip === 0) {
         PLOT.text(g, key.slice(1), mid, base + 13, { align: 'center', size });
-        PLOT.text(g, b ? String(b.cn) : '—', mid, base + 27, { align: 'center', size, color: b ? S : off });
+        PLOT.text(g, b ? String(b.cn) : '—', mid, base + 27, { align: 'center', size, color: b ? S : old });
       }
       bars.push({ key, x, w: step, a, b });
       x += step;
