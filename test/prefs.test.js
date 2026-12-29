@@ -45,6 +45,11 @@ const INIT = {
   'key.logOpen': null, 'key.csv': null, 'key.configOpen': null, 'key.configSave': null, 'key.read': null, 'key.maximize': null, 'key.layoutReset': null, 'key.clear': null, 'key.step': null, 'key.corr': null,
   /* 試験 */
   'test.staticStop': 0, 'test.pointStop': 0,
+  /* 記録 */
+  'rec.folder': null, 'rec.name': 'um982_{date}_{time}', 'rec.split': 90, 'rec.splitTime': 0, 'rec.limit': 0, 'rec.free': 0, 'rec.awake': 'off',
+  'csv.cols': ['utc', 'q', 'lat', 'lon', 'alt', 'n', 'hdop', 'sn', 'se', 'su', 'v', 'crs', 'age', 'hdg', 'pitch', 'hs', 'ps', 'len', 'type', 'cm', 'cs', 'date'], 'csv.sep': 'comma',
+  /* 補正データ */
+  'corr.retryMin': 1, 'corr.retryMax': 15, 'corr.silence': 30, 'corr.answer': 10, 'corr.gga': 0, 'corr.old': 0,
 };
 test('初期値が，手で書いた表と，欠けも余りもなく同じ', () => A.deepEqual(Object.fromEntries(PREFS.ITEMS.map((x) => [x.id, x.init])), INIT));
 

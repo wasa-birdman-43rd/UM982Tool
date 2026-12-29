@@ -1427,5 +1427,96 @@ class File(Case):
         self.assertEqual(times, sorted(times))
 
 
+class PrefsTest(Case):
+    """環境設定の「補正データ」．値は Corr.configure() で渡す．相手は 127.0.0.1 の偽の配信局．"""
+
+    def test_retry(self):
+        """はじめの長さから2倍ずつ，最長まで．続けて失敗したときに，実際に待つ長さで見る．"""
+        corr, usual = self.corr, Corr.RETRY
+        del corr.RETRY  # 初期の並び
+        for values, want in (
+            ({}, usual),
+            ({'corr.retryMin': 5}, (5, 10, 15)),
+            ({'corr.retryMax': 60}, (1, 2, 4, 8, 16, 32, 60)),
+            ({'corr.retryMin': 7, 'corr.retryMax': 7}, (7,)),
+            ({'corr.retryMin': 60, 'corr.retryMax': 2}, (60,)),  # 合わない組でも，はじめより短くはしない
+            ({'corr.retryMin': 0, 'corr.retryMax': -1}, usual),
+            ({'corr.retryMin': 'x', 'corr.retryMax': None}, usual),
+            ({'corr.retryMin': float('nan'), 'corr.retryMax': float('inf')}, usual),
+        ):
+            corr.configure(values)
+            self.assertEqual(tuple(corr._waits()), want, values)
+
+        waits = {}  # 何回目の接続のあとか → 待つと頼んだ長さの合計
+
+        class Event(threading.Event):
+            def wait(self, timeout=None):
+                waits[len(script.requests)] = waits.get(len(script.requests), 0) + timeout
+                return super().wait(0.001)
+
+        patch = mock.patch.object(ntrip, 'threading', types.SimpleNamespace(**{**vars(threading), 'Event': Event}))
+        patch.start()
+        self.addCleanup(patch.stop)
+        script = self.script(lambda line, *_: None)  # 返事をせずに切る
+        corr.configure({'corr.retryMin': 3, 'corr.retryMax': 10})
+        self.start(self.config(script.port))
+        self.until(lambda _: len(script.requests) >= 6)
+        corr.close()
+        self.assertEqual([waits[count] for count in range(1, 6)], [3, 6, 10, 10, 10])
+
+    def test_shorter_while_waiting(self):
+        """長く待っている途中で短くしたら，すぐ効く．"""
+        self.corr.configure({'corr.retryMin': 60, 'corr.retryMax': 300})
+        script = self.script(lambda line, *_: None)
+        self.start(self.config(script.port))
+        self.until(lambda s: s['state'] == 'lost')
+        time.sleep(1.2)
+        self.assertEqual(len(script.requests), 1)
+        self.corr.configure({'corr.retryMin': 1, 'corr.retryMax': 1})
+        self.until(lambda _: len(script.requests) >= 2)
+
+    def silent_for(self, clock, seconds):
+        """試験の時計を進め，受ける側が，それを見終わるまで待つ．"""
+        clock.now += seconds
+        clock.settle()
+
+    def test_silence(self):
+        """つないだまま変えても効く．"""
+        clock = Clock(self)
+        self.corr.RETRY = (60,)  # 切れたのを見る前に，つなぎ直さない
+        self.corr.configure({'corr.silence': 90})
+        self.start(self.config(self.script(say(b'ICY 200 OK\r\n\r\n' + REF)).port))
+        self.until(lambda s: s['bytes'] == len(REF))
+        self.silent_for(clock, 80)  # 初期の30秒を過ぎても切らない
+        self.assertEqual(self.corr.poll()[0]['state'], 'open')
+        self.corr.configure({'corr.silence': 200})
+        self.silent_for(clock, 100)
+        self.assertEqual(self.corr.poll()[0]['state'], 'open')
+        self.corr.configure({'corr.silence': 100})
+        state, _ = self.until(lambda s: s['state'] == 'lost')
+        self.assertEqual(state['error'], 'TESTから100秒データなし．再接続待ち')
+
+    def test_answer(self):
+        clock = Clock(self)
+        self.corr.RETRY = (60,)
+        self.corr.configure({'corr.answer': 25})
+        script = self.script(stay)
+        self.start(self.config(script.port))
+        self.until(lambda _: script.requests)
+        self.silent_for(clock, 20)  # 初期の10秒を過ぎても待つ
+        self.assertEqual(self.corr.poll()[0]['state'], 'connecting')
+        clock.now += 6
+        self.until(lambda s: s['state'] == 'lost')
+
+    def test_strange_values(self):
+        """おかしな値では，初期の動き．"""
+        for value in (None, 'x', 0, -5, [], float('nan'), True, 10**400):
+            self.corr.configure({name: value for name in ('corr.retryMin', 'corr.retryMax', 'corr.silence', 'corr.answer')})
+            script = self.script(say(b'ICY 200 OK\r\n\r\n' + REF))
+            self.start(self.config(script.port))
+            self.until(lambda s: s['state'] == 'open' and s['bytes'] == len(REF))
+            self.corr.close()
+
+
 if __name__ == '__main__':
     unittest.main()

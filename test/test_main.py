@@ -613,6 +613,38 @@ class DialogTest(MainCase):
             (open_, str(other), False, '', ('RTCM (*.rtcm;*.rtcm3;*.bin;*.dat)', every)),
         ])  # fmt: skip
 
+    def test_folder(self):
+        """記録の保存先を選ぶ窓．選んだ保存先は，次に開く窓の，はじめの場所にもなる．"""
+        chosen, other = self.folder / '記録', self.folder / '別'
+        chosen.mkdir()
+        other.mkdir()
+
+        def work(window):
+            api = window._js_api
+            gui.results = [api.prefs({'rec.folder': str(chosen)}), api.open_file('folder')]
+            gui.picked = (str(other),)
+            gui.results.append(api.open_file('folder'))
+            api.open_file('folder')
+
+        gui = Gui(work)
+        self.run_main(gui)
+        cancel = {'ok': False, 'path': '', 'text': '', 'error': ''}
+        self.assertEqual(gui.results, [{'ok': True, 'error': ''}, cancel, {**cancel, 'ok': True, 'path': str(other)}])
+        folder = webview.FileDialog.FOLDER
+        self.assertEqual([(kind, start) for kind, start, *_ in gui.dialogs], [(folder, str(chosen)), (folder, str(chosen)), (folder, str(other))])
+
+
+class HelpTest(MainCase):
+    def test_browser_and_versions(self):
+        """ページは，PCのふだんのブラウザで開く．版には，利用者名とPCの名前を入れない．"""
+        ops, opened = main.WindowOps(None), self.patch(main.webbrowser, 'open', return_value=True)  # 外へはつながない
+        self.assertTrue(ops.browse('https://example.invalid/'))
+        opened.assert_called_once_with('https://example.invalid/')
+        self.patch(sys, 'platform', 'win32')
+        for build, name in ((26100, 'Windows 11（10.0.26100）'), (19045, 'Windows 10（10.0.19045）')):
+            self.patch(sys, 'getwindowsversion', return_value=types.SimpleNamespace(major=10, minor=0, build=build), create=True)
+            self.assertEqual(ops.machine(), {'os': name, 'webview2': '1.0'})
+
 
 class FlashTest(MainCase):
     def test_flash(self):

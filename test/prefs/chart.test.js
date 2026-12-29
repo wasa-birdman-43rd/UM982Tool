@@ -254,7 +254,8 @@ test('ヘルプの文は，今の設定に合う．埋まらない印も残さ�
   A.equal(await say('scatter.lat'), '点を平均した緯度．');
   A.match(await say('static.start'), /1\.5分で，自動で止まる．$/);
   A.match(await say('twopoint.startA'), /60 sで，自動で止まる．$/);
-  A.deepEqual(await ui.ev(() => Object.entries(HELP).filter(([, h]) => /[{}]|undefined|null|．．/.test([h.what, h.guide, h.change].filter((x) => x !== undefined).join('\n'))).map(([k]) => k)), []);
+  // 「ファイル名の形」の {date} {time} {port} だけは，利用者が書く字
+  A.deepEqual(await ui.ev(() => Object.entries(HELP).filter(([k, h]) => /[{}]|undefined|null|．．/.test([h.what, h.guide, h.change].filter((x) => x !== undefined).join('\n').replace(k === 'prefs.rec.name' ? /\{(?:date|time|port)\}/g : '', ''))).map(([k]) => k)), []);
 });
 
 test('ログの再生：×10でも，記録の中の時間で止まる', async () => {

@@ -7,7 +7,7 @@
      受信元     connect port({device,name,id}) baud(値) base(m) pause play step speed(倍) seek(0〜1) scene(状態)
      基板       basic read store reset factory
      補正，解析 corr corrList corrSetup clear
-     ヘルプ     manual(番号) hints about console
+     ヘルプ     manual(番号) hints home bug copyInfo about console
 
    枠を作るときに使うもの（担当Eの中だけ）
      APP.pane の mount(el, head)  headは見出しの右側
@@ -33,7 +33,7 @@
      APP.order(題, 命令)  APP.run で送り，結果をステータスバーに出す
      APP.num(値, 小数の桁)  nullなら —
      APP.limit(項目, 範囲)  入れた値が範囲外だと知らせる．範囲が空なら，その知らせを消す
-     APP.recEnd        最後の記録の終わり．{time:'時:分:秒' PCの時刻, byHand 利用者が止めたか}．記録中と，まだ記録していないときは null
+     APP.recEnd        最後の記録の終わり．{time:'時:分:秒' PCの時刻, byHand 利用者が止めたか, auto 環境設定の時間で止めた}．記録中と，まだ記録していないときは null
      APP.unsay(頭)     その字で始まる知らせが出ていれば，消す
      APP.clock(t)      補正データの時計の t を，PCの時計の時刻（UTC）の文字にする
      APP.rich(文)      バッククォートの中を等幅にした要素の並び
@@ -426,8 +426,9 @@ function sign(path) { if (path === logged) return; logged = path; bare = APP.tc;
 let halting = false; // 「止める」をPythonに渡して，返事を待っている間
 let finished = []; // 最後に終わった記録のファイル
 let begun = null; // 始めたあと，まだ poll() で記録中と聞いていない記録．{path, at: 始めたときの polls}．返事より先に聞いていれば null
-function startRec(path) { APP.recEnd = null; finished = []; begun = path && !APP.rec.on ? { path, at: polls } : null; }
-function endRec(byHand, ...files) { finished.push(...files); APP.recEnd ||= { time: new Date().toTimeString().slice(0, 8), byHand }; }
+function startRec(path) { most = PREFS.get('rec.limit'); stopAt = most ? performance.now() + most * 60000 : null; APP.recEnd = null; finished = []; begun = path && !APP.rec.on ? { path, at: polls } : null; }
+function endRec(byHand, ...files) { finished.push(...files); stopAt = null; APP.recEnd ||= { time: new Date().toTimeString().slice(0, 8), byHand: byHand && !timeUp, ...(byHand && timeUp && { auto: true }) }; }
+let stopAt = null, most = 0, timeUp = false; // 自動で止める時刻，始めたときの環境設定の長さ[分]，自動で止めている間
 const receiving = () => APP.rx.last !== null && APP.t - APP.rx.last < UM.STALE;
 
 function receive(lines, t) {
@@ -461,7 +462,7 @@ function onStatus(p) {
     }
     if (rec.on && !APP.rec.on) startRec();
     APP.rec = rec;
-    if (rec.on) sign(rec.path); // 90 MBを超えて分かれた
+    if (rec.on) sign(rec.path); // 次のファイルに分かれた
   }
   if (p.corr && !corrBusy) { // 頼んでいる間に届くのは，頼む前の状態．前の失敗を，また出さない
     const { state: before, error: had } = APP.corr, kept = p.corr.state === 'closed' && !p.corr.error ? APP.corr.error : p.corr.error;
@@ -657,7 +658,7 @@ const ACTS = {
     const r = await call('record', on);
     halting = false;
     if (!on) { stopping = false; if (r.ok) { endRec(!!r.path, APP.rec.path, r.path); APP.rec = NOREC; } } // 次の poll() を待たない．待つ間に押した「記録」が，また「止める」になる．pathが空なら，止める前に終わっていた
-    if (!r.ok) APP.say(r.error); else if (on) { startRec(r.path); sign(r.path); } else if (r.path) APP.say(`保存　${r.path}`);
+    if (!r.ok) APP.say(r.error); else if (on) { startRec(r.path); sign(r.path); if (r.error) APP.say(r.error); } else if (r.path) APP.say(timeUp ? `記録　自動停止　${most} 分　保存　${r.path}` : `保存　${r.path}`); // 始めたときの error は，保存先が使えず，ほかの場所に書いている知らせ
   } },
   csv: { label: 'CSVで書き出す', can: () => isLog() || APP.rx.rows.length > 0, run: async () => {
     const name = isLog() && APP.src.name, sim = isFake(fakeText()), rows = name ? await APP.src.rows() : APP.rx.rows;
@@ -719,12 +720,42 @@ const ACTS = {
 
   manual: { label: '使い方', can: () => has('manual'), run: (at) => { APP.manualAt = at || ''; if (maxed !== 'manual') peek = { back: maxed }; maxed = 'manual'; place(); } },
   hints: { label: 'ヒントを出す', check: () => settings.hints, run: () => PREFS.set('look.hints', !settings.hints) },
+  home: { label: '配布ページ', run: () => browse('home') },
+  bug: { label: '不具合の報告', run: () => browse('report') },
+  copyInfo: { label: '報告用の情報をコピー', run: async () => APP.say((await copyText(await report())) ? '報告用の情報　コピー済み' : 'コピーできません') },
   about: { label: '版の情報', run: async () => { const r = APP.api ? await call('info') : {}; await dialog('版の情報', `UM-center　${r.version || '—'}\n作者　WASA 43代 鳥人間電装班\n© 2026 WASA 43代 鳥人間電装班\nWASA電装班の自作ソフト．u-blox，Unicoreとは関係ありません`, ['閉じる']); } },
   console: { can: () => has('console'), run: () => { show('console'); requestAnimationFrame(() => { const i = document.querySelector('#cmd input'); if (i) i.focus(); }); } },
 };
 const label = (a) => (typeof a.label === 'function' ? a.label() : a.label);
 APP.can = (name, ...args) => { const a = ACTS[name]; return !!a && (!a.can || !!a.can(...args)); };
 APP.act = (name, ...args) => (APP.can(name, ...args) ? ACTS[name].run(...args) : undefined);
+/* 決まったページを，ふだんのブラウザで開く．Pythonには名前だけを渡す（api.py の PAGES）．外へ出るのは，利用者がメニューで選んだときだけ */
+const PAGES = { home: 'https://github.com/wasa-birdman-43rd/UM982Tool', report: 'https://github.com/wasa-birdman-43rd/UM982Tool/issues/new?template=bug_report.md' };
+async function browse(name) {
+  if (!APP.api) { root.open(PAGES[name], '_blank', 'noopener'); return; }
+  const r = await call('browse', name);
+  if (!r.ok) APP.say(r.error);
+}
+/* 報告に貼る文．落とすものは report.js にまとめてある */
+async function report() {
+  const [info, pc] = APP.api ? await Promise.all([call('info'), call('machine')]) : [{}, { os: 'ブラウザ' }], { rx, link, corr } = APP, own = settings.corr || {}, file = (s) => String(s || '').split(/[\\/]/).pop();
+  const now = new Date().toTimeString().slice(0, 8), errors = [link.error, corr.error].filter((s) => s && !heard.some((x) => x.text.includes(s))).map((text) => ({ time: now, text }));
+  return REPORT.text({ version: info.version, os: pc.os, webview2: pc.webview2, board: [rx.ver && rx.ver.model, rx.ver && rx.ver.fw].filter(Boolean).join(' '),
+    from: { 偽データ: '偽データ（デモ）', 擬似UM982: '偽データ（擬似UM982）', '再生　擬似UM982': '偽データ（擬似UM982のログの再生）', 再生: 'ログの再生' }[fakeText()] || (link.kind === 'serial' ? '基板' : '—'),
+    diag: judge(rx, APP.t, link, corr), said: [...heard, ...errors].slice(-5),
+    known: [...REPORT.mine(), own.host, own.mount, own.user, own.path, ...Object.entries(APP.corrConfig || {}).filter(([k]) => ['host', 'mount', 'user', 'password', 'path'].includes(k)).map(([, v]) => v), corr.name, file(own.path), link.kind === 'log' && link.name, APP.rec.path, file(APP.rec.path)] });
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* 使えない窓では，下の古いやり方で */ }
+  const box = el('textarea', { style: 'position:fixed;left:-999px' }), back = document.activeElement;
+  box.value = text;
+  document.body.append(box);
+  box.select();
+  const ok = document.execCommand('copy');
+  box.remove();
+  if (back) back.focus();
+  return ok;
+}
 function resume() { if (APP.src.state.ended) rewind(0); APP.src.resume(); }
 /* ログの位置を移す．移した先の最初の行を待つ間は，つないだ直後と同じ扱い */
 function rewind(at) { wipe(at); first = true; APP.link.since = APP.t; APP.src.seek(at); settle(); }
@@ -756,7 +787,7 @@ const MENUS = [
   ['補正データ', 'C', 'corr', () => [item('corr', undefined, null, 'menu.corrOpen'), item('corrList'), item('corrSetup')]],
   ['解析', 'A', 'analysis', () => [item('show', 'static', '静止試験', 'menu.static'), item('show', 'twopoint', '2点の差', 'menu.twopoint'), item('clear')]],
   ['ウィンドウ', 'W', 'window', () => [...panes.values()].filter((p) => p.id !== 'manual').map((p) => item('pane', p.id, p.title, 'menu.pane'))],
-  ['ヘルプ', 'H', 'help', () => [item('manual'), item('hints'), item('about')]],
+  ['ヘルプ', 'H', 'help', () => [item('manual'), item('hints'), null, item('home'), item('bug'), item('copyInfo'), null, item('about')]],
 ];
 
 /* ---- 下に開く一覧 ---- */
@@ -1128,7 +1159,8 @@ APP.titles = () => [...panes.values()].map((p) => [p.id, p.title]);
 /* ---- ステータスバー ---- */
 const cells = {};
 let said = '', saidAt = 0, saidLink = false;
-APP.say = (text, link = false) => { said = String(text || ''); saidAt = performance.now(); saidLink = link; }; // linkは，つながったら消す知らせ
+const heard = []; // 直近の知らせ．報告に使う．うまくいったことの知らせは入れない
+APP.say = (text, link = false) => { said = String(text || ''); saidAt = performance.now(); saidLink = link; if (said && !/^保存　|　(?:OK|送信中|コピー済み)$/.test(said) && heard.at(-1)?.text !== said) { heard.push({ time: new Date().toTimeString().slice(0, 8), text: said }); if (heard.length > 5) heard.shift(); } }; // linkは，つながったら消す知らせ
 APP.limit = (name, range) => { const head = `${name}　範囲外`; if (range) APP.say(`${head}　${range}`); else unsay(head); };
 const unsay = APP.unsay = (head) => { if (said.startsWith(head)) APP.say(''); }; // もう違う知らせを，時間を待たずに消す
 function buildStatus() {
@@ -1187,7 +1219,8 @@ function drawStatus() {
   set('hdg', `方位 ${seen(now.rx.hdg, (h) => (h.ok ? `${UNITS.heading(h.hdg)}${UNITS.unit('heading')}` : null))}`);
   set('clock', `${UNITS.name('time')} ${seen(now.rx.gga, (g) => UNITS.shift(g.utc)).slice(0, 8)}`);
   const { rec, recEnd: over } = APP;
-  set('rec', rec.on ? `記録 ${size(rec.bytes)}` : over ? `記録終了 ${over.time}` : '', !rec.on && over && !over.byHand ? 'x' : '');
+  const few = rec.on && rec.free != null && rec.free < PREFS.get('rec.free') * 1e6; // 空き容量の警告．0なら，いつも偽
+  set('rec', rec.on ? `記録 ${size(rec.bytes)}${few ? `　空き ${size(rec.free)}` : ''}` : over ? `${over.auto ? '自動停止' : '記録終了'} ${over.time}` : '', few || (!rec.on && over && !over.byHand) ? 'x' : '');
   if (said && performance.now() - saidAt > PREFS.get('look.say') * 1000) said = '';
   set('say', said);
   if (APP.src && APP.src.kind === 'log') logSim = APP.src.sim; else if (link.kind !== 'log') logSim = false;
@@ -1372,6 +1405,12 @@ function onKeyUp(e) {
 }
 
 /* ---- 時計と描画 ---- */
+/* 決めた時間がたったので，記録を止める．最小化していても，表示の一時停止中でも */
+async function autoStop(now) {
+  stopAt = now + 10000; // 止められなかったら，10秒あとに，もう一度
+  timeUp = true;
+  try { await APP.act('record'); } finally { timeUp = false; }
+}
 let dirty = false;
 APP.redraw = () => { dirty = true; };
 function frame() {
@@ -1382,6 +1421,7 @@ function frame() {
   if (!APP.src || APP.link.state === 'opening') APP.t += passed;
   if (!APP.poller) APP.tc = APP.t;
   if (canSend() && (!APP.rx.ver || (APP.rec.on && bare !== null)) && (receiving() || expecting === APP.link.opens) && asked < 10 && now - askedAt >= 3000) { asked++; hello(); }
+  if (stopAt !== null && APP.rec.on && now >= stopAt && APP.can('record')) autoStop(now);
   alarm(now);
   if (document.hidden) return;
   drawTools();

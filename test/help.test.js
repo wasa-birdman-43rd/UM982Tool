@@ -85,7 +85,7 @@ test('画面を動かして番号を集める：付ける範囲の全部に番�
   A.deepEqual(await count('#tb > span'), ['tool.layout', 'tool.base', 'tool.base'], '字は，隣の欄と同じ番号'); // 「配置」「基線長」「cm」
   own(await count('#sb > span'), 9, 'ステータスバー');
   own(await count('#menu > *'), 7, 'メニューの見出し');
-  const rows = { file: 7, view: 6, device: 6, corr: 3, analysis: 3, window: 15, help: 3 };
+  const rows = { file: 7, view: 6, device: 6, corr: 3, analysis: 3, window: 15, help: 6 };
   for (const [i, [id, n]] of Object.entries(rows).entries()) { await p.locator('#menu span').nth(i).click(); all(await menu(), n, `メニュー ${id}`); }
   for (const id of LAYOUTS) { await ev((l) => APP.act('layout', l), id); await drawn(); await ev(() => grab()); }
   for (const id of PANES) {

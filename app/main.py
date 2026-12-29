@@ -22,6 +22,7 @@ import tempfile
 import threading
 import time
 import traceback
+import webbrowser
 from pathlib import Path
 
 if __package__ in (None, ''):  # python app/main.py と直接起動したとき
@@ -31,7 +32,7 @@ from app import __version__
 from app.api import Api
 from app.link import Link
 from app.ntrip import Corr
-from app.store import Store, documents_folder, log_folder
+from app.store import Store, chosen_folder, documents_folder, log_folder
 
 TITLE = 'UM-center'
 SIZE = (1440, 860)
@@ -261,29 +262,43 @@ class WindowOps:
     def __init__(self, dialogs, link=None):
         self.window = None
         self._link = link
-        self._ask = 'off'  # 環境設定の「終了の確認」
         self._asking = False
         self._dialogs = dialogs  # webview.FileDialog
         self._last = None  # 前に選んだフォルダ
+        self._values = {}  # 環境設定の，初期値と違う値 {番号: 値}
+
+    def configure(self, values):
+        """環境設定の値の全部．入っていないものは初期値．"""
+        self._values = dict(values)
 
     def save(self, name):
         types = SAVE_TYPES.get(Path(name).suffix.lower(), (EVERY,))
         return self._pick(self._dialogs.SAVE, save_filename=name, file_types=types)
 
     def open(self, kind):
+        if kind == 'folder':
+            return self._pick(self._dialogs.FOLDER)
         return self._pick(self._dialogs.OPEN, file_types=OPEN_TYPES[kind])
+
+    def browse(self, url):
+        """ふだんのブラウザで開く．開けたら真．"""
+        return webbrowser.open(url)
+
+    def machine(self):
+        """WindowsとWebView2の版．利用者名やPCの名前は入れない．"""
+        if sys.platform != 'win32':
+            return {'os': platform.system(), 'webview2': ''}
+        v = sys.getwindowsversion()
+        return {'os': f'Windows {11 if v.build >= 22000 else v.major}（{v.major}.{v.minor}.{v.build}）', 'webview2': webview2_version() or ''}
 
     def quit(self):
         self.window.destroy()
 
-    def configure(self, values):
-        """環境設定の値の全部．入っていないものは初期値．"""
-        self._ask = values.get('quit.ask', 'off')
-
     def _question(self):
         """閉じる前に出す確認の文．聞かなくてよければ ''．"""
-        now = self._link.status() if self._ask in ('rec', 'open') else {'state': 'closed', 'path': ''}
-        linked = self._ask == 'open' and now['state'] != 'closed'
+        ask = self._values.get('quit.ask')
+        now = self._link.status() if ask in ('rec', 'open') else {'state': 'closed', 'path': ''}
+        linked = ask == 'open' and now['state'] != 'closed'
         lines = [
             now['path'] and f'記録中　{Path(now["path"]).name}',
             linked and f'接続中　{now["port"]}',
@@ -333,13 +348,13 @@ class WindowOps:
 
     def _pick(self, dialog, **options):
         """選んだファイルの場所．やめたら ''．最初に見せるのは，前に選んだフォルダか，記録のフォルダ．"""
-        folders = [self._last, log_folder(), documents_folder(), Path.home()]
+        folders = [self._last, chosen_folder(self._values), log_folder(), documents_folder(), Path.home()]
         start = next((str(folder) for folder in folders if folder and folder.is_dir()), '')
         picked = self.window.create_file_dialog(dialog, directory=start, **options)
         if not picked:
             return ''
         path = picked if isinstance(picked, str) else picked[0]
-        self._last = Path(path).parent
+        self._last = Path(path) if dialog == self._dialogs.FOLDER else Path(path).parent
         return path
 
 

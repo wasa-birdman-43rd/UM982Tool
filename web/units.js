@@ -93,12 +93,13 @@ function value(kind, v, digits) {
   if (kind === 'speed') return perSecond(v, digits);
   return kind === 'heading' ? heading(v, digits) : v.toFixed(digits);
 }
+const separator = () => ({ comma: ',', tab: '\t', semi: ';' })[PREFS.get('csv.sep')];
 /* CSVの1つの欄．sepは区切り */
 const cell = (v, digits, sep = ',') => {
   const s = v == null ? '' : typeof v === 'number' && digits != null ? v.toFixed(digits) : String(v);
   return /["\r\n]/.test(s) || s.includes(sep) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 
-const api = { length, speed, height, heading, lat: latlon, lon: latlon, pitch, sigma, cn, signed, heightKey, time, shift, date, unit, name, column, fixed, forCsv, turn, plain, clock, hms, cell, value };
+const api = { length, speed, height, heading, lat: latlon, lon: latlon, pitch, sigma, cn, signed, heightKey, time, shift, date, unit, name, column, fixed, forCsv, turn, plain, clock, hms, cell, value, separator };
 if (typeof module !== 'undefined') module.exports = api; else root.UNITS = api;
 })(this);

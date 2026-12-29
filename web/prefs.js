@@ -228,7 +228,32 @@ const diag = [
 const diagRules = [];
 
 /* ==== 記録 ==== */
-const rec = [];
+/* CSVの列．[rowsの欄, 名前]．並びは core.js の COLUMNS と同じ（test/prefs/rec.test.js が見る） */
+const CSV = [['utc', '時刻'], ['q', '解'], ['lat', '緯度'], ['lon', '経度'], ['alt', '高さ'], ['n', '使用衛星'], ['hdop', 'HDOP'], ['sn', '緯度σ'], ['se', '経度σ'], ['su', '高さσ'], ['v', '対地速度'], ['crs', '進路'], ['age', '補正の古さ'],
+  ['hdg', '方位'], ['pitch', 'ピッチ'], ['hs', '方位σ'], ['ps', 'ピッチσ'], ['len', '基線長'], ['type', '方位の解'], ['cm', '主 平均受信強度'], ['cs', '副 平均受信強度'], ['date', '日付']];
+const app = { py: true, needs: 'app' }; // Pythonの側で使う
+/* ファイル名の形．Windowsで使えない文字，知らない {…}，端の空白と点，CONやCOM1などの予約された名前を断る */
+const LOG_NAME = String.raw`(?![ .])(?!(?:[Cc][Oo][Nn]|[Pp][Rr][Nn]|[Aa][Uu][Xx]|[Nn][Uu][Ll]|[Cc][Oo][Nn](?:[Ii][Nn]|[Oo][Uu][Tt])\$|(?:[Cc][Oo][Mm]|[Ll][Pp][Tt])[0-9¹²³]|\{port\})\s*\.)(?:\{(?:date|time|port)\}|[^\\\/:*?"<>|\{\}])+(?<![ .])`;
+const rec = [
+  { id: 'rec.folder', group: 'rec', part: 'ファイル', name: '保存先', type: 'path', init: null, empty: 'ドキュメント\\UM-center', local: true, when: '次の記録', ...app,
+    help: { what: '記録のファイルを置くフォルダ．使えないときは，はじめの場所に書いて知らせる．このPCだけの設定で，環境設定のファイルには入らない．' } },
+  { id: 'rec.name', group: 'rec', part: 'ファイル', name: 'ファイル名の形', type: 'text', init: 'um982_{date}_{time}', max: 60, pattern: LOG_NAME, shape: '使えない名前か文字', tokens: ['{date}', '{time}'], when: '次のファイル', ...app,
+    help: { what: '`{date}`は年月日，`{time}`は時分秒，`{port}`はポート名に替わる．日付と時刻は，前の記録に上書きしないために要る．後ろに`.log`が付く．' } },
+  { id: 'rec.split', group: 'rec', part: 'ファイル', name: '分ける大きさ', type: 'number', init: 90, min: 1, max: 90, step: 1, unit: 'MB', ...app,
+    help: { what: '記録がこの大きさを超えたら，次の行から新しいファイルに分ける．このソフトで開けるのは100 MBまでなので，90より大きくはできない．' } },
+  { id: 'rec.splitTime', group: 'rec', part: 'ファイル', name: '分ける時間', type: 'number', init: 0, min: 0, max: 720, step: 1, unit: '分', ...app,
+    help: { what: '1つのファイルに書き始めてからこの時間がたったら，次の行から新しいファイルに分ける．0は，時間では分けない．' } },
+  { id: 'rec.limit', group: 'rec', part: '記録中', name: '自動で止める時間', type: 'number', init: 0, min: 0, max: 1440, step: 1, unit: '分', when: '次の記録', needs: 'app',
+    help: { what: '記録を始めてからこの時間がたったら，止める．止めたあとは，ステータスバーに黄色で「自動停止」と時刻が出る．0は，止めない．' } },
+  { id: 'rec.free', group: 'rec', part: '記録中', name: '空き容量の警告', type: 'number', init: 0, min: 0, max: 100000, step: 100, unit: 'MB', ...app,
+    help: { what: '記録中に，保存先の空きがこれより少なくなったら，ステータスバーの「記録」を黄色にして，空きの大きさを出す．0は，見ない．' } },
+  { id: 'rec.awake', group: 'rec', part: '記録中', name: 'スリープの防止', type: 'choice', init: 'off', choices: [['off', 'なし'], ['rec', '記録中'], ['link', '接続中']], ...app,
+    help: { what: '選んだ間，PCが自動でスリープするのを防ぐ．画面が消えるのは防がない．ふたを閉じたときと，電源ボタンを押したときは，防げない．', change: '電池の減りが早くなる' } },
+  { id: 'csv.cols', group: 'rec', part: 'CSV', name: '時刻ごとのCSVの列', type: 'order', init: CSV.map(([k]) => k), choices: CSV, must: ['utc'], when: '次の書き出し',
+    help: { what: '「ファイル」メニューの「CSVで書き出す」で出す列と，その順．時刻は外せない．静止試験と2点の差のCSVは変わらない．' } },
+  { id: 'csv.sep', group: 'rec', part: 'CSV', name: 'CSVの区切り', type: 'choice', init: 'comma', choices: [['comma', 'コンマ'], ['tab', 'タブ'], ['semi', 'セミコロン']], when: '次の書き出し',
+    help: { what: 'CSVの値と値の間に入れる文字．どのCSVにも効く．ファイルの名前は，どれでも`.csv`．', change: 'コンマのほかでは，そのままでは開けないソフトがある' } },
+];
 const recRules = [];
 
 /* ==== コンソール ==== */
@@ -257,8 +282,21 @@ const consoles = [
 const consoleRules = [];
 
 /* ==== 補正データ ==== */
-const corr = [];
-const corrRules = [];
+const corr = [
+  { id: 'corr.retryMin', group: 'corr', part: '接続', name: 'つなぎ直しの間隔，はじめ', type: 'number', init: 1, min: 1, max: 60, step: 1, unit: 's', ...app,
+    help: { what: '補正データが切れてから，最初につなぎ直すまでの時間．続けて失敗すると，2倍ずつ長くなる．', change: '短くすると早く戻るが，配信局には続けてつなぎに行くことになる' } },
+  { id: 'corr.retryMax', group: 'corr', part: '接続', name: 'つなぎ直しの間隔，最長', type: 'number', init: 15, min: 1, max: 300, step: 1, unit: 's', ...app,
+    help: { what: 'つなぎ直しの間隔は，これより長くはならない．「はじめ」より短くはできない．' } },
+  { id: 'corr.silence', group: 'corr', part: '接続', name: '無音で切るまで', type: 'number', init: 30, min: 10, max: 300, step: 1, unit: 's', ...app,
+    help: { what: '配信局から何も届かないまま，この時間がたったら，切ってつなぎ直す．2台目のシリアルとファイルでは使わない．', change: '補正データの間隔より短くすると，切れてばかりになる' } },
+  { id: 'corr.answer', group: 'corr', part: '接続', name: '配信局の返事を待つ時間', type: 'number', init: 10, min: 5, max: 60, step: 1, unit: 's', when: '次の接続', ...app,
+    help: { what: '配信局の最初の返事を待つ時間．過ぎたら，つなぎ直す．「配信局の一覧」では使わない．' } },
+  { id: 'corr.gga', group: 'corr', part: '位置と古さ', name: '位置の送信間隔の初期値', type: 'choice', init: 0, choices: [[0, '送らない'], [1, '1'], [5, '5'], [10, '10'], [30, '30'], [60, '60']], unit: 's',
+    help: { what: 'はじめに欄に入れておく値．「送らない」のほかでは，配信局へ自分の位置を送る．', change: '自分で変えた欄は替わらない．接続中は，切ったあとに替わる' } },
+  { id: 'corr.old', group: 'corr', part: '位置と古さ', name: '届いた補正データの古さの注意', type: 'number', init: 0, min: 0, max: 120, step: 1, unit: 's',
+    help: { what: '最後に届いてからこの時間がたったら，補正データの枠の「配信局」と「PC」の行を黄色にする．0は，黄色にしない．診断の「解に使う補正の古さ」とは別．' } },
+];
+const corrRules = [{ ids: ['corr.retryMin', 'corr.retryMax'], ok: (get) => get('corr.retryMin') <= get('corr.retryMax'), why: '「はじめ」が「最長」より長い' }];
 
 /* ==== キー ==== */
 const keys = (part, list) => list.map(([id, name, init, what, change]) => ({ id: `key.${id}`, group: 'key', part, name, type: 'key', init, empty: 'なし', help: { what, change } }));

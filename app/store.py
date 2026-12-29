@@ -68,6 +68,12 @@ def log_folder():
     return documents_folder() / NAME
 
 
+def chosen_folder(values):
+    """環境設定で選んだ記録の置き場所．選んでいないとき，場所として使えない値のときは None．valuesは {番号: 値}．"""
+    folder = values.get('rec.folder')
+    return Path(folder) if isinstance(folder, str) and '\0' not in folder and Path(folder).is_absolute() else None
+
+
 def _refusal(path):
     """Windowsがファイルを断る番号．使用中なら32．
 

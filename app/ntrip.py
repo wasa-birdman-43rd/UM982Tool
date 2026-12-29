@@ -22,7 +22,7 @@ from pathlib import Path
 import serial
 
 from app import __version__
-from app.link import now_ms, open_error
+from app.link import now_ms, open_error, setting
 
 TICK = 0.05  # 秒．受信を待つ区切り．この間隔で，中止，位置の送信，途切れを見る
 GAP = 200  # ms．シリアルで，枠の途中でこれより長くあいたら，次に届いたものが続きか，次の枠かを見分ける
@@ -602,6 +602,11 @@ class Corr:
         self._gate = threading.Lock()  # open() と close() を1つずつ
         self._out = threading.Lock()  # sink を1つずつ．前の接続の書き込みが残っている間は，次の接続も待つ
         self._run = _Run()
+        self._values = {}  # 環境設定の，初期値と違う値 {番号: 値}
+
+    def configure(self, values):
+        """環境設定の値が変わった．つないだままでも，次に使うときから効く．"""
+        self._values = dict(values)
 
     def open(self, config):
         """受信を始める．待たずに戻り，結果はpoll()のstateで分かる．{ok, error}"""
@@ -689,13 +694,37 @@ class Corr:
             # 少し流れては切られることを繰り返すとき（同じ名前で2台がつなぎ，互いに切り合うなど），1秒ごとにつなぎ続けない
             if run.since is not None and run.last - run.since >= (self.STEADY * 1000 if source.kind == 'ntrip' else 0):
                 tries = 0
-            if run.stop.wait(self.RETRY[min(tries, len(self.RETRY) - 1)]):
+            if self._rest(run.stop, tries):
                 return
             tries += 1
 
+    def _waits(self):
+        """つなぎ直すまでの間の並び[秒]．環境設定で変えていれば，はじめの長さから2倍ずつ，最長まで．"""
+        first, last = setting(self._values, 'corr.retryMin', 0), setting(self._values, 'corr.retryMax', 0)
+        if not first and not last:
+            return self.RETRY
+        waits, last = [first or self.RETRY[0]], last or self.RETRY[-1]
+        while waits[-1] < last:
+            waits.append(min(waits[-1] * 2, last))
+        return waits
+
+    def _rest(self, stop, tries):
+        """次につなぐまで待つ．やめる合図が来たら真．1秒ずつ待ち，そのたびに長さを見直すので，待つ間に短くしても効く．"""
+        done = 0
+        while True:
+            waits = self._waits()
+            left = waits[min(tries, len(waits) - 1)] - done
+            if left <= 0:
+                return False
+            step = min(left, 1)
+            if stop.wait(step):
+                return True
+            done += step
+
     def _ntrip(self, run, source):
-        line = _connect(source, self.ANSWER)
-        end = time.monotonic() + self.ANSWER
+        limit = setting(self._values, 'corr.answer', self.ANSWER)
+        line = _connect(source, limit)
+        end = time.monotonic() + limit
         try:
             if run.stop.is_set():
                 return
@@ -733,8 +762,11 @@ class Corr:
                 _need_data(source, answer)
             elif data is not None:
                 raise self._over(source, answer)
-            elif not waiting and time.monotonic() - heard >= self.SILENCE:  # 枠の途中でも，続きは待つ．TCPでは，抜けずに届く
-                raise _Lost(f'{source.name}から{self.SILENCE:g}秒データなし．再接続待ち')
+            elif not waiting:  # 枠の途中でも，続きは待つ．TCPでは，抜けずに届く
+                silence = setting(self._values, 'corr.silence', self.SILENCE)
+                if time.monotonic() - heard < silence:
+                    continue
+                raise _Lost(f'{source.name}から{silence:g}秒データなし．再接続待ち')
 
     @staticmethod
     def _over(source, answer):
