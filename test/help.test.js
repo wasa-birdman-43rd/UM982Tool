@@ -478,7 +478,8 @@ test('使い方：章と項目が並び，字が切れない', async () => {
     await p.setViewportSize({ width: w, height: h });
     const r = await manual(p);
     A.deepEqual(r.nav.slice(0, CHAPTERS.length), CHAPTERS.map((id) => HELP[id].title));
-    A.equal(r.nav.length, CHAPTERS.length + 3 + PANES.length);
+    // 4つ：ツールバー，メニュー，ステータスバー，環境設定
+    A.equal(r.nav.length, CHAPTERS.length + 4 + PANES.length);
     A.equal(r.rows, ITEMS.length);
     A.deepEqual(r.cut, [], `${w}×${h}`);
   }
