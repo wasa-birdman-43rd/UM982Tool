@@ -20,6 +20,7 @@ a = Analysis(
     datas=[
         (str(ROOT / 'web'), 'web'),
         (str(ROOT / 'app' / 'selftest.html'), 'app'),
+        (str(HERE / 'UM-center.ico'), 'packaging'),  # 窓とタスクバーの絵
     ],
     # pyserialは，socket:// の部品を実行中に名前で探すので，自動では見つからない
     hiddenimports=['serial.tools.list_ports', 'serial.urlhandler.protocol_socket'],
@@ -35,7 +36,7 @@ exe = EXE(
     [('X utf8', None, 'OPTION')],
     name='UM-center',
     console=False,
-    icon='NONE',
+    icon=str(HERE / 'UM-center.ico'),
     version=str(info),
     upx=False,
 )

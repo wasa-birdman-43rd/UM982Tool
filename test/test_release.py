@@ -160,7 +160,12 @@ class VersionTest(Copy):
             fixed, (language, strings), translation = eval(version.windows_info(number), names)
             self.assertEqual(fixed, {'filevers': numbers, 'prodvers': numbers, 'flags': flags})
             self.assertEqual((language, translation), ('041104B0', ('Translation', [0x0411, 0x04B0])))
+            self.assertEqual((strings['CompanyName'], strings['LegalCopyright']), ('WASA 43代 鳥人間電装班', '© 2026 WASA 43代 鳥人間電装班'))
             self.assertEqual((strings['FileVersion'], strings['ProductVersion'], strings['OriginalFilename']), (number, number, 'UM-center.exe'))
+
+    def test_author_is_the_same_on_the_page(self):
+        page = (ROOT / 'web/shell.js').read_text(encoding='utf-8')
+        self.assertIn(f'作者　{version.AUTHOR}\\n{version.COPYRIGHT}\\n', page)
 
     def test_exe_version(self):
         self.assertEqual(version.exe_version(exe('1.0.0-rc.1')), '1.0.0-rc.1')

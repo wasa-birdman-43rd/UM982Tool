@@ -209,6 +209,9 @@ if os.name == 'nt':
             ('compression', w.DWORD), ('image', w.DWORD), ('x', w.LONG), ('y', w.LONG), ('used', w.DWORD), ('important', w.DWORD),
         ]
 
+    class IconInfo(ctypes.Structure):  # ICONINFO
+        _fields_ = [('icon', w.BOOL), ('x', w.DWORD), ('y', w.DWORD), ('mask', w.HANDLE), ('color', w.HANDLE)]
+
     def declare(library, name, result, *arguments):
         function = getattr(library, name)
         function.restype, function.argtypes = result, arguments
@@ -265,6 +268,12 @@ if os.name == 'nt':
         (user32, 'MapVirtualKeyW', w.UINT, w.UINT, w.UINT),
         (user32, 'SetCursorPos', w.BOOL, ctypes.c_int, ctypes.c_int),
         (user32, 'mouse_event', None, w.DWORD, w.DWORD, w.DWORD, w.DWORD, SIZE),
+        (user32, 'PrivateExtractIconsW', w.UINT, w.LPCWSTR, *[ctypes.c_int] * 3, P, P, w.UINT, w.UINT),
+        (user32, 'DestroyIcon', w.BOOL, w.HANDLE),
+        (user32, 'GetIconInfo', w.BOOL, w.HANDLE, P),
+        (user32, 'DrawIconEx', w.BOOL, w.HDC, ctypes.c_int, ctypes.c_int, w.HANDLE, ctypes.c_int, ctypes.c_int, w.UINT, w.HANDLE, w.UINT),
+        (user32, 'GetDesktopWindow', w.HWND),
+        (gdi32, 'PatBlt', w.BOOL, w.HDC, *[ctypes.c_int] * 4, w.DWORD),
         (user32, 'PrintWindow', w.BOOL, w.HWND, w.HDC, w.UINT),
         (user32, 'GetDC', w.HDC, w.HWND),
         (user32, 'ReleaseDC', ctypes.c_int, w.HWND, w.HDC),
@@ -654,6 +663,64 @@ if os.name == 'nt':
                 inside = x < width and y < height and (top or name == 'window')
                 colors[name] = [data[(y * width + x) * 4 + i] for i in (2, 1, 0)] if inside else None
             return colors
+
+        # ---- アイコン ----
+
+        def _draw(self, icon, size):
+            """絵を白い地に描いた画素．"""
+            source = user32.GetDC(None)
+            memory, bitmap = gdi32.CreateCompatibleDC(source), gdi32.CreateCompatibleBitmap(source, size, size)
+            before = gdi32.SelectObject(memory, bitmap)
+            gdi32.PatBlt(memory, 0, 0, size, size, 0x00FF0062)  # WHITENESS
+            user32.DrawIconEx(memory, 0, 0, icon, size, size, 0, None, 3)  # DI_NORMAL
+            gdi32.SelectObject(memory, before)
+            data, shape = ctypes.create_string_buffer(size * size * 4), Bitmap(ctypes.sizeof(Bitmap), size, -size, 1, 32)
+            gdi32.GetDIBits(source, bitmap, 0, size, data, ctypes.byref(shape), 0)
+            gdi32.DeleteObject(bitmap)
+            gdi32.DeleteDC(memory)
+            user32.ReleaseDC(None, source)
+            return data.raw
+
+        def _file_icon(self, path, size):
+            """ファイル（.icoか.exe）の1つ目の絵の画素．エクスプローラーと同じように，Windowsが取り出す．なければ None．"""
+            icon = w.HANDLE()
+            if user32.PrivateExtractIconsW(str(path), 0, size, size, ctypes.byref(icon), None, 1, 0) != 1 or not icon:
+                return None
+            try:
+                return self._draw(icon, size)
+            finally:
+                user32.DestroyIcon(icon)
+
+        def _gap(self, one, other):
+            """2つの絵の画素の差の平均（0〜255）．どちらかがなければ None．"""
+            if not one or not other:
+                return None
+            pairs = [abs(a - b) for n in range(3) for a, b in zip(one[n::4], other[n::4])]
+            return round(sum(pairs) / len(pairs), 2)
+
+        def file_icon(self, path, other, size):
+            """2つのファイルの絵の差．"""
+            return self._gap(self._file_icon(path, size), self._file_icon(other, size))
+
+        def window_icon(self, big, other, hwnd=None):
+            """窓に付いている絵と，ファイルの絵の差．{size, gap}．付いていなければ None．bigが真ならタスクバーなど，偽なら題の左の小さい方．"""
+            icon = SIZE()
+            if not user32.SendMessageTimeoutW(hwnd or self._main(), 0x7F, int(big), None, 2, ANSWER, ctypes.byref(icon)) or not icon.value:  # WM_GETICON
+                return None
+            info, shape = IconInfo(), Bitmap(ctypes.sizeof(Bitmap))
+            if not user32.GetIconInfo(icon.value, ctypes.byref(info)):
+                raise ctypes.WinError(ctypes.get_last_error())
+            source = user32.GetDC(None)
+            gdi32.GetDIBits(source, info.color, 0, 0, None, ctypes.byref(shape), 0)
+            user32.ReleaseDC(None, source)
+            for part in (info.mask, info.color):
+                gdi32.DeleteObject(part)
+            size = shape.width
+            return {'size': size, 'gap': self._gap(self._draw(icon.value, size), self._file_icon(other, size))}
+
+        def desktop(self):
+            """画面の全部の窓．picture に渡すと，タスクバーも写る．"""
+            return user32.GetDesktopWindow()
 
         def picture(self, path, screen=False, hwnd=None):
             """窓の内側をPNGにする．返すのは [幅, 高さ]．"""

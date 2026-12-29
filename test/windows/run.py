@@ -28,7 +28,7 @@ AT_ONCE = 2  # 同時に動かすファイルの数．runnerはCPUが2つ．3に
 LIMIT = 900  # 秒．1つのファイル
 ROOM = 3800  # 注釈1件に入れるバイト数．GitHubは約4 KBで切る
 PHOTOS = json.loads((HERE / 'photos.json').read_text(encoding='utf-8'))  # 残すはずの画像．{場面のファイル: [名前]}
-ONLY_WINDOWS = {'files', 'rig'}  # 本物の窓を撮るもの
+ONLY_WINDOWS = {'files', 'icon', 'rig'}  # 本物の窓を撮るもの
 
 
 def failures(out):

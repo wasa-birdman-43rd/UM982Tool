@@ -15,6 +15,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 N = r'(?:0|[1-9][0-9]*)'  # \d は全角の数字も通すので使わない
 TAG = re.compile(rf'v({N}\.{N}\.{N}(?:-rc\.{N})?)')
+AUTHOR = 'WASA 43代 鳥人間電装班'  # プロパティの「会社名」．画面の「版の情報」（web/shell.js）にも，同じ文字を出す
+COPYRIGHT = f'© 2026 {AUTHOR}'
 LINE = re.compile(r"^__version__ = '(.*)'$", re.M)
 
 
@@ -54,6 +56,8 @@ def write(version, root=ROOT):
 def windows_info(version):
     """exeの版の情報（プロパティの「詳細」）．PyInstallerの version= に渡すファイルの中身．"""
     strings = {
+        'CompanyName': AUTHOR,
+        'LegalCopyright': COPYRIGHT,
         'FileDescription': 'UM-center',
         'FileVersion': version,
         'InternalName': 'UM-center',

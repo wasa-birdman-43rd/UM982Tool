@@ -559,7 +559,7 @@ const ACTS = {
 
   manual: { label: '使い方', key: 'F1', can: () => has('manual'), run: (at) => { APP.manualAt = at || ''; if (maxed !== 'manual') peek = { back: maxed }; maxed = 'manual'; place(); } },
   hints: { label: 'ヒントを出す', check: () => settings.hints, run: () => { settings.hints = !settings.hints; unhint(); APP.save(); } },
-  about: { label: '版の情報', run: async () => { const r = APP.api ? await call('info') : {}; await dialog('版の情報', `UM-center　${r.version || '—'}\nWASA電装班の自作ソフト．u-blox，Unicoreとは関係ありません`, ['閉じる']); } },
+  about: { label: '版の情報', run: async () => { const r = APP.api ? await call('info') : {}; await dialog('版の情報', `UM-center　${r.version || '—'}\n作者　WASA 43代 鳥人間電装班\n© 2026 WASA 43代 鳥人間電装班\nWASA電装班の自作ソフト．u-blox，Unicoreとは関係ありません`, ['閉じる']); } },
   console: { can: () => has('console'), run: () => { show('console'); requestAnimationFrame(() => { const i = document.querySelector('#cmd input'); if (i) i.focus(); }); } },
 };
 const label = (a) => (typeof a.label === 'function' ? a.label() : a.label);

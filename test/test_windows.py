@@ -83,7 +83,7 @@ class RunTest(unittest.TestCase):
             (folder / 'look-std.png').write_bytes(good)
             self.assertEqual(run.photo_faults(folder, {'connect', 'rig'}, windows=True), ['connect-OK.png：画像がない', 'look-std.png：photos.json にない'])
             self.assertEqual(run.photo_faults(folder / 'なし', {'files', 'rig'}, windows=False), [])  # 本物の窓は，Linuxでは撮れない
-        self.assertEqual(sum(map(len, run.PHOTOS.values())), 22)
+        self.assertEqual(sum(map(len, run.PHOTOS.values())), 23)
         scripts = {path.name.partition('.')[0] for path in run.HERE.glob('*.js')}
         self.assertLessEqual(set(run.PHOTOS), scripts)
 

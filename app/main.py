@@ -63,6 +63,11 @@ def base_dir():
     return Path(bundled) if bundled else Path(__file__).resolve().parent.parent
 
 
+def icon_path():
+    """窓とタスクバーの絵．大きさごとの絵が入っている．渡さないと，pywebviewは，exeの絵を1つの大きさだけ取り出して使う．"""
+    return str(base_dir() / 'packaging' / 'UM-center.ico')
+
+
 def page_url(relative):
     """同梱したページのURL．フォルダ名の日本語や空白は，as_uri()が%の形にする．"""
     return (base_dir() / relative).as_uri()
@@ -277,7 +282,7 @@ def run():
         window.events.closed += ending.start
         cache = Path(tempfile.gettempdir(), f'{TITLE}-{secrets.token_hex(8)}')  # pywebviewが作る
         try:
-            webview.start(watch, (window,), gui='edgechromium', storage_path=str(cache))  # 窓が閉じるまで戻らない
+            webview.start(watch, (window,), gui='edgechromium', storage_path=str(cache), icon=icon_path())  # 窓が閉じるまで戻らない
         finally:
             sweep(cache)
     except Exception as error:

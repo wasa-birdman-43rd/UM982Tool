@@ -5,12 +5,15 @@
 
 exeは，リポジトリの外の，日本語と空白の入ったフォルダへ写したものでも試す．
 利用者名やデスクトップの名前が日本語のPCで，展開先を読めなくなることがあるため．
-版の番号が，動いたツールと，exeのプロパティの「詳細」の両方で，app/__init__.py と同じことも見る．
+版の番号が，動いたツールと，exeのプロパティの「詳細」の両方で，app/__init__.py と同じこと，
+「詳細」の会社名と著作権，入っているアイコンも見る．
 """
 
+import base64
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -22,6 +25,7 @@ sys.path[:0] = [str(ROOT / 'tools'), str(ROOT / 'packaging')]
 import version  # noqa: E402
 from check import annotate, digest, kill_tree  # noqa: E402
 
+ICON = ROOT / 'packaging' / 'UM-center.ico'
 LIMIT = 120  # 秒．--selftest 自身は60秒で終わる
 
 
@@ -51,14 +55,41 @@ def in_folder(result, env):
 
 
 def properties(exe):
-    """Windowsが読んだ，exeの版の情報．製品バージョンの文字と，ファイルバージョンの4つの数字．"""
+    """Windowsが読んだ，exeの版の情報．製品バージョン，ファイルバージョンの4つの数字，会社名，著作権．"""
     code = (
-        '$v = (Get-Item -LiteralPath $env:PLACE).VersionInfo; $v.ProductVersion;'
-        " ($v.FileMajorPart, $v.FileMinorPart, $v.FileBuildPart, $v.FilePrivatePart) -join '.'"
+        '$v = (Get-Item -LiteralPath $env:PLACE).VersionInfo;'
+        " $all = $v.ProductVersion, (($v.FileMajorPart, $v.FileMinorPart, $v.FileBuildPart, $v.FilePrivatePart) -join '.'), $v.CompanyName, $v.LegalCopyright;"
+        ' $all | ForEach-Object { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$_)) }'  # 出力の文字コードに，日本語が無いことがある
     )
     command = ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', code]
     done = subprocess.run(command, env={**os.environ, 'PLACE': str(exe)}, capture_output=True, text=True, errors='replace', timeout=60)
-    return (done.stdout + done.stderr).split()
+    try:
+        return [base64.b64decode(line, validate=True).decode() for line in done.stdout.splitlines()]
+    except ValueError:
+        return [done.stdout + done.stderr]
+
+
+def icon_faults(exe, icon=ICON):
+    """exeに入っているアイコンと，元のファイルの違い．大きさごとの絵が，順番も中身も同じなら空．"""
+    import pefile  # PyInstallerの部品
+
+    data = Path(icon).read_bytes()
+    entries = [struct.unpack_from('<4B2H2L', data, 6 + 16 * n) for n in range(struct.unpack_from('<H', data, 4)[0])]
+    want = [(one[:6], data[one[7] : one[7] + one[6]]) for one in entries]
+    found = {3: {}, 14: {}}  # RT_ICON（絵），RT_GROUP_ICON（大きさの表）
+    with pefile.PE(str(exe)) as pe:
+        for kind in getattr(getattr(pe, 'DIRECTORY_ENTRY_RESOURCE', None), 'entries', []):
+            for one in kind.directory.entries if kind.id in found else []:
+                place = one.directory.entries[0].data.struct
+                found[kind.id][one.id] = pe.get_data(place.OffsetToData, place.Size)
+    if len(found[14]) != 1:
+        return [f'アイコンが{len(found[14])}組ある．期待は1組']
+    table = next(iter(found[14].values()))
+    rows = [struct.unpack_from('<4B2HLH', table, 6 + 14 * n) for n in range(struct.unpack_from('<H', table, 4)[0])]
+    have = [(one[:6], found[3].get(one[7])) for one in rows]
+    if [head for head, _ in have] != [head for head, _ in want]:
+        return [f'大きさが違う．読めたもの {[head[0] or 256 for head, _ in have]}，期待 {[head[0] or 256 for head, _ in want]}']
+    return [f'{head[0] or 256} pxの絵が違う' for (head, one), (_, other) in zip(have, want) if one != other]
 
 
 def summary(seconds, result):
@@ -89,12 +120,17 @@ def main(target):
         else:
             exe = Path(target).resolve()
             lines.append(f'exe {exe.stat().st_size / 1e6:.1f} MB')
-            wanted = [version.current(), '.'.join(map(str, version.numbers(version.current())))]
+            wanted = [version.current(), '.'.join(map(str, version.numbers(version.current()))), version.AUTHOR, version.COPYRIGHT]
             if (read := properties(exe)) != wanted:
                 annotate('error', 'exeの版の情報が違う', f'読めたもの {read}\n期待 {wanted}')
                 print(f'exeの版の情報が違う．読めたもの {read}，期待 {wanted}')
                 return 1
-            lines.append('版の情報：製品バージョン {}，ファイルバージョン {}'.format(*read))
+            lines.append('版の情報：製品バージョン {}，ファイルバージョン {}，会社名 {}，著作権 {}'.format(*read))
+            if lack := icon_faults(exe):
+                annotate('error', 'exeのアイコンが違う', '\n'.join(lack))
+                print('exeのアイコンが違う', *lack, sep='\n')
+                return 1
+            lines.append(f'アイコン：{ICON.name} と同じ絵が入っている')
             japanese = folder / '鳥人間 電装班'
             (japanese / 'temp').mkdir(parents=True)
             moved = shutil.copy(exe, japanese / exe.name)
