@@ -209,6 +209,9 @@ if os.name == 'nt':
             ('compression', w.DWORD), ('image', w.DWORD), ('x', w.LONG), ('y', w.LONG), ('used', w.DWORD), ('important', w.DWORD),
         ]
 
+    class Placement(ctypes.Structure):  # WINDOWPLACEMENT
+        _fields_ = [('length', w.UINT), ('flags', w.UINT), ('show', w.UINT), ('min', w.POINT), ('max', w.POINT), ('usual', w.RECT)]
+
     class IconInfo(ctypes.Structure):  # ICONINFO
         _fields_ = [('icon', w.BOOL), ('x', w.DWORD), ('y', w.DWORD), ('mask', w.HANDLE), ('color', w.HANDLE)]
 
@@ -248,6 +251,7 @@ if os.name == 'nt':
         (user32, 'GetWindow', w.HWND, w.HWND, w.UINT),
         (user32, 'GetDlgCtrlID', ctypes.c_int, w.HWND),
         (user32, 'GetWindowRect', w.BOOL, w.HWND, P),
+        (user32, 'GetWindowPlacement', w.BOOL, w.HWND, P),
         (user32, 'GetClientRect', w.BOOL, w.HWND, P),
         (user32, 'ClientToScreen', w.BOOL, w.HWND, P),
         (user32, 'WindowFromPoint', w.HWND, w.POINT),
@@ -524,6 +528,13 @@ if os.name == 'nt':
 
         def maximize(self, hwnd=None):
             user32.ShowWindowAsync(hwnd or self._main(), 3)
+
+        def placement(self, hwnd=None):
+            """GetWindowPlacementの答え．{ok, flags, show, usual:[左,上,右,下]}．app/main.py の was_maximized が見るものと同じ．flagsの2は，元に戻すと最大化．"""
+            place = Placement(ctypes.sizeof(Placement))
+            ok = user32.GetWindowPlacement(hwnd or self._main(), ctypes.byref(place))
+            box = place.usual
+            return {'ok': bool(ok), 'flags': place.flags, 'show': place.show, 'usual': [box.left, box.top, box.right, box.bottom]}
 
         def close(self, hwnd=None):
             """右上の×と同じ．返すのは，その前に見た answer()．返事をしない窓にも，×はあとで届く．"""

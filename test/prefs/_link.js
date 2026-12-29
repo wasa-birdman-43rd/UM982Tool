@@ -13,17 +13,17 @@ const { open } = require('../ui/_page.js');
 const RIG = `
 window.rig = (() => {
   const machine = new UM.Demo(), rec = { on: false, path: '', bytes: 0 }, was = { ...answers };
-  let speed = 115200, files = 0, opens = 0, state = 'closed';
+  let speed = 115200, at = 'COM3', files = 0, opens = 0, state = 'closed';
   const poller = APP.poller, now = () => performance.now(), log = [];
   Object.assign(poller, { api, opens: 0, sink: null });
   const tell = (more = {}, lines = []) => {
-    const t = now(), p = { ok: true, state, opens, port: 'COM3', baud: speed, lines, t: lines.map(() => t), now: t, dropped: 0, error: '', rec: { ...rec }, ...more };
+    const t = now(), p = { ok: true, state, opens, port: at, baud: speed, lines, t: lines.map(() => t), now: t, dropped: 0, error: '', rec: { ...rec }, ...more };
     if (p.state === 'open') poller.opens = p.opens;
     poller.onStatus(p);
     if (poller.sink && p.state !== 'closed') poller.sink(p);
   };
   const say = (text) => { const lines = machine.command(text); setTimeout(() => { if (state === 'open' && !me.mute) tell({}, lines); }, 5); };
-  answers.open = (port, baud) => { speed = baud === 'auto' ? 115200 : baud; if (me.refuse) return { ok: false, baud: null, error: 'COM3から応答なし．通信速度，ケーブル，電源' }; opens++; state = 'open'; setTimeout(tell, 5); return { ok: true, baud: speed, error: '' }; };
+  answers.open = (port, baud) => { at = port; speed = baud === 'auto' ? 115200 : baud; if (me.refuse) return { ok: false, baud: null, error: 'COM3から応答なし．通信速度，ケーブル，電源' }; opens++; state = 'open'; setTimeout(tell, 5); return { ok: true, baud: speed, error: '' }; };
   answers.close = () => { state = 'closed'; Object.assign(rec, { on: false, path: '', bytes: 0 }); return { ok: true, error: '' }; };
   answers.write = (text) => { if (state !== 'open') return { ok: false, error: '切断中' }; log.push(text); say(text); return { ok: true, error: '' }; };
   answers.record = (on) => { log.push(on ? '記録' : '記録の終わり'); if (!me.full) Object.assign(rec, on ? { on, path: 'C:\\\\a' + (++files) + '.log', bytes: 1234 } : { on, path: '', bytes: 0 }); return me.full ? { ok: false, path: '', error: '記録できません．空き容量なし' } : { ok: true, path: rec.path, error: '' }; };

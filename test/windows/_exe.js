@@ -48,7 +48,7 @@
      exe.pids()       それと子孫のうち，今動いているもの．WebView2も入る．閉じたあとに呼べば，残ったもの
      exe.memory()     その全部の，自分だけが使っている量（プライベート バイト）の合計[バイト]．共有の分を二重に数えない
      exe.root  exe.appdata  exe.temp  exe.documents  exe.logs（ドキュメント\UM-center）
-     exe.win(名前, …)  _win.py の関数．processes() commands()（起動の命令） windows(every) children(hwnd) front() minimize() restore() maximize() activate() close()
+     exe.win(名前, …)  _win.py の関数．processes() commands()（起動の命令） windows(every) children(hwnd) front() minimize() restore() maximize() placement() activate() close()
                       press('Ctrl+L') write('文字') click(x,y) pixel(x,y) picture(場所, screen)．hwndを省くと，ツールの窓
                       stop(pid) 1つだけ強制終了  end_task() タスクの終了と同じ合図．保存と開く窓は _dialog.js，閉じたあとに残るものは _after.js
                       answer() 窓が返事をするまでのms．0.5秒でしなければ null  freeze() thaw() 窓のスレッドを止める，動かす

@@ -108,6 +108,11 @@ def show_error(text):
         print(text, file=sys.stderr)
 
 
+def shutting_down():
+    """Windowsの終了の途中か．窓を出しても，返事が来ない．"""
+    return sys.platform == 'win32' and ctypes.WinDLL('user32').GetSystemMetrics(0x2000) != 0  # SM_SHUTTINGDOWN
+
+
 def edge_module():
     """pywebviewのうち，WebView2の窓を作る部品．Windowsだけ．"""
     if sys.platform != 'win32':
@@ -322,7 +327,7 @@ class WindowOps:
         asking, self._asking = self._asking, True
         try:
             user32 = ctypes.WinDLL('user32')
-            if user32.GetSystemMetrics(0x2000):  # SM_SHUTTINGDOWN
+            if shutting_down():
                 return True
             if asking:  # 確認を出している間に，もう一度閉じようとした
                 return False
@@ -414,7 +419,7 @@ class Ending:
     """窓を閉じたあとの片付け．partsを順に閉じて，プロセスを終える．
 
     os._exitで終える．画面の返事を待つスレッドや，書き込みから戻らないスレッドが残ると，プロセスとCOMポートが残るため．
-    記録はためずに書いているので，途中で終えても，そこまでは残る．
+    記録はためずに書いているので，途中で終えても，そこまでは残る．書けていない分があれば，終える前に知らせる．見ている間も，書き込みは続く．
     """
 
     WAIT = 3  # 秒．partsを閉じるのを待つ長さ
@@ -423,7 +428,7 @@ class Ending:
     def __init__(self, *parts):
         self._parts = parts
         self._lock = threading.Lock()
-        self._thread = None
+        self._thread = self._guard = None
         self._end = 0
 
     def start(self):
@@ -434,9 +439,9 @@ class Ending:
             self._end = time.monotonic() + self.WAIT
             self._thread = threading.Thread(target=self._close, name='ending', daemon=True)
             self._thread.start()
-            guard = threading.Timer(self.GIVE_UP, os._exit, (0,))
-            guard.daemon = True
-            guard.start()
+            self._guard = threading.Timer(self.GIVE_UP, os._exit, (0,))
+            self._guard.daemon = True
+            self._guard.start()
 
     def _close(self):
         for part in self._parts:
@@ -449,6 +454,10 @@ class Ending:
         """閉じ終わるのを待って，プロセスを終える．戻らない．"""
         self.start()
         self._thread.join(max(0, self._end - time.monotonic()))
+        text = '\n'.join(filter(None, (part.unsaved() for part in self._parts if hasattr(part, 'unsaved'))))
+        if text and not shutting_down():
+            self._guard.cancel()  # 利用者が押すまで待つ
+            show_error(text)
         os._exit(code)
 
 
@@ -476,7 +485,7 @@ def run():
     corr = Corr(link.write, lambda: link.last_gga)
     store = Store()
     box = LastBox(store)
-    ending = Ending(corr, link, box)
+    ending = Ending(box, corr, link)  # 記録の終わりを待つlinkは，最後
     try:
         import webview
 

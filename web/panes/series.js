@@ -37,12 +37,17 @@ function scale(id) {
   return { fix, least: b.least * times, flat: b.least, digits: times < 1 || fix.some((v) => v !== null) ? 4 : b.digits }; // 狭い範囲では，目盛りの桁を増やす
 }
 /* 方位の点．0°と360°をまたいでも線が続くように，段差のない列にして描く．端を決めたときは，その範囲に入る数に直す（10°は，350〜370なら370）．
-   両方を決めたときは，近い方の端の外へ出す．片方だけのときは，まとまりを切らずに，平均が端のすぐ外（10°まで）から内側の1周に入るように，全部を同じだけずらす．
-   端の少し外は，1周先の内側ではなく，外として▲か▼で出す．1周近く回っているときは，まとまりがないので，1点ずつ */
+   両方を決めたときは，近い方の端の外へ出す．片方だけのときは，まとまりを切らずに，全部を同じだけずらす．
+   目盛りの読み（0〜360°か±180°）で全部が端の内側なら，その読みの所に置く．端が読みの端（0°，360°，±180°）なら，外という所がないので，またいでも内側に続ける．
+   ほかは，平均が端のすぐ外（10°まで）から内側の1周に入る所．端の少し外は，1周先の内側ではなく，外として▲か▼で出す．1周近く回っているときは，まとまりがないので，1点ずつ */
 function round(raw, [lo, hi]) {
   const flat = STATS.unwrap(raw.map((p) => p[1])), real = flat.filter((v) => v !== null), turned = (by) => raw.map((p, i) => [p[0], flat[i] === null ? null : flat[i] + by]);
   if ((lo === null && hi === null) || !real.length) return turned(0);
-  if ((lo === null || hi === null) && real.reduce((a, v) => Math.max(a, v), -Infinity) - real.reduce((a, v) => Math.min(a, v), Infinity) < 350) {
+  const low = real.reduce((a, v) => Math.min(a, v), Infinity), high = real.reduce((a, v) => Math.max(a, v), -Infinity);
+  if ((lo === null || hi === null) && high - low < 350) {
+    const first = PREFS.get('fmt.heading') === '180' ? -180 : 0, last = first + 360, up = -360 * Math.floor((low - first) / 360), down = -360 * Math.ceil((high - last) / 360);
+    if (hi === null && lo >= first && low + up >= lo && (lo === first || high + up <= last)) return turned(up);
+    if (lo === null && hi <= last && high + down <= hi && (hi === last || low + down >= first)) return turned(down);
     const mean = real.reduce((a, v) => a + v, 0) / real.length;
     return turned(360 * (hi === null ? Math.ceil((lo - 10 - mean) / 360) : Math.floor((hi + 10 - mean) / 360)));
   }

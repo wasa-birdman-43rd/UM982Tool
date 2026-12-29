@@ -908,6 +908,29 @@ class EndingTest(MainCase):
         self.assertEqual(log, ['corr', 'link'])
         self.assertEqual(main.Ending.WAIT, 3)
 
+    def test_window_place_is_saved_before_a_stuck_record(self):
+        """記録の終わりを待つのに，持ち時間を使い切っても，窓の場所は残る．"""
+        log = []
+        self.patch(main.LastBox, 'close', lambda _: log.append('box'))
+        self.patch(main.Corr, 'close', lambda _: log.append('corr'))
+        self.patch(main.Link, 'close', lambda _: log.append('link') or time.sleep(20))
+        self.patch(main.Ending, 'WAIT', 0.3)
+        self.run_main(Gui())
+        self.assertEqual(log, ['box', 'corr', 'link'])
+
+    def test_unsaved_record_is_told(self):
+        """書けていない記録か，まだ出していない失敗があれば，終わる前に出す．見ている間は終わらない．Windowsの終了のときは出さない．"""
+        order = []
+        link = mock.Mock(unsaved=lambda: '記録の終わりを書き込み中')
+        self.patch(main, 'show_error', lambda text: order.append(text) or time.sleep(0.5))
+        self.patch(main.Ending, 'GIVE_UP', 0.3)
+        self.finish(link)
+        self.assertEqual(order, ['記録の終わりを書き込み中'])
+        self.patch(main, 'shutting_down', lambda: True)
+        self.finish(link)
+        self.finish(mock.Mock(unsaved=lambda: ''))
+        self.assertEqual(len(order), 1)
+
     def test_run_closes_both(self):
         log = []
         self.patch(main.Corr, 'close', lambda _: log.append('corr'))
@@ -951,7 +974,9 @@ class ProcessTest(unittest.TestCase):
             if line.strip() == b'close':
                 break
         started = time.monotonic()
-        self.assertEqual(process.wait(20), 0, process.stderr.read().decode())
+        process.wait(20)
+        self.errors = process.stderr.read().decode().replace('\r\n', '\n')
+        self.assertEqual(process.returncode, 0, self.errors)
         return time.monotonic() - started
 
     def test_recording(self):
@@ -988,7 +1013,7 @@ class ProcessTest(unittest.TestCase):
         self.assertEqual(kept, data[: len(kept)])
 
     def test_stuck(self):
-        """記録先の書き込みが戻らず，link.close() が止まるとき．最大3秒で終わる．ポートは，待たずに閉じる．"""
+        """記録先の書き込みが戻らず，link.close() が止まるとき．最大3秒で終わる．ポートは，待たずに閉じる．書けていないことは，終わる前に出す．"""
         board = Board()
         self.addCleanup(board.close)
         process = self.start('stuck', board.url)
@@ -1003,6 +1028,7 @@ class ProcessTest(unittest.TestCase):
         kept = log.read_bytes()
         self.assertTrue(kept)
         self.assertEqual(kept, ((GGA + '\r\n') * 20).encode()[: len(kept)])
+        self.assertEqual(self.errors, f'記録の終わりを書き込み中　{log}\n閉じると，残りは失われる\n')
 
     def test_window_never_returns(self):
         """WebView2の後始末が戻らないとき．それでも必ず終わる．"""
@@ -1023,8 +1049,9 @@ def child(mode, *args):
         if mode == 'stuck':
             while api.poll()['rec']['bytes'] < 300:
                 time.sleep(0.01)
-            file = api._link._session._file
-            api._link._session._file = mock.Mock(write=lambda data: time.sleep(60), close=file.close)
+            tape = api._link._session.tape
+            file = tape._file
+            tape._file = mock.Mock(write=lambda data: time.sleep(60), close=file.close)
             time.sleep(0.1)  # 次の行で，書き込みが止まる
         threading.Thread(target=time.sleep, args=(60,)).start()  # 画面の返事を待ったまま残るスレッド
         print('close', flush=True)

@@ -89,6 +89,37 @@ test('記録を止めたとき，保存先が書き終わっていなければ�
   A.deepEqual([await say(), await ev(() => APP.rec.on)], ['記録の終わりを書き込み中　C:\\a1.log', false]);
 }));
 
+test('切ったあとも，記録を書き終えるまで「保存」と出さない．長引いたら書き込み中，失敗したら理由．失敗は，次の poll() で消えるまで出し続ける', async () => with_({ prefs: { 'look.say': 3 } }, async ({ ev, say }) => {
+  const off = { on: false, path: '', bytes: 0 }, left = 'C:\\a1.log', busy = `記録の終わりを書き込み中　${left}`, lost = `記録の終わりを書けません．空き容量なし　${left}`;
+  const see = async (rec, more = {}) => { await ev(([rec, more]) => rig.tell({ state: 'closed', rec, ...more }), [rec, more]); await sleep(150); return say(); };
+  const cut = () => ev(async () => { await rig.join(); APP.say(''); await APP.act('record'); rig.tell(); await APP.act('connect'); });
+  await cut();
+  A.deepEqual([await see({ ...off, left }), await ev(() => APP.rec.on)], ['', false]);
+  A.equal(await see({ ...off, left, error: busy }), busy);
+  A.equal(await see(off), `保存　${left}`);
+  await cut();
+  const second = 'C:\\a2.log';
+  A.equal(await see({ ...off, left: second }), '');
+  A.equal(await see({ ...off, error: lost }), lost);
+  await sleep(3200); // 知らせは3秒で消える設定
+  A.equal(await see({ ...off, error: lost }), lost);
+  A.deepEqual(await ev(() => document.querySelector('#s-port').textContent), '未接続');
+  A.equal(await see(off), '');
+  await cut(); // 別のポートを開いたあとに届いても
+  await ev(() => rig.join());
+  A.equal(await see({ ...off, error: lost }, { state: 'open' }), lost);
+}));
+
+test('止めたあとの残りを書けなかったら，理由を出す．書き込み中のあとに書き終わったら，保存した場所を出す', async () => with_({}, async ({ ev, say }) => {
+  const off = { on: false, path: '', bytes: 0 }, stop = async (answer) => { await ev(async (r) => { await rig.join(); await APP.act('record'); rig.tell(); const real = answers.record; answers.record = () => r; await APP.act('record'); answers.record = real; }, answer); await sleep(150); };
+  await stop({ ok: true, path: '', bytes: 0, error: '記録の終わりを書けません．空き容量なし　C:\\a1.log' });
+  A.equal(await say(), '記録の終わりを書けません．空き容量なし　C:\\a1.log');
+  await stop({ ok: true, path: 'C:\\a2.log', bytes: 1, error: '記録の終わりを書き込み中　C:\\a2.log' });
+  const see = async (rec) => { await ev((rec) => rig.tell({ rec }), rec); await sleep(150); return say(); };
+  A.equal(await see({ ...off, left: 'C:\\a2.log' }), '記録の終わりを書き込み中　C:\\a2.log');
+  A.equal(await see(off), '保存　C:\\a2.log');
+}));
+
 test('頼む出力が1つもなければ，何も送らない', async () => with_({ prefs: { 'start.basic': true, ...Object.fromEntries(['gga', 'rmc', 'gst', 'heading', 'gsv', 'gsvh', 'agc', 'jam'].map((k) => [`out.${k}`, 0])) } }, async ({ ev, say, page }) => {
   A.deepEqual(await ev(() => rig.join()), ['VERSIONA']);
   A.equal(await say(), '基本の出力　頼む出力なし');
@@ -117,6 +148,22 @@ test('自動の接続：名前が変わったポートには，製造番号ま�
     await sleep(3000);
     A.deepEqual(await p.opened(), [['COM3', 'auto']]);
   });
+});
+
+test('自動の接続：名前が変わったポートを，利用者が「接続」でつないだら，次の起動からはそこへ自動でつなぐ', async () => {
+  const id = '1A86:7523:', now = { device: 'COM7', name: 'CH340', id }, prefs = { 'start.connect': true };
+  let kept;
+  await with_({ prefs, port: { device: 'COM3', id }, ports: [now] }, async (p) => {
+    await sleep(500);
+    A.deepEqual(await p.opened(), []);
+    await p.ev(() => { rig.refuse = true; return APP.act('connect'); }); // つながらなければ，替えない
+    A.equal(await p.ev(() => APP.set.port.device), 'COM3');
+    await p.ev(() => { rig.refuse = false; return APP.act('connect'); });
+    await sleep(700);
+    kept = await p.ev(() => calls.filter(([n]) => n === 'save').at(-1)[1].port);
+  });
+  A.deepEqual(kept, { device: 'COM7', id });
+  await with_({ prefs, port: kept, ports: [now] }, async (p) => { await sleep(500); A.deepEqual([await p.opened(), await p.say()], [[['COM7', 'auto']], '']); });
 });
 
 test('前回のポートを待つ間：知らせを出し，つながらなければやり直し，利用者が触ったらやめる', async () => {

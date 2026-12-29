@@ -132,8 +132,8 @@ class RecordPlaceTest(ApiCase):
 
     def broken(self, room, code):
         """記録中のファイルを，roomバイトだけ書けて，そのあと失敗するものにする．"""
-        session = self.link._session
-        real, left = session._file, [room]
+        tape = self.link._session.tape
+        real, left = tape._file, [room]
 
         def write(data):
             if not left[0]:
@@ -144,8 +144,7 @@ class RecordPlaceTest(ApiCase):
 
         file = mock.Mock(write=write, close=real.close)
         file.name = real.name
-        with session._file_lock:
-            session._file = file
+        tape._file = file  # 触るのは書くスレッドだけで，今は，書く分がない
 
     def test_folder_lost_while_recording(self):
         """途中で書けなくなったら，書けなかったところから，いつもの場所に続ける．つなげると，届いたバイト列と同じ．"""

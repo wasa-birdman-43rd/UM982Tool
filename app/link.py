@@ -40,9 +40,10 @@ AUTO_LIMIT = 11  # 自動判定の全体．やめるときのLEAVEを足して12
 LEAVE = 0.8  # 開く途中でやめるとき，OSから戻るのを待つ長さ
 CLOSE_WAIT = 3  # 閉じるとき
 HAND = 0.2  # 届いた分がファイルに書かれるのを待つ長さ．これより長くかかれば，待たずに受信を続ける
-SLOW = 2.0  # 書き込みがこれだけ戻らなければ，知らせる
+SLOW = 2.0  # 届いてからこれだけたっても書けていない分があれば，知らせる
 DRAIN = 3.0  # 記録を止めるとき，残りを書き終えるのを待つ長さ
 HELD = 100_000_000  # 書くのを待たせておける量[バイト]．921600 bpsで約18分
+BATCH = 1_000_000  # たまった分を1回で書く量[バイト]．SPLITと足しても，開ける100 MBを超えない
 ROOM = 2.0  # 記録先の空き容量を見る間隔
 ROOM_KEEP = 10  # これより前に見た空き容量は，返さない
 
@@ -50,6 +51,7 @@ SELECT = os.name == 'posix'  # Windowsのシリアルは，selectで待てない
 WHOLE = re.compile(rb'[$#][\x20-\x7e]*\*(?:[0-9A-Fa-f]{2}|[0-9A-Fa-f]{8})')  # 正しい形の行．検査の値は計算しない
 NOT_OPEN = '未接続'
 NO_RECORD = {'on': False, 'path': '', 'bytes': 0}
+EARLY = '記録できません．作る前に停止'
 LOG_NAME = 'um982_{date}_{time}'  # 記録のファイル名の形．{port} も使える
 WINDOWS_NAMES = re.compile(r'(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9¹²³])\s*(?:\.|$)', re.I)  # 後ろに .log を付けても使えない名前
 
@@ -222,13 +224,282 @@ class _Splitter:
         return lines
 
 
+class _Tape:
+    """記録1回．待ち行列，書くスレッド，状態を，1つずつ持つ．
+
+    ファイルに触るのは，ここのスレッドだけ．保存先が返事をしなくても，ほかは待たされない．
+    _turn を持ったまま，ファイルに触らない．
+    """
+
+    def __init__(self, link, port, folder, spare):
+        self._link = link  # 環境設定の値を，使うたびに読む
+        self._port = port
+        self._folder = folder
+        self._spare = spare  # 使えなくなったときの，代わりのフォルダ
+
+        self._turn = threading.Condition()  # 次の空行まで
+        self._parts = deque()  # 届いて，まだ書き終わっていない分 (届いた時刻[秒], バイト列)．書いている間も残す
+        self._held = 0  # 上の量
+        self.taking = True  # 届いた分を入れるか
+        self._made = False  # ファイルを作れた
+        self._stopped = None  # 止めた時刻[秒]．上限を超えて自分でやめたときは None のまま
+        self.over = False  # 終わった．ファイルは閉じてある
+        self._path, self._bytes = '', 0  # 今のファイルと，始めてから書いた量．失敗で終わったら，空に戻す
+        self._notice = ''  # record(True) の返事に入れること．始められなかった理由か，代わりのフォルダにしたこと
+        self._error = ''  # poll() に入れること
+        self._told = False  # 上を poll() で返した
+
+        self._file = None  # ここから下は，書くスレッドだけ
+        self._size = 0  # 今のファイルに書いた量
+        self._began = 0.0  # 今のファイルに書き始めた時刻[秒]
+
+        self._thread = threading.Thread(target=self._work, name='record', daemon=True)
+        self._thread.start()
+
+    # ---- 外から呼ばれるもの ----
+
+    def begun(self, fresh):
+        """record(True) の返事．ファイルができるまで待つ．freshは，この呼び出しで始めたか．"""
+        with self._turn:
+            self._turn.wait_for(lambda: self._made or self.over or self._stopped, None if fresh else DRAIN)
+            if self._path and (fresh or self.taking):
+                return {'ok': True, 'path': self._path, 'bytes': self._bytes, 'error': self._notice if fresh else ''}
+            error = (self._notice or self._error or EARLY) if fresh else '記録できません．前の記録を書き込み中'
+            return {'ok': False, 'path': '', 'bytes': 0, 'error': error}
+
+    def put(self, data):
+        """届いた分を渡す．ふだんは書き終わるまで待つ．急に終わっても，画面に出た行はもうファイルにあるように．遅れが HAND を超えたら，追いつくまで待たない．"""
+        with self._turn:
+            if not self.taking:
+                return
+            if self._held + len(data) > HELD:
+                self.taking = False  # ここまでの分は，書いてから閉じる
+                self._tell('記録を止めました．書き込みの遅れ')
+            else:
+                self._parts.append((time.monotonic(), data))
+                self._held += len(data)
+            self._turn.notify_all()
+            left = self._parts[0][0] + HAND - time.monotonic() if self.taking else 0
+            if left > 0:
+                self._turn.wait_for(lambda: not self._parts, left)
+
+    def end(self):
+        """止める．残りを書き終えるのを待つ．保存先から戻らなければ，待ちきらない．そのときは，戻りしだい，残りを書いて閉じる．"""
+        with self._turn:
+            self.taking = False
+            self._stopped = self._stopped or time.monotonic()
+            if self._told:
+                self._error = ''
+            if self._parts and not self._made:  # まだファイルがない．待たせた分は捨てる
+                self._tell(EARLY)
+                self._forget()
+            self._turn.notify_all()
+            made = self._made
+        if made or self.over:
+            self.join()
+        with self._turn:
+            error = self._error if self.over or not made else self._ending()
+            return {'ok': True, 'path': self._path, 'bytes': self._bytes, 'error': error}
+
+    def join(self):
+        self._thread.join(DRAIN)
+
+    @property
+    def path(self):
+        """記録中のファイル．記録していなければ ''．待たない．"""
+        return '' if self.over or self._stopped else self._path
+
+    def look(self, room=True):
+        """poll() の rec と，画面に出すこと．止めたのに書き終わっていない間は，recの left に場所が入る．roomは，出す欄が空いているか．"""
+        with self._turn:
+            rec = {'on': True, 'path': self._path, 'bytes': self._bytes} if self.path else dict(NO_RECORD)
+            if self._stopped and self._path and not self.over:
+                rec['left'] = self._path
+            if not room:
+                return rec, ''
+            if self._error:
+                self._told = True
+                return rec, self._error
+            since = self._parts[0][0] if self._parts else self._stopped if 'left' in rec else None
+            if since is None or time.monotonic() - since <= SLOW:
+                return rec, ''
+            return rec, self._ending() if self._stopped else '記録の書き込み待ち'
+
+    def pending(self):
+        """書き終えていないか，失敗をまだ poll() で返していないか．"""
+        with self._turn:
+            return not self.over or bool(self._error and not self._told)
+
+    def unsaved(self):
+        """プロセスを終える前に出すこと．書けていない分と，まだ出していない失敗．なければ ''．"""
+        with self._turn:
+            return f'{self._ending()}\n閉じると，残りは失われる' if self._parts else '' if self._told else self._error
+
+    # ---- _turn の中で呼ぶもの ----
+
+    def _tell(self, error):
+        self._error, self._told = error, False
+
+    def _ending(self):
+        return f'記録の終わりを書き込み中　{self._path or self._folder}'
+
+    def _forget(self):
+        self._parts.clear()
+        self._held = 0
+
+    # ---- 書くスレッドの中 ----
+
+    def _work(self):
+        try:
+            if self._make():
+                while (parts := self._next()) and self._write(b''.join(parts)):
+                    self._wrote(parts)
+        except Exception as error:  # 起きないはずのこと．記録が止まったのに，続いているように見せない
+            self._fail(type(error).__name__)
+        self._finish()
+
+    def _make(self):
+        """始めのファイルを作る．作れて，まだ止められていなければ真．"""
+        try:
+            self._create(self._folder)
+        except (OSError, TypeError, ValueError) as error:
+            reason = _file_error(error) if isinstance(error, OSError) else '記録先の指定なし'
+            self._notice = self._move(self._folder) or f'記録できません．{reason}'
+            if self._file is None:
+                return False
+        with self._turn:
+            if self._stopped:
+                return False
+            self._made, self._path = True, str(self._file.name)
+            self._turn.notify_all()
+        return True
+
+    def _next(self):
+        """次に書く分．たまっていれば，まとめる．遅い保存先でも追いつくように．止められて，残りもなければ空．"""
+        with self._turn:
+            self._turn.wait_for(lambda: self._parts or not self.taking)
+            most, parts, size = 0 if self._full() else min(BATCH, self._limit() - self._size), [], 0
+            for _, data in self._parts:
+                parts.append(data)
+                size += len(data)
+                if size >= most:  # 分ける大きさに届いた分まで．続きは，次のファイルに入る
+                    break
+            return parts
+
+    def _wrote(self, parts):
+        with self._turn:
+            for data in parts:
+                self._parts.popleft()
+                self._held -= len(data)
+            self._turn.notify_all()
+
+    def _finish(self):
+        """閉じて，終わりにする．"""
+        error = self._close_file()
+        if error and self._path:  # ネットワークの保存先では，書けなかったことが，閉じるときに分かることがある
+            self._fail(_file_error(error))
+        with self._turn:
+            self.taking = False
+            self._forget()
+            self.over = True
+            self._turn.notify_all()
+
+    def _fail(self, reason):
+        """書けないので，やめる．"""
+        with self._turn:
+            self.taking = False
+            self._tell(f'記録の終わりを書けません．{reason}　{self._path}' if self._stopped else f'記録を止めました．{reason}')
+            self._path, self._bytes = '', 0
+
+    def _create(self, folder):
+        """新しいファイルを作って，書く先にする．"""
+        folder = Path(folder)
+        folder.mkdir(parents=True, exist_ok=True)
+        self._file = _new_log(folder / _log_name(self._link.values.get('rec.name', LOG_NAME), self._port))
+        self._size = 0
+
+    def _move(self, folder):
+        """代わりのフォルダに移る．1回だけ．知らせる文を返す．代わりがないか，そこも使えなければ ''．"""
+        spare, self._spare = self._spare, None
+        if not spare:
+            return ''
+        try:
+            self._create(spare)
+        except (OSError, ValueError):
+            return ''
+        return f'{folder}を使えません．保存先　{spare}'
+
+    def _close_file(self):
+        """閉じる．失敗したら，その例外を返す．"""
+        file, self._file = self._file, None
+        try:
+            if file:
+                file.close()
+        except OSError as error:
+            return error
+        return None
+
+    def _limit(self):
+        """1つのファイルの大きさ[バイト]．環境設定の値は，記録中に変えても，次の行から効く．"""
+        return min(setting(self._link.values, 'rec.split', math.inf) * 1_000_000, SPLIT)
+
+    def _full(self):
+        """今のファイルに十分書いたか．"""
+        minutes = setting(self._link.values, 'rec.splitTime', math.inf)
+        return self._size > 0 and (self._size >= self._limit() or time.monotonic() - self._began >= minutes * 60)
+
+    def _write(self, data):
+        """書く．いっぱいなら，行の切れ目で次のファイルに分ける．失敗して記録をやめたら偽．"""
+        before = self._bytes
+        try:
+            if self._full() and (end := data.find(b'\n') + 1):
+                self._put(data[:end])
+                old = self._file
+                self._create(Path(old.name).parent)
+                old.close()
+                self._path = str(self._file.name)
+                self._put(data[end:])
+            else:
+                self._put(data)
+        except OSError as error:
+            return self._rescue(data[self._bytes - before :], error)
+        return True
+
+    def _rescue(self, rest, error):
+        """記録先が途中で使えなくなった．代わりのフォルダがあれば，書けなかった分から続ける．なければやめる．"""
+        folder, spare = Path(self._file.name).parent, self._spare
+        self._close_file()
+        try:
+            if notice := self._move(folder):
+                self._path = str(self._file.name)
+                self._put(rest)
+                with self._turn:  # 上限を超えて止めたあとなら，止めたことを残す
+                    self._tell(f'{self._error}．保存先　{spare}' if self._error else notice)
+                return True
+        except OSError as again:
+            error = again
+        self._fail(_file_error(error))
+        return False
+
+    def _put(self, data):
+        """今のファイルに書く．少しずつしか書けなくても，全部書くまで続ける．"""
+        left = memoryview(data)
+        if left and not self._size:
+            self._began = time.monotonic()
+        while left:
+            done = self._file.write(left)
+            left = left[done:]
+            self._size += done
+            self._bytes += done
+
+
 class _Session:
     """open()からclose()まで．途切れてつなぎ直す間も，同じ1つを使う．
 
     ポートを開く，読む，閉じるのは，ここのスレッドだけ．
     pyserialのcancel_readは使わない．閉じるのと重なると，番号を使い回した別のファイルに書くおそれがあるため．
-    ファイルに書くのは，記録ごとの別のスレッド．保存先が返事をしなくても，受信を止めないため．
-    錠は，_tx，_lock の順か，_file_lock，_lock の順に取る．_file_lock を持ったまま戻らないことがあるので，受信のスレッドは取らない．
+    ファイルに書くのは，記録ごとの別のスレッド（_Tape）．保存先が返事をしなくても，受信を止めないため．
+    錠は，_tx，_lock の順に取る．
     """
 
     def __init__(self, link, name, baud):
@@ -256,20 +527,7 @@ class _Session:
         self._tx = threading.Lock()  # 1回ぶんの送信と，ポートを閉じること
         self._port = None
 
-        self._tape = deque()  # 届いて，まだ書いていないバイト列．先頭は，今書いている分
-        self._turn = threading.Condition()  # 上と，次の4つ
-        self._taping = False  # 届いた分を _tape に入れるか
-        self._held = 0  # _tape の量
-        self._since = 0.0  # 先頭の分を書き始めた時刻[秒]
-        self._writer = None  # 書くスレッド
-
-        self._file_lock = threading.Lock()  # 記録のファイルと，下のもの
-        self._file = None
-        self._size = 0  # 今のファイルに書いた量
-        self._began = 0.0  # 今のファイルに書き始めた時刻[秒]
-        self._spare = None  # 記録先が使えなくなったときの，代わりのフォルダ
-        self._rec = self._last = NO_RECORD  # _last は，最後に閉じたときのもの
-        self._rec_error = ''
+        self.tape = None  # 今の記録か，最後の記録
 
         self.gga = None  # (到着時刻, 行)
 
@@ -416,7 +674,8 @@ class _Session:
 
     def _take(self, data, splitter):
         t = now_ms()
-        self._keep(data)
+        if tape := self.tape:
+            tape.put(data)
         lines = splitter.feed(data)
         with self._lock:
             t = max(t, self._told)  # 前のpoll()のnowより前には戻さない
@@ -498,12 +757,12 @@ class _Session:
             state, error = self._state, self._reason()
             if conn is not self._conn:  # 開き直す前の行が残っていた
                 state, error = 'lost', self._lost(conn[1]) + ('．再接続待ち' if self._link.retries() else '')
-            error = error or self._rec_error or ('記録の書き込み待ち' if self._tape and time.monotonic() - self._since > SLOW else '')
+            rec, note = self.tape.look(not error) if self.tape else (dict(NO_RECORD), '')
             number, port, baud = conn or (opens, self._name, self._trying)
             self._told = now
             return {
                 'state': state, 'opens': number, 'port': port, 'baud': baud, 'lines': lines, 't': times, 'now': now,
-                'dropped': self._dropped, 'error': error, 'rec': dict(self._rec),
+                'dropped': self._dropped, 'error': error or note, 'rec': rec,
             }
 
     def _lost(self, name):
@@ -514,25 +773,25 @@ class _Session:
         return self._error + ('．再接続待ち' if self._state == 'lost' and self._link.retries() else '')
 
     def status(self):
-        rec = self._rec
-        return {'state': self._state, 'port': self._name, 'path': rec['path'] if rec['on'] else ''}
+        return {'state': self._state, 'port': self._name, 'path': self.path}
 
     @property
     def path(self):
         """記録中のファイル．記録していなければ ''．"""
-        return self._rec['path']
+        tape = self.tape
+        return tape.path if tape else ''
 
-    def _refusal(self):
-        """送れない，記録できないときの理由．openなら''．"""
-        with self._lock:
-            return '' if self._state == 'open' and not self._stop.is_set() else self._reason() or NOT_OPEN
+    def _refused(self):
+        """送れない，記録できないときの理由．openなら''．_lockの中で呼ぶ．"""
+        return '' if self._state == 'open' and not self._stop.is_set() else self._reason() or NOT_OPEN
 
     def write(self, data):
         with self._tx:
             # 0.1秒ぶんずつ送る．遅い速度で長いものを送っても，時間切れにならず，途中でやめられる
             size = max(self._trying // 100, 64)
             for start in range(0, len(data) or 1, size):
-                error = self._refusal()
+                with self._lock:
+                    error = self._refused()
                 if error:
                     return {'ok': False, 'error': error}
                 part = data[start : start + size]
@@ -550,183 +809,27 @@ class _Session:
     # ---- 記録 ----
 
     def record(self, folder, spare=None):
-        if not self._file_lock.acquire(timeout=DRAIN):  # 前の記録か，もう1つの record() が，保存先から戻らない
-            return self._recording()
-        try:
-            error, notice = self._refusal(), ''
+        tape = self.tape
+        if tape and not tape.taking:
+            tape.join()  # 前の記録を書き終えるのを待つ
+        with self._lock:
+            error = self._refused()
             if error:
                 return {'ok': False, 'path': '', 'bytes': 0, 'error': error}
-            if self._file is None:
-                with self._turn:
-                    self._taping = True  # ファイルを作る間に届いた分から書く
-                try:
-                    self._create(folder)
-                    self._spare = spare
-                except (OSError, TypeError, ValueError) as error:
-                    reason = _file_error(error) if isinstance(error, OSError) else '記録先の指定なし'
-                    notice = spare and self._move(folder, spare)
-                    if not notice:
-                        self._drop_tape()
-                        return {'ok': False, 'path': '', 'bytes': 0, 'error': f'記録できません．{reason}'}
-                with self._turn:
-                    if not self._taping:  # 作っている間に，止められた
-                        self._close_file()
-                        return {'ok': False, 'path': '', 'bytes': 0, 'error': '記録できません．作る前に停止'}
-                    self._rec = {'on': True, 'path': str(self._file.name), 'bytes': 0}
-                    self._rec_error = ''
-                    self._writer = threading.Thread(target=self._write_tape, name='record', daemon=True)
-                    self._writer.start()
-            return self._recording(notice)
-        finally:
-            self._file_lock.release()
-
-    def _recording(self, notice=''):
-        """記録中の，record() の返事．止めたのにまだ書き終わっていなければ，断る．"""
-        rec = self._rec
-        if rec['on'] and self._taping:
-            return {'ok': True, 'path': rec['path'], 'bytes': rec['bytes'], 'error': notice}
-        return {'ok': False, 'path': '', 'bytes': 0, 'error': '記録できません．前の記録を書き込み中'}
-
-    def _keep(self, data):
-        """届いた分を，書くスレッドに渡す．ふだんは書き終わるまで待つ．急に終わっても，画面に出た行はもうファイルにあるように．長引いたら，待たない．"""
-        with self._turn:
-            if not self._taping:
-                return
-            if self._held + len(data) > HELD:
-                self._taping = False  # ここまでの分は，書いてから閉じる
-                self._rec_error = '記録を止めました．書き込みの遅れ'
-                self._turn.notify_all()
-                return
-            behind = bool(self._tape)
-            if not behind:
-                self._since = time.monotonic()
-            self._tape.append(data)
-            self._held += len(data)
-            self._turn.notify_all()
-            if not behind:
-                self._turn.wait_for(lambda: not self._tape, HAND)
-
-    def _drop_tape(self):
-        """書けないので，待たせた分を捨てて，やめる．"""
-        with self._turn:
-            self._taping = False
-            self._tape.clear()
-            self._held = 0
-            self._turn.notify_all()
-
-    def _write_tape(self):
-        """書くスレッド．止められるまで，届いた順に書く．止められたら，残りを書いてから閉じる．"""
-        while True:
-            with self._turn:
-                self._turn.wait_for(lambda: self._tape or not self._taping)
-                if not self._tape:
-                    break
-                data = self._tape[0]
-            self._write_file(data)
-            with self._turn:
-                if self._tape:  # 書けなくなって止めたときは，もう空
-                    self._tape.popleft()
-                    self._held -= len(data)
-                    self._since = time.monotonic()
-                self._turn.notify_all()
-        with self._file_lock:
-            if self._writer is threading.current_thread():  # 書けなくなって終わったあとに，次の記録が始まっていれば，それは閉じない
-                self._end_file()
-
-    def _create(self, folder):
-        """新しいファイルを作って，書く先にする．"""
-        folder = Path(folder)
-        folder.mkdir(parents=True, exist_ok=True)
-        self._file = _new_log(folder / _log_name(self._link.values.get('rec.name', LOG_NAME), self._name))
-        self._size = 0
-
-    def _move(self, folder, spare):
-        """代わりのフォルダに移る．知らせる文を返す．そこも使えなければ ''．"""
-        self._spare = None
-        try:
-            self._create(spare)
-        except (OSError, ValueError):
-            return ''
-        return f'{folder}を使えません．保存先　{spare}'
+            fresh = self.tape is None or self.tape.over
+            if fresh:
+                self.tape = _Tape(self._link, self._name, folder, spare)
+            tape = self.tape
+        return tape.begun(fresh)
 
     def end_record(self):
-        """止める．残りを書き終えるのを待つ．保存先から戻らなければ，待ちきらない．そのときは，戻りしだい，残りを書いて閉じる．"""
-        with self._turn:
-            self._taping = False
-            self._turn.notify_all()
-        self._rec_error = ''
-        if self._writer:
-            self._writer.join(DRAIN)
-            rec = self._rec
-            if self._writer.is_alive() and rec['on']:
-                return {'ok': True, 'path': rec['path'], 'bytes': rec['bytes'], 'error': f'記録の終わりを書き込み中　{rec["path"]}'}
-        rec, self._last = self._last, NO_RECORD
-        return {'ok': True, 'path': rec['path'], 'bytes': rec['bytes'], 'error': ''}
-
-    def _end_file(self):
-        self._close_file()
-        self._last, self._rec, self._spare = self._rec, NO_RECORD, None
-
-    def _close_file(self):
-        file, self._file = self._file, None
-        try:
-            if file:
-                file.close()
-        except OSError:
-            pass  # ためずに書いているので，失うものはない
-
-    def _full(self):
-        """今のファイルに十分書いたか．環境設定の値は，記録中に変えても，次の行から効く．"""
-        values = self._link.values
-        size = min(setting(values, 'rec.split', math.inf) * 1_000_000, SPLIT)
-        return self._size > 0 and (self._size >= size or time.monotonic() - self._began >= setting(values, 'rec.splitTime', math.inf) * 60)
-
-    def _write_file(self, data):
-        with self._file_lock:
-            if self._file is None:
-                return
-            before = self._rec['bytes']
-            try:
-                if self._full() and (end := data.find(b'\n') + 1):
-                    self._put(data[:end])
-                    old = self._file
-                    self._create(Path(old.name).parent)
-                    old.close()
-                    self._rec = {**self._rec, 'path': str(self._file.name)}
-                    self._put(data[end:])
-                else:
-                    self._put(data)
-            except OSError as error:
-                self._rescue(data[self._rec['bytes'] - before :], error)
-
-    def _rescue(self, rest, error):
-        """記録先が途中で使えなくなった．代わりのフォルダがあれば，書けなかった分から続ける．なければ止める．"""
-        folder, spare = Path(self._file.name).parent, self._spare
-        self._close_file()
-        notice = spare and self._move(folder, spare)
-        try:
-            if notice:
-                self._rec = {**self._rec, 'path': str(self._file.name)}
-                self._put(rest)
-                self._rec_error = notice
-                return
-        except OSError as again:
-            error = again
-        self._end_file()
-        self._last = NO_RECORD
-        self._rec_error = f'記録を止めました．{_file_error(error)}'
-        self._drop_tape()
-
-    def _put(self, data):
-        """今のファイルに書く．少しずつしか書けなくても，全部書くまで続ける．"""
-        left = memoryview(data)
-        if left and not self._size:
-            self._began = time.monotonic()
-        while left:
-            done = self._file.write(left)
-            left = left[done:]
-            self._size += done
-            self._rec = {**self._rec, 'bytes': self._rec['bytes'] + done}
+        tape = self.tape
+        if tape is None:
+            return {'ok': True, 'path': '', 'bytes': 0, 'error': ''}
+        result = tape.end()
+        if tape.over and not result['error']:  # 失敗は，次に始めるか止めるまで，poll() で返す
+            self.tape = None
+        return result
 
 
 class Link:
@@ -738,7 +841,8 @@ class Link:
         self.maxlines = maxlines
         self._opens = 0
         self._session = None
-        self._lock = threading.Lock()  # 上の2つ
+        self._past = []  # 閉じた接続．記録を書き終えていないか，失敗をまだ出していないかもしれないもの
+        self._lock = threading.Lock()  # 上の3つ
         self._turn = threading.Lock()  # 前のポートを閉じ終わるまで，次を開かない
         self.values = {}  # 環境設定の，初期値と違う値 {番号: 値}．入っていないものは初期値
         self._room = None  # 記録先の空き容量 (見た時刻[秒], ファイル, バイト)
@@ -840,8 +944,7 @@ class Link:
             return {'ok': False, 'baud': None, 'error': error}
 
         session = _Session(self, name, baud)
-        with self._lock:
-            old, self._session = self._session, session
+        old = self._swap(session)
         if old:
             old.cancel()
         with self._turn:
@@ -858,10 +961,26 @@ class Link:
                     self._session = None
         return dict(result)
 
-    def close(self):
-        """閉じる．記録も終える．{ok, error}"""
+    def _swap(self, session):
+        """今の接続を入れ替えて，前のものを返す．記録がまだ終わっていないかもしれないので，_past に残す．"""
         with self._lock:
-            session, self._session = self._session, None
+            old, self._session = self._session, session
+            self._past = self._open_ends() + ([old] if old else [])
+        return old
+
+    def _open_ends(self):
+        """_past のうち，書き終えていないか，失敗をまだ出していないもの．_lockの中で呼ぶ．"""
+        return [s for s in self._past if s.tape and s.tape.pending()]
+
+    def unsaved(self):
+        """プロセスを終える前に，利用者に出すこと．書けていない記録と，まだ出していない失敗．なければ ''．"""
+        with self._lock:
+            sessions = [*self._past, self._session]
+        return '\n'.join(filter(None, (s.tape.unsaved() for s in sessions if s and s.tape)))
+
+    def close(self):
+        """閉じる．記録も終える．{ok, error}．記録を書き終わらなかったこと，書けなかったことは，poll() の rec に入る．"""
+        session = self._swap(None)
         if session:
             session.cancel()
         with self._turn:  # 別のスレッドが閉じている途中なら，それも待つ
@@ -884,25 +1003,34 @@ class Link:
         """今の状態と，前に呼んでから届いた行．opensは開いた回数で，開き直しでも1増える．
 
         開き直しの前と後の行は，1回に混ぜない．前の行が残っていれば，それだけを state 'lost' と前のopensで返す．
+        recの left は，止めたあとも書いているファイル．recの error は，閉じた接続の記録のこと．どちらも，あるときだけ入る．
         """
         with self._lock:
-            session, opens = self._session, self._opens
+            session, opens, past = self._session, self._opens, [s.tape for s in self._past if s.tape]
         if session:
             state, room = session.poll(opens), self._room
             if room and state['rec']['path'] == room[1] and time.monotonic() - room[0] <= ROOM_KEEP:
                 state['rec']['free'] = room[2]
-            return state
-        return {
-            'state': 'closed', 'opens': opens, 'port': None, 'baud': None, 'lines': [], 't': [], 'now': now_ms(),
-            'dropped': 0, 'error': '', 'rec': dict(NO_RECORD),
-        }
+        else:
+            state = {
+                'state': 'closed', 'opens': opens, 'port': None, 'baud': None, 'lines': [], 't': [], 'now': now_ms(),
+                'dropped': 0, 'error': '', 'rec': dict(NO_RECORD),
+            }
+        for tape in past:  # 前の接続の記録
+            rec, note = tape.look('error' not in state['rec'])
+            if 'left' in rec:
+                state['rec'].setdefault('left', rec['left'])
+            if note:
+                state['rec']['error'] = note
+        return state
 
     def record(self, on, folder=None, spare=None):
         """記録の開始と停止．受信したままのバイト列を書く．{ok, path, bytes, error}
 
         spareは，folderが使えないときの代わり．使ったときは，okが真で，errorにそのことが入る．記録の途中で使えなくなったときも，続きをそこへ書く．
         """
-        session = self._session
+        with self._lock:
+            session, self._past = self._session, self._open_ends()
         if session:
             return session.record(folder, spare) if on else session.end_record()
         return {'ok': not on, 'path': '', 'bytes': 0, 'error': NOT_OPEN if on else ''}

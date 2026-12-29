@@ -10,6 +10,7 @@
 呼び出しごとに別のスレッドで動かす．pywebviewと同じく，続けて呼んだものが，呼んだ順に動くとは限らない．
 """
 
+import errno
 import json
 import os
 import random
@@ -391,6 +392,24 @@ class Partners:
             part.kill()
 
 
+class Disk:
+    """返事をしない保存先．go() のあと，本物のファイルに書く．fullなら失敗する．"""
+
+    def __init__(self, file):
+        self._file, self.name, self.close = file, file.name, file.close
+        self._gate, self._full = threading.Event(), False
+
+    def write(self, data):
+        self._gate.wait(30)
+        if self._full:
+            raise OSError(errno.ENOSPC, 'x')
+        return self._file.write(data)
+
+    def go(self, full):
+        self._full = full
+        self._gate.set()
+
+
 class Rig(Partners):
     """試験から呼ぶ道具．_kit.js が包んでいる．"""
 
@@ -425,6 +444,14 @@ class Rig(Partners):
         using = session and session._name == board.device
         self.looked.clear()
         board.drop(seconds, lambda: using and self.looked.wait(20))
+
+    def disk_stuck(self):
+        """今の記録の書き込みを，disk_go() まで戻らなくする．"""
+        tape = self.link._session.tape
+        self._disk = tape._file = Disk(tape._file)
+
+    def disk_go(self, full):
+        self._disk.go(full)
 
     def _look(self):
         found = self.listing()

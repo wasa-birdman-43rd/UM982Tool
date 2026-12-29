@@ -392,9 +392,13 @@ function toggleLink() {
   if (!port) return choosePort();
   return join();
 }
-function join() {
-  const { device } = port, baud = settings.baud;
-  return connect(() => SRC.serial(APP.poller, device, baud));
+/* 選んでいるポートへつなぐ．つながったら，次の起動で「前回のポート」にする．製造番号のない変換ICは，名前が変わると，利用者がつなぐまで，前の名前のまま */
+async function join() {
+  const mine = port, baud = settings.baud;
+  await connect(() => SRC.serial(APP.poller, mine.device, baud));
+  if (port !== mine || !serialOpen() || settings.port?.device === mine.device) return;
+  settings.port = { device: mine.device, id: mine.id };
+  APP.save();
 }
 /* 起動のときに，前回のポートへつなぐ．待つときは，現れるまで1秒ごとに見て，つながらなければやり直す．利用者がポート，接続，ログに触ったらやめる */
 let awaiting = false;
@@ -429,6 +433,7 @@ function sign(path) { if (path === logged) return; logged = path; bare = APP.tc;
 /* 記録の始まりと終わり．終わったことは，次に始めるまで，ステータスバーに出し続ける．byHandは，利用者が「記録停止」で止めたか．偽なら注意の色にする */
 let halting = false; // 「止める」をPythonに渡して，返事を待っている間
 let finished = []; // 最後に終わった記録のファイル
+let keeping = '', recNote = ''; // 終わったが，まだ「保存」と出していない記録のファイル．最後に見た，閉じた接続の記録の知らせ
 let begun = null; // 始めたあと，まだ poll() で記録中と聞いていない記録．{path, at: 始めたときの polls}．返事より先に聞いていれば null
 function startRec(path) { most = PREFS.get('rec.limit'); stopAt = most ? performance.now() + most * 60000 : null; APP.recEnd = null; finished = []; begun = path && !APP.rec.on ? { path, at: polls } : null; }
 function endRec(byHand, ...files) { finished.push(...files); stopAt = null; APP.recEnd ||= { time: new Date().toTimeString().slice(0, 8), byHand: byHand && !timeUp, ...(byHand && timeUp && { auto: true }) }; }
@@ -460,9 +465,17 @@ function onStatus(p) {
     const rec = p.rec.on && finished.includes(p.rec.path) ? NOREC : p.rec; // 止める前に聞いた結果が，止めたあとに届くことがある
     const was = APP.rec.on ? APP.rec.path : begun && polls > begun.at + 1 ? begun.path : ''; // 始めたあとの1つ目は，始める前に聞いた結果のことがある
     if (was && !rec.on) {
-      if (!p.error) APP.say(`保存　${was}`); // 切断などで終わったときも，置き場所を知らせる
       endRec(halting, was);
       begun = null;
+      keeping = was;
+    }
+    const note = rec.error || ''; // 閉じた接続の記録を，書き終わらなかったか，書けなかった．次につなぐか記録するまで届き続けるので，消えたら出し直す．ほかの知らせは隠さない
+    if (note && (note !== recNote || !said)) APP.say(note); else if (!note && recNote) unsay(recNote);
+    recNote = note;
+    if (rec.left) keeping = rec.left;
+    else if (keeping && rec === p.rec) { // 止める前に聞いた結果では，まだ決めない
+      if (!p.error && !note) APP.say(`保存　${keeping}`); // 切断などで終わったときも，置き場所を知らせる．書き終わるまでは出さない
+      keeping = '';
     }
     if (rec.on && !APP.rec.on) startRec();
     APP.rec = rec;
@@ -667,8 +680,8 @@ const ACTS = {
     halting = !on;
     const r = await call('record', on);
     halting = false;
-    if (!on) { stopping = false; if (r.ok) { endRec(!!r.path, APP.rec.path, r.path); APP.rec = NOREC; } } // 次の poll() を待たない．待つ間に押した「記録」が，また「止める」になる．pathが空なら，止める前に終わっていた
-    if (!r.ok) APP.say(r.error); else if (on) { startRec(r.path); sign(r.path); if (r.error) APP.say(r.error); } else if (r.path) APP.say(r.error ? r.error : timeUp ? `記録　自動停止　${most} 分　保存　${r.path}` : `保存　${r.path}`); // 始めたときの error は，保存先が使えず，ほかの場所に書いている知らせ
+    if (!on) { stopping = false; if (r.ok) { endRec(!!r.path, APP.rec.path, r.path); APP.rec = NOREC; if (r.error) keeping = r.path; } } // 次の poll() を待たない．待つ間に押した「記録」が，また「止める」になる．pathが空なら，止める前に終わっていた
+    if (!r.ok) APP.say(r.error); else if (on) { startRec(r.path); sign(r.path); if (r.error) APP.say(r.error); } else if (r.path || r.error) APP.say(r.error ? r.error : timeUp ? `記録　自動停止　${most} 分　保存　${r.path}` : `保存　${r.path}`); // 始めたときの error は，保存先が使えず，ほかの場所に書いている知らせ
   } },
   csv: { label: 'CSVで書き出す', can: () => isLog() || APP.rx.rows.length > 0, run: async () => {
     const name = isLog() && APP.src.name, sim = isFake(fakeText()), rows = name ? await APP.src.rows() : APP.rx.rows;

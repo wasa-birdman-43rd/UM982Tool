@@ -88,6 +88,25 @@ suite(() => {
     await exe.until('元の大きさ', () => place(exe), first);
   });
 
+  scene('最大化してから最小化して閉じても，次は最大化で開く．最大化せずに最小化したら，元の大きさで開く', prefs({ 'window.restore': true }, { window: { x: 40, y: 30, w: 900, h: 640, max: false } }), async (exe) => {
+    const first = await place(exe);
+    /* 最小化して閉じ，開き直す．Windowsが返した印（flags）は，いつも注釈に残す．開いた形と残した値は，違えば失敗の文に出る */
+    const again = async (title, max) => {
+      await exe.win('minimize');
+      await exe.until('最小化', async () => (await main(exe)).minimized, true);
+      exe.note(`${title}のときのGetWindowPlacement（flagsの2が，元に戻すと最大化）`, await exe.win('placement'));
+      await exe.restart();
+      await exe.until(`${title}から開き直した形［最大化，残した値］`, async () => [(await place(exe))[1], exe.settings()?.window?.max], [max, max]);
+    };
+    await exe.win('maximize');
+    await exe.until('最大化', async () => (await place(exe))[1], true);
+    await again('最大化→最小化', true);
+    await exe.win('restore');
+    await exe.until('元の大きさ', () => place(exe), first);
+    await again('ふつう→最小化', false);
+    A.deepEqual(await place(exe), first);
+  });
+
   scene('画面の外の場所が残っていたら，見える所に戻す', prefs({ 'window.restore': true }, { window: { x: -30000, y: 25000, w: 900, h: 640, max: false } }), async (exe) => {
     const [[x, y]] = await place(exe), size = await exe.page.evaluate(() => [screen.width * devicePixelRatio, screen.height * devicePixelRatio]);
     A.ok(x >= -8 && y >= -8 && x < size[0] - 100 && y < size[1] - 30, `${x} ${y} ${size}`);

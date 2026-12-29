@@ -54,6 +54,24 @@ test('方位：片方の端だけを決めても，出ている値はまとま�
   await ui.ev(() => { PREFS.set('graph.y.hdg.lo', null); PREFS.set('graph.y.hdg.hi', 350); }); // 350〜360と0〜10は，上端の上に出す
   A.deepEqual(marks(await drawing(ui, 'series')).map(([k]) => k), [`上 ${main}`]);
 });
+test('方位：片方の端だけを決めたとき，その端が読みで内側の値は，端の近くでも消えない．0°，360°，±180°は，どの値も内側', async () => {
+  await ui.set('graph.bands.std', ['hdg']);
+  const main = await color(ui, 'main'), wave = (at) => Array.from({ length: 40 }, (_, i) => [heading({ hdg: (at + 2 * Math.sin(i / 4) + 360) % 360 })]);
+  /* [書き方, 端, 決めた値, 方位, 全部見えるか]．方位は±2°で揺れる */
+  for (const [form, side, edge, at, inside] of [
+    ['360', 'lo', 0, 355, true], ['360', 'lo', 0, 5, true], ['360', 'hi', 360, 5, true], ['360', 'hi', 360, 355, true], ['180', 'lo', -180, 175, true], ['180', 'hi', 180, 185, true],
+    ['360', 'lo', 0, 0, true], ['360', 'hi', 360, 0, true], ['180', 'lo', -180, 180, true], // 端をまたぐ
+    ['360', 'lo', 5, 355, true], ['360', 'hi', 355, 5, true], ['360', 'lo', 350, 5, true], ['360', 'hi', 10, 355, true], ['360', 'lo', -10, 355, true],
+    ['360', 'lo', 104, 100, false], ['360', 'hi', 140, 145, false], ['360', 'lo', 350, 345, false], ['180', 'lo', -170, -174, false], // 端の少し外は，▼か▲
+  ]) {
+    await ui.ev(() => { for (const k of ['lo', 'hi']) PREFS.set(`graph.y.hdg.${k}`, null); });
+    await set({ 'fmt.heading': form, [`graph.y.hdg.${side}`]: edge });
+    await run(ui, wave(at));
+    const d = await drawing(ui, 'series'), ys = d.lines.filter((l) => l.color === main).map((l) => l.y), jump = Math.max(...ys.slice(1).map((y, i) => Math.abs(y - ys[i])));
+    const seen = d.fills.length === 0 && ys.length > 10 && jump < d.h / 4;
+    A.equal(seen, inside, JSON.stringify([form, side, edge, at, d.fills.length, ys.length, jump, d.h]));
+  }
+});
 test('縦軸の外：主と副は，それぞれの色の印．入っている線には付かない．決めなければ出ない', async () => {
   const sat = (cn) => [[1, 10, 40, cn], [2, 40, 160, cn]], sets = Array.from({ length: 40 }, () => [gsv('GSV', sat(45)), gsv('GSVH', sat(25))]), [main, sub] = [await color(ui, 'main'), await color(ui, 'sub')];
   await ui.set('graph.bands.std', ['cn']);
