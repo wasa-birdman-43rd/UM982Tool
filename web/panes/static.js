@@ -4,11 +4,28 @@
 const { el, text } = APP;
 const COLS = [['item', '項目', '', 52], ['mean', '平均', 'r', null], ['sd', 'σ', 'r', 56], ['max', '最大の|偏り', 'r', 72], ['unit', '単位', '', 36], ['count', '点数', 'r', 46], ['miss', '欠落', 'r', 40]];
 /* earlyは，最初の行から測る．waitingは，押してから1行も届いていない．costは，前の計算にかかった時間．t0は，最初の行を測った時刻（APP.t） */
-let test, t0 = 0, from = '', begun = false, early = false, waiting = false, seen = 0, at = -Infinity, cost = 0, result = null, table, wide, dur, mark, buttons, rows = [], place = [], units = [];
+let test, t0 = 0, from = '', begun = false, early = false, waiting = false, seen = 0, at = -Infinity, cost = 0, result = null, table, heads, fitted = '', dur, mark, buttons, rows = [], place = [], units = [];
 
 const KIND = { hdg: 'heading', pitch: 'pitch', u: 'height' }; // 値の種類（units.js）．ほかは長さ
 const calc = () => test.result(test.on && !early ? APP.t : seen, UNITS.heightKey());
 const time = (s) => `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(Math.floor(s) % 60).padStart(2, '0')}`;
+/* 項目の名前と平均の値が入らないときだけ，「最大の偏り」（見出しは2行になる）と「欠落」の空きを回す．足りなければ，横に送る */
+function fit() {
+  const key = `${table.parentNode.clientWidth}|${rows.map((r) => r.map((c) => c.textContent))}`;
+  if (key === fitted || !table.parentNode.clientWidth) return;
+  fitted = key;
+  const both = [table, table.nextSibling], line = document.createRange();
+  COLS.forEach(([, , , w], i) => { heads[i].style.width = w ? `${w}px` : ''; });
+  for (const n of both) n.style.minWidth = '';
+  const need = (i, least) => Math.max(least, ...rows.map((r) => { line.selectNodeContents(r[i]); return Math.ceil(APP.rect(line).width) + 11; })); // 11は，左右の空きと線
+  const now = heads.map((th) => th.offsetWidth), name = Math.max(now[0], need(0, 35));
+  let lack = name - now[0] + need(1, 35) - now[1];
+  if (lack <= 0 && name === now[0]) return;
+  const set = (i, w) => heads[i].style.setProperty('width', `${w}px`, 'important'); // 狭い枠の幅（style.css）より強く
+  set(0, name);
+  for (const [i, least] of [[3, 47], [6, 35]]) { const give = Math.max(0, Math.min(lack, now[i] - need(i, least))); set(i, now[i] - give); lack -= give; }
+  if (lack > 0) for (const n of both) n.style.minWidth = `${table.offsetWidth + lack}px`;
+}
 /* 計算は毎秒1回まで．長い試験で時間がかかるようになったら，その20倍はあける．押したときはすぐ */
 function show(now = false) {
   if (now || (test.on && performance.now() - at >= Math.max(1000, cost * 20))) {
@@ -18,8 +35,6 @@ function show(now = false) {
     cost = at - began;
   }
   const items = (result || test.result(0)).items, ell = UNITS.heightKey() === 'ell';
-  // 「楕円体高」が切れない幅．狭い枠では，その分を「最大の偏り」から取る（見出しは2行になる）．平均の値を切らないため
-  for (const [th, w] of [[wide[0], ell ? 60 : 52], [wide[1], ell && table.clientWidth < 390 ? 64 : 72]]) if (th.style.width !== `${w}px`) th.style.width = `${w}px`;
   text(dur, begun ? time(result.dur) : '—');
   items.forEach((x, i) => {
     const kind = KIND[x.key] || 'length', d = PREFS.get(/^(heading|pitch)$/.test(kind) ? 'fmt.testAngleDigits' : 'fmt.testLengthDigits'), put = (v) => UNITS[kind === 'heading' ? 'pitch' : kind](v, d); // 方位も，σと偏りは角度の差
@@ -31,6 +46,7 @@ function show(now = false) {
     const v = begun ? [UNITS[kind](x.mean, d), put(x.sd), put(x.max), String(x.n), String(x.miss)] : ['—', '—', '—', '—', '—'];
     [kind === 'height' && ell ? UNITS.name(kind) : x.label, ...v.slice(0, 3), kind === 'length' ? UNITS.unit(kind) : x.unit, ...v.slice(3)].forEach((s, k) => text(rows[i][k], s));
   });
+  fit();
   text(place[0], UNITS.lat(begun ? result.lat : null));
   text(place[1], UNITS.lon(begun ? result.lon : null));
   for (const n of units) text(n, UNITS.unit('lat'));
@@ -53,7 +69,7 @@ APP.pane({
     dur = el('b');
     mark = el('span', { class: 'x', hidden: true, 'data-help': 'status.fake' });
     table = el('table', { id: 'static', class: 'fix' }, el('tr', null, COLS.map(([id, title, cls, w]) => el('th', { class: cls || null, style: w ? `width:${w}px` : null, 'data-help': `static.${id}` }, APP.folds(title)))));
-    wide = ['item', 'max'].map((id) => table.querySelector(`[data-help="static.${id}"]`));
+    heads = [...table.rows[0].cells];
     place = ['平均緯度', '平均経度', '解'].map(() => el('td', { class: 'r' }));
     body.append(el('div', { class: 'bar' }, buttons[0], buttons[1], el('span', { 'data-help': 'static.dur' }, '経過時間', dur), mark, el('i'), buttons[2]), table,
       el('table', { class: 'fix' }, ['平均緯度', '平均経度', '解'].map((name, i) => el('tr', { 'data-help': `static.${['lat', 'lon', 'quality'][i]}` }, el('th', { style: 'width:84px' }, name), place[i], i < 2 ? units[units.push(el('td', { style: 'width:122px' })) - 1] : el('td', { style: 'width:122px' }))))); // 解の種類が途中で変わると，ばらつきはその分も含む

@@ -70,7 +70,7 @@ const VALUES = [
   ['zz.order', [['utc'], ['lon', 'utc']], [[], ['lat'], ['utc', 'utc'], ['utc', 'x'], 'utc', { 0: 'utc' }, null]],
   ['zz.list', [[], [{ name: '版', cmd: 'VERSIONA' }]], [[{ name: '版' }], [{ name: '版', cmd: 'A\nB' }], [{ name: ' ', cmd: 'A' }], [{ name: '版', cmd: '日本語' }], [{ name: '版', cmd: 'A', more: 1 }], Array(4).fill({ name: 'a', cmd: 'A' }), [null], 'x', null]],
   ['zz.key', [null, 'F2', 'Space', 'Ctrl+Digit1', 'Alt+KeyB', 'Ctrl+Shift+KeyS', 'Ctrl+Comma'],
-    ['', 'KeyA', 'Shift+KeyA', 'F10', 'F12', 'Ctrl+KeyC', 'Ctrl+KeyV', 'Ctrl+KeyZ', 'Ctrl+Alt+KeyA', 'Alt+F4', 'Enter', 'Ctrl+Tab', 'Escape', 'Shift+Ctrl+KeyA', 'F13', 'Meta+KeyA', 'Ctrl+toString', 3]],
+    ['', 'KeyA', 'Shift+KeyA', 'F10', 'F12', 'Ctrl+KeyC', 'Ctrl+KeyV', 'Ctrl+KeyZ', 'Ctrl+Alt+KeyA', 'Alt+F4', 'Alt+KeyF', 'Alt+Shift+KeyH', 'Enter', 'Ctrl+Tab', 'Escape', 'Shift+Ctrl+KeyA', 'F13', 'Meta+KeyA', 'Ctrl+toString', 3]],
 ];
 test('9つの型：使える値と，使えない値', () => {
   const P = load();

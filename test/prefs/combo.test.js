@@ -163,7 +163,7 @@ test('ヘルプと使い方の文も，今の単位と名前になる．戻す�
   A.deepEqual(ids(/ \[m\]/), ['nav.alt', 'scatter.alt', 'series.alt', 'static.u', 'twopoint.alt', 'twopoint.su', 'twopoint.u']);
   A.deepEqual(ids(/m\/s/), []);
   A.deepEqual(ids(/標高/), ['message.GGA']); // 届いた文の中身の説明
-  A.deepEqual(ids(/UTC/), ['manual.record', 'menu.csv', 'nav.utc']); // CSVは「UTCとm」にしてある．nav.utc は，UTCとの差の説明
+  A.deepEqual(ids(/UTC/), ['fields.unit', 'manual.record', 'menu.csv', 'nav.utc']); // fields.unit は，届いた字の時刻がいつもUTCなこと．CSVは「UTCとm」にしてある．nav.utc は，UTCとの差の説明
   A.deepEqual(ids(/[緯経]度 \[/), []); // 度分秒は，値の中に記号が入る
   await ev(() => PREFS.resetAll());
   A.deepEqual(await texts(), was);

@@ -273,7 +273,7 @@ td.in>div{display:flex}
 #fields th:nth-child(1){width:44px}#fields th:nth-child(2){width:160px}#fields th:nth-child(3){width:240px}
 #fields td:nth-child(3){white-space:normal;overflow-wrap:anywhere}
 /* 枠が狭いときの形．列は減らさない．境目の幅は，縦のスクロールバー（14 px）が出ても横に送らずに済むところ */
-.pane-config,.pane-fields,.pane-rtcm,.pane-static{container-type:inline-size}
+.pane-config,.pane-fields,.pane-rtcm,.pane-static,.pane-nav{container-type:inline-size}
 .pane-corr{container-type:size}
 /* 低い枠では，配信局の一覧の中では送らず，枠だけを送る．上の欄と表（約310 px）と，一覧の96 pxが入らない高さ */
 @container (max-height:409px){
@@ -321,6 +321,8 @@ td.in>div{display:flex}
   #fields th:nth-child(1){width:36px}#fields th:nth-child(2){width:120px}#fields th:nth-child(3){width:112px}
 }
 @container (max-width:303px){
+  /* 度分秒とkm/hは，はじめの書き方より長い */
+  #nav.long :is(td,th){padding:1px 3px}
   #fields{min-width:224px}
   #fields td,#fields th{padding:1px 3px}
   #fields th:nth-child(1){width:30px}#fields th:nth-child(2){width:62px}#fields th:nth-child(3){width:104px}

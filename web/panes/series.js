@@ -21,7 +21,8 @@ const BANDS = {
 };
 const SPANS = [[30, '30 s'], [60, '60 s'], [120, '2 min'], [300, '5 min'], [600, '10 min']];
 const keysOf = (id) => BANDS[id].keys || [[id === 'alt' ? UNITS.heightKey() : id, 'main', '']];
-const show = (id, v) => { const b = BANDS[id]; return v == null ? '—' : b.show ? b.show(v) : `${b.kind ? UNITS[b.kind](v) : APP.num(v, b.digits)} ${b.unit || UNITS.unit(b.kind)}`; };
+/* 値がなくても，前からのσと目盛りは残る．長さの単位を変えているときは，単位も残す */
+const show = (id, v) => { const b = BANDS[id]; return v == null ? (b.kind === 'length' && PREFS.changed('fmt.length') ? `— ${UNITS.unit(b.kind)}` : '—') : b.show ? b.show(v) : `${b.kind ? UNITS[b.kind](v) : APP.num(v, b.digits)} ${b.unit || UNITS.unit(b.kind)}`; };
 /* 目盛りの字．角度は0〜360に直してから．σは，値より1桁細かく．方位のσは角度の差なので，±180にしない */
 const label = (b) => (v, d) => (b.kind ? UNITS[b.kind](b.wrap ? ((v % b.wrap) + b.wrap) % b.wrap : v, d) : null);
 const spreadOf = (b, v) => { const s = b.spread(v), d = PREFS.get(b.some) + 1; return b.kind === 'length' ? UNITS.length(s, d) : APP.num(s, d); };

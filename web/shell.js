@@ -542,7 +542,7 @@ const ACTS = {
     const lack = UM.SETTINGS.filter((s) => s.type !== 'read').length - Object.keys(UM.importConfig(text).values).length; // 基板から読めていない項目は，ファイルに入らない
     if (r.ok) APP.say(`保存　${r.path}${lack ? `　—の項目 ${lack}` : ''}`);
   } },
-  prefs: { label: '環境設定', key: 'Ctrl+,', run: (id) => APP.prefs.open(id) },
+  prefs: { label: '環境設定', key: 'Ctrl+,', run: (id) => { if (maxed === 'manual') closeManual(); APP.prefs.open(id); } }, // 使い方の間は，窓が隠れている．先に閉じる
   quit: { label: '終了', can: () => !!APP.api, run: async () => { await APP.save(); call('quit'); } },
 
   layout: { check: (id) => settings.layout === id, run: (id) => { if (LAYOUTS[id]) { settings.layout = id; useLayout(); APP.save(); } } },

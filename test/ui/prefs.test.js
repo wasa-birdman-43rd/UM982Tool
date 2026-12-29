@@ -240,9 +240,11 @@ test('検索と「変えた項目だけ」：全部の分類から，名前，�
   A.deepEqual([await shown(), await count()], [['diag.len'], `1 / ${all}`]);
   A.equal(await p.locator('#prefs tr.g').textContent(), '診断，しきい値');
   await find.fill('ＣＭ'); // 全角と大文字
-  A.deepEqual(await shown(), ['fmt.length', 'fmt.lengthDigits', 'fmt.testLengthDigits', 'diag.len']);
-  await find.fill('試験 キー');
-  A.deepEqual(await shown(), ['zz.key', 'zz.key2']);
+  A.deepEqual((await shown()).filter((id) => /^(fmt|diag|zz)\./.test(id)), ['fmt.length', 'fmt.lengthDigits', 'fmt.testLengthDigits', 'diag.len']); // ほかの分類の項目が増えても，この試験は変えない
+  for (const [s, id] of [['試験 キー甲', 'zz.key'], ['キー乙　試験', 'zz.key2']]) { // 分類の名前と項目の名前．両方が当たるものだけ
+    await find.fill(s);
+    A.deepEqual(await shown(), [id]);
+  }
   await find.fill('大きいと遅い');
   A.deepEqual(await shown(), ['zz.number']);
   await find.fill('ありえない語');
@@ -251,11 +253,46 @@ test('検索と「変えた項目だけ」：全部の分類から，名前，�
   await ev(() => { PREFS.set('diag.len', 4); PREFS.set('zz.number', 5); });
   await only.check();
   A.deepEqual(await shown(), ['diag.len', 'zz.number']);
-  A.deepEqual(await p.locator('#prefs nav em').evaluateAll((a) => a.map((n) => n.textContent)), ['', '1', '1']);
+  A.deepEqual(await p.locator('#prefs nav button').evaluateAll((a) => a.map((n) => [n.dataset.group, n.lastChild.textContent]).filter(([, s]) => s)), [['diag', '1'], ['test', '1']]);
   await row('zz.number').getByText('戻す').click();
   A.deepEqual(await shown(), ['diag.len']);
   await group('診断'); // 分類を押すと，2つとも解ける
   A.deepEqual([await only.isChecked(), (await shown()).includes('diag.bad')], [false, true]);
+});
+
+test('「変えた項目だけ」：初期値へ書き直した行が消えても，次に押したものと，Tabで移った先が効く', async () => {
+  const only = p.locator('#prefs .top input[type=checkbox]'), box = (id) => row(id).locator('input'), set = (v) => ev((all) => { PREFS.resetAll(); for (const [k, x] of Object.entries(all)) PREFS.set(k, x); }, v);
+  /* 押し下げと，離すまでの間に0.2秒．マウスの普通の押し方 */
+  const press = async (at) => { const r = await at.boundingBox(); await p.mouse.move(r.x + r.width / 2, r.y + r.height / 2); await p.mouse.down(); await sleep(200); await p.mouse.up(); await sleep(50); };
+  await set({ 'diag.bad': 5, 'diag.useCorr': false, 'diag.len': 4 });
+  await only.check();
+  A.deepEqual(await shown(), ['diag.bad', 'diag.len', 'diag.useCorr']);
+  await box('diag.bad').fill('2');
+  await press(box('diag.useCorr'));
+  A.deepEqual([await get('diag.bad'), await get('diag.useCorr'), await shown()], [2, true, ['diag.len']]);
+  await set({ 'diag.bad': 5, 'diag.fixLevel': 'fix', 'diag.len': 4 }); // 一覧を開くボタンと，「戻す」
+  await box('diag.bad').fill('2');
+  await press(row('diag.fixLevel').locator('.pick'));
+  A.equal(await p.locator('.pop [role^=menuitem]').count(), 4);
+  await p.keyboard.press('Escape');
+  await box('diag.len').fill('3');
+  await press(row('diag.fixLevel').getByText('戻す'));
+  A.deepEqual([await get('diag.len'), await get('diag.fixLevel'), await shown()], [3, 'any', []]);
+  await set({ 'diag.bad': 5, 'diag.len': 4, 'diag.age': 20 });
+  await row('diag.bad').locator('.b button').focus(); // 「戻す」で行が消えたら，次の行へ
+  await p.keyboard.press('Enter');
+  A.deepEqual([await shown(), await focus()], [['diag.len', 'diag.age'], '基線長の差の上限']);
+  await box('diag.len').fill('3');
+  await p.keyboard.press('Shift+Tab'); // 前の部品（検索の並び）へ．行が消えても，フォーカスは残る
+  A.deepEqual([await shown(), await ev(() => document.activeElement !== document.body)], [['diag.age'], true]);
+  await set({ 'diag.bad': 5, 'diag.len': 4 });
+  await box('diag.bad').focus();
+  await box('diag.bad').fill('2');
+  await p.keyboard.press('Tab'); // 自分の行の「戻す」へ移るはずだった
+  A.deepEqual([await shown(), await focus()], [['diag.len'], '基線長の差の上限']);
+  await box('diag.len').fill('3');
+  await p.keyboard.press('Enter'); // 最後の1行が消えても，窓の中に残る
+  A.deepEqual([await shown(), await ev(() => document.querySelector('#prefs').contains(document.activeElement))], [[], true]);
 });
 
 test('戻す：1つは確認なし．全部は確認し，はじめに選んでいるのは「やめる」', async () => {
@@ -295,6 +332,46 @@ test('F1：使い方のその項目を出し，閉じたら元の所へ戻る．
   A.deepEqual([await p.locator('#tip').count(), await p.locator('#prefs').count()], [0, 1]);
   await p.keyboard.press('Escape');
   A.equal(await p.locator('#prefs').count(), 0);
+});
+
+test('使い方と環境設定は，あとから開いた方が出る．どちらの順でも，窓が隠れたままにも，勝手に消えもしない', async () => {
+  const state = () => ev(() => [!!document.querySelector('#prefs:not([hidden])'), !!document.querySelector('#p-manual:not([hidden])')]), wide = async (w) => { await p.setViewportSize({ width: w, height: 860 }); await sleep(100); };
+  const byMenu = async () => { await p.locator('#menu span').first().click(); await p.locator('.pop [data-help="menu.prefs"]').click(); };
+  await p.mouse.move(1, 1);
+  for (const again of [() => p.keyboard.press('Control+Comma'), byMenu]) {
+    await p.keyboard.press('F1'); // 環境設定から使い方へ，また環境設定へ
+    A.deepEqual(await state(), [false, true]);
+    await again();
+    A.deepEqual([await state(), await focus()], [[true, false], 'prefs-find']);
+    await wide(1430);
+    A.deepEqual(await state(), [true, false]);
+    await wide(1440);
+  }
+  await p.keyboard.press('Escape');
+  for (const again of [() => p.keyboard.press('Control+Comma'), byMenu]) {
+    await p.keyboard.press('F1'); // 使い方を先に
+    A.deepEqual(await state(), [false, true]);
+    await again();
+    A.deepEqual([await state(), await focus()], [[true, false], 'prefs-find']);
+    await wide(1430);
+    A.deepEqual(await state(), [true, false]);
+    await wide(1440);
+    await p.keyboard.press('Escape');
+    A.deepEqual(await state(), [false, false]);
+  }
+});
+
+test('Altのキー：メニューを開くものだけを「メニューのキー」として断る．窓の下にも書く', async () => {
+  const at = {};
+  await p.locator('#prefs h2 button').focus();
+  for (const c of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') {
+    await p.keyboard.press(`Alt+Key${c}`);
+    at[c] = [await p.locator('.pop').count() > 0, await ev((v) => PREFS.check('zz.key', v), `Alt+Key${c}`)];
+    if (at[c][0]) await p.keyboard.press('Escape');
+  }
+  A.equal(Object.values(at).filter(([open]) => open).length, 7);
+  for (const [c, [open, got]] of Object.entries(at)) A.deepEqual(got, open ? { ok: false, why: 'メニューのキー' } : { ok: true, why: '' }, c);
+  A.equal(await p.locator('#prefs .fixed').textContent(), '変えられないキー　Esc，Enter，Tab，矢印，Alt，Altとメニューの文字（F V R C A W H）');
 });
 
 test('窓：つかんで動かしても，画面の外へ出ない．小さい画面でも収まり，字が切れない', async () => {

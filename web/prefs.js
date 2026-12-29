@@ -140,6 +140,7 @@ function badKey(v) {
   const m = /^((?:Ctrl\+)?(?:Alt\+)?(?:Shift\+)?)(\w+)$/.exec(v), code = m && m[2], ctrl = m && m[1].includes('Ctrl'), alt = m && m[1].includes('Alt');
   if (!m || !keyName(code)) return '使えないキー';
   if (ctrl && alt) return 'Ctrl+Altは使えない'; // 右のAltの字と重なる
+  if (alt && /^Key[FVRCAWH]$/.test(code)) return 'メニューのキー'; // shell.js の MENUS の文字
   if (/^F1[02]$/.test(code) || (alt && code === 'F4')) return 'Windowsが使うキー';
   if (ctrl && !alt && /^Key[ACVXYZ]$/.test(code)) return '文字の編集に使うキー';
   if (/^F\d+$/.test(code) || v === 'Space') return '';

@@ -269,7 +269,7 @@ const HELP = {
   'diag.value': { title: '値', what: '判定に使った値．「受信待ち」は，まだ届いていない印で，つないだ直後なら数秒待つ．補正データの行では，配信局などからデータが来ていない印．{tell:use}' },
   'diag.link': { title: '通信', what: '基板からの行が届き，読めているか．正常のときの値は，エラーの行数 / 届いた行数．', guide: 'エラーは{diag.bad}%まで，途切れは{diag.silent}秒未満{mark:diag.bad,diag.silent}' },
   'diag.main': { title: '主アンテナ', what: '主アンテナで受けている衛星の数と，平均の受信強度．位置は，主アンテナで求める．', guide: '{diag.satMain}機以上，平均{diag.cnMain} dB-Hz以上{mark:diag.satMain,diag.cnMain}', src: '`GPGSV`' },
-  'diag.fix': { title: '測位', what: `位置が求まっているか，どう求めたか．${QUALITY}`, src: '`GPGGA`' },
+  'diag.fix': { title: '測位', what: `位置が求まっているか，どう求めたか．${QUALITY}`, guide: '{tell:fixGuide}', src: '`GPGGA`' },
   'diag.sub': { title: '副アンテナ', what: '副アンテナで受けている衛星の数と，平均の受信強度．弱いと，方位が出ないか，当てにならない．', guide: '{diag.satSub}機以上，平均{diag.cnSub} dB-Hz以上{mark:diag.satSub,diag.cnSub}', src: '`GPGSVH`' },
   'diag.heading': { title: '方位', what: '主から副への方位と，σ（受信機が見積もったばらつき）．基線長がずれていれば，その差を出す．', guide: 'σは{diag.sigma}°まで，差は±{diag.len} cmまで{tell:intGuide}{mark:diag.sigma,diag.len,diag.headingInt}', src: '`UNIHEADINGA`，ツールバーの基線長' },
   'diag.corr': { title: '補正データ', what: '解に使われている補正データの古さ．{diag.age}秒を超えたら「注意」{mark:diag.age}．「受信待ち」は，データが来ない印，「位置待ち」は測位待ち，「RTCMなし」は形式の違い，「切断」は，つなぎ直している印．', src: '`GPGGA`，補正データの接続' },
@@ -477,7 +477,7 @@ const HELP = {
   'fields.number': { title: '番号', what: '行の中で，何番目の値か．' },
   'fields.item': { title: '項目', what: '値の名前．「—」は，意味が分からない欄．' },
   'fields.value': { title: '値', what: '届いた文字のまま．空の所と，止まったものは「—」．長い行は，はじめの300欄だけを出す．' },
-  'fields.unit': { title: '単位', what: '値の単位．分からないものと，単位のないものは空．' },
+  'fields.unit': { title: '単位', what: '値の単位．分からないものと，単位のないものは空．受信文字列の時刻と日付は，いつもUTC．' },
 
   'manual.pane': { title: '使い方', what: 'はじめに章，続けて，画面の全部の項目の説明．左の目次を押すと，そこへ移る．`Esc`で元の画面に戻る．' },
   'manual.close': { title: '閉じる（`Esc`）', what: '使い方を閉じて，元の画面に戻る．' },
@@ -516,6 +516,7 @@ const TELL = {
   cn: () => (same('diag.cnMain', 'diag.cnSub') ? PREFS.text('diag.cnMain') : `主${PREFS.text('diag.cnMain')}，副${PREFS.text('diag.cnSub')}`),
   sub: () => (same('diag.cnMain', 'diag.cnSub') && same('diag.satMain', 'diag.satSub') ? '境目は主アンテナと同じ' : `境目は${PREFS.text('diag.satSub')}機，${PREFS.text('diag.cnSub')} dB-Hz`),
   fix: () => (is('diag.fixLevel', 'any') ? '' : `環境設定の「要る解の種類」が「${PREFS.text('diag.fixLevel')}」なので，届かなければ「注意」になる．`),
+  fixGuide: () => (is('diag.fixLevel', 'any') ? '' : `${PREFS.text('diag.fixLevel')}（環境設定）`),
   int: () => (PREFS.get('diag.headingInt') ? '環境設定で，方位の解が整数解でないときも「注意」にしている．' : ''),
   intGuide: () => (PREFS.get('diag.headingInt') ? '，整数解' : ''),
   use: () => (['Main', 'Fix', 'Sub', 'Heading', 'Corr'].every((k) => PREFS.get(`diag.use${k}`)) ? '' : '「対象外」は，環境設定で外した項目．'),
@@ -528,8 +529,8 @@ const MARKS = {
 };
 const filled = (s) => s.replace(/\{(?:(\w+):)?([\w.,]+)\}/g, (whole, kind, arg) => (kind ? MARKS[kind](arg) : arg.includes('.') ? PREFS.text(arg) : whole)); // 点のない {date} などは，利用者が書く字
 const marked = Object.values(HELP).flatMap((h) => [h, ...(h.text ? [h.text] : [])]).flatMap((at) => Object.keys(at).filter((k) => typeof at[k] === 'string' && at[k].includes('{')).map((k) => [at, k, at[k]]));
-/* 環境設定が変わるたびに呼ぶ．HELP の番号には見えない */
-Object.defineProperty(HELP, 'fill', { value: () => { for (const [at, k, raw] of marked) at[k] = filled(raw); } });
+/* 環境設定が変わるたびに呼ぶ．HELP の番号には見えない．空になった欄は，ないのと同じ */
+Object.defineProperty(HELP, 'fill', { value: () => { for (const [at, k, raw] of marked) at[k] = filled(raw) || undefined; } });
 HELP.fill();
 if (node) module.exports = HELP; else root.HELP = HELP;
 })(this);

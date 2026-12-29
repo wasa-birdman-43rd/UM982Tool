@@ -5,10 +5,12 @@
 'use strict';
 const { el, text } = APP;
 const WIDTH = 900, HEIGHT = 560, EDGE = 16; // 窓の大きさと，画面との最小の空き（左右の合計）
-const FIXED = '変えられないキー　Esc，Enter，Tab，矢印，Alt';
+const FIXED = '変えられないキー　Esc，Enter，Tab，矢印，Alt，Altとメニューの文字（F V R C A W H）';
 
 let win = null, from = null; // from は，開く前にフォーカスのあった所
 let find, only, count, side, page, head, group = '', rows = [], opened = null, catching = null;
+let pressed = false, late = false; // 行のどこかを押している間と，その間に待たせた書き直し
+let going = null; // 欄を離れて値を決める間の，フォーカスの移り先
 let left = 0, top = 0, focusBack = null;
 const drafts = new Map(); // 表（list）の，まだ値にできない書きかけ
 
@@ -45,10 +47,12 @@ function field(x, { read, show, cls = '', commit = (v) => PREFS.set(x.id, v), ch
   const input = el('input', { class: `fd ${cls}`.trim(), autocomplete: 'off', spellcheck: 'false', 'aria-label': x.name, ...attrs,
     oninput: () => mark(judge()),
     onkeydown: (e) => { if (e.key !== 'Enter' || e.isComposing) return; const r = judge(); if (r.ok) { commit(r.v); input.value = last = show(); } else mark(r); },
-    onblur: () => {
+    onblur: (e) => {
       if (input.value === last) { input.classList.remove('bad'); return; }
       const r = judge();
+      going = e.relatedTarget;
       if (r.ok) commit(r.v); // だめな値は捨てる．理由の知らせは残す
+      going = null;
       input.value = last = show();
       input.classList.remove('bad');
     } });
@@ -192,14 +196,15 @@ function wanted() {
   const text = (x) => norm([x.name, x.unit, x.part, title(x), ...['what', 'change'].map((k) => (HELP[`prefs.${x.id}`] || {})[k])].filter(Boolean).join('\n').replaceAll('`', ''));
   return { all, list: PREFS.ITEMS.filter((x) => (all ? (!only.checked || PREFS.changed(x.id) || drafts.has(x.id)) && words.every((w) => text(x).includes(w)) : x.group === group)) };
 }
-/* 出す行が替わったときだけ，作り直す */
+/* 出す行が替わったときだけ，並べ直す．一度作った行は使い回し，消える行だけを外す．Tabで移る先の部品を，なくさないように */
 let drawn = '';
-function show(force = false) {
+const made = new Map(); // 番号 → 行．窓を閉じるまで
+function show() {
   const { all, list } = wanted(), key = `${all}|${list.map((x) => x.id)}`;
-  if (force || key !== drawn) {
-    const at = document.activeElement, id = page.contains(at) && at.closest('tr')?.dataset.id;
+  if (key !== drawn) {
+    const at = going || document.activeElement, was = rows, from = was.findIndex((r) => r.tr.contains(at) || (r.more && r.more.contains(at)));
     drawn = key;
-    rows = list.map(row);
+    rows = list.map((x) => made.get(x.id) || made.set(x.id, row(x)).get(x.id));
     let last = null;
     const out = [];
     for (const r of rows) {
@@ -208,8 +213,13 @@ function show(force = false) {
       last = part;
       out.push(r.tr, ...(r.more ? [r.more] : []));
     }
-    head.parentNode.replaceChildren(head, ...out);
-    if (id) (page.querySelector(`tr[data-id="${CSS.escape(id)}"] :is(input,button)`) || page).focus({ preventScroll: true });
+    for (const n of [...head.parentNode.children]) if (n !== head && !out.includes(n)) n.remove();
+    out.reduce((above, n) => { if (above.nextSibling !== n) above.after(n); return n; }, head);
+    // 使っていた行が消えたら，次の行へ．なければ前の行，それもなければ表へ
+    if (from >= 0 && !was[from].tr.isConnected) {
+      const near = [...was.slice(from + 1), ...was.slice(0, from).reverse()].find((r) => r.tr.isConnected);
+      ((near && near.tr.querySelector(':is(input,button):enabled')) || page).focus({ preventScroll: true });
+    }
   }
   text(count, `${list.length} / ${PREFS.ITEMS.length}`);
   for (const b of side.children) {
@@ -219,8 +229,20 @@ function show(force = false) {
     b.setAttribute('aria-pressed', String(!all && b.dataset.group === group));
   }
 }
-function sync() { if (!win) return; show(); for (const r of rows) r.sync(); }
-PREFS.on(() => { if (win) sync(); });
+function sync() {
+  if (!win) return;
+  if (pressed) { late = true; return; }
+  late = false;
+  show();
+  for (const r of rows) r.sync();
+}
+PREFS.on(sync);
+/* 欄に打ったあと，ほかの行を押すと，押し下げで欄の値が決まる．そこで行が消えたり伸びたりすると，離すときには別の所になり，押したことにならない．
+   離すまで，表を動かさない */
+document.addEventListener('pointerdown', (e) => { pressed = !!win && page.contains(e.target) && e.target !== page; }, true); // 送りの棒は page 自身．離した知らせが来ないことがある
+const unpress = () => { pressed = false; if (late) sync(); };
+document.addEventListener('click', (e) => { if (e.target.type === 'checkbox') pressed = false; else unpress(); }, true); // 箱は，もう入れ替わっている．書き直しは，その値を受けたあと
+for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, () => setTimeout(unpress), true); // clickのあと．clickにならない押し方もある
 
 /* ---- 窓 ---- */
 /* 置ける所．ステータスバーには重ねない．「偽データ」の字を隠さないため */
@@ -266,6 +288,9 @@ function open(id) {
     drafts.clear();
     opened = null;
     drawn = '';
+    rows = [];
+    made.clear();
+    pressed = late = false;
     if (!group) [[group]] = groups();
     build();
     const all = room();
