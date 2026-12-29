@@ -134,7 +134,7 @@ test('図の中の字も替わる：方位の目盛り，時系列の目盛り�
     APP.view.bands = ['hdg', 'len', 'alt', 'sh'];
     APP.act('show', 'scatter');
     put(window.last);
-    PREFS.resetAll();
+    PREFS.resetAll('fmt');
     for (const [k, v] of Object.entries(set)) PREFS.set(`fmt.${k}`, v);
     frame();
     frame();

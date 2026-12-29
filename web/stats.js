@@ -77,19 +77,20 @@ function level(ref) {
 const up = (ref, p) => (p.alt == null || ref.alt == null ? null : p.alt - ref.alt);
 const enu = (ref, p) => ({ ...level(ref)(p.lat, p.lon), u: up(ref, p) });
 
-/* 平均位置と，そこからのずれ．経度180°をまたいでもよい．lonとlatは同じ長さで，nullを含まない */
-function around(lat, lon) {
+/* 平均位置と，そこからのずれ．refがあれば，refからのずれ．経度180°をまたいでもよい．lonとlatは同じ長さで，nullを含まない */
+function around(lat, lon, ref) {
   const at = { lat: mean(lat), lon: diffDeg(circMean(lon), 0) };
   if (at.lon == null) return null;
-  const f = level(at), e = new Float64Array(lat.length), n = new Float64Array(lat.length);
+  const f = level(ref || at), e = new Float64Array(lat.length), n = new Float64Array(lat.length);
   for (let i = 0; i < lat.length; i++) { const d = f(lat[i], lon[i]); e[i] = d.e; n[i] = d.n; }
   return { at, e, n };
 }
 const placed = (pos) => pos.filter((p) => p.lat != null && p.lon != null);
 const column = (pos, key) => pos.map((p) => p[key]);
 
-function scatter(pos) {
-  const p = placed(pos), a = around(column(p, 'lat'), column(p, 'lon'));
+/* refは，図の中心にする位置 {lat, lon}．なければ平均の位置 */
+function scatter(pos, ref = null) {
+  const p = placed(pos), a = around(column(p, 'lat'), column(p, 'lon'), ref);
   if (!a) return null;
   const c = { ...a.at, alt: mean(column(p, 'alt')) }, pts = p.map((x, i) => ({ t: x.t, e: a.e[i], n: a.n[i], u: up(c, x), q: x.q }));
   const h = pts.map(({ e, n }) => Math.hypot(e, n));

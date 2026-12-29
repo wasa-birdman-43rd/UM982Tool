@@ -829,3 +829,28 @@ test('診断：版の返事だけが届いて，出力が1つもない基板な�
   r.feed(ver,20000);
   A.deepEqual(link(r,23000),['bad','受信なし','基本の出力']);
 });
+
+/* 位置の散らばりの「はじめの点」（環境設定） */
+const place = (q, min) => U.nmea(`GNGGA,030000.00,35${min.toFixed(4)},N,13614.7700,E,${q},20,0.6,86.4,M,37.1,M,,`);
+test('はじめの点：古い点を捨てても動かない．「統計を消去」のあとは，次の点', () => {
+  const r = new U.Rx({ maxPos: 100 });
+  A.equal(r.first(), null);
+  for (let i = 0; i < 1500; i++) r.feed(place(1, 23 + i / 1000), 1000 + i); // ためる数を超えて，はじめの方は捨てる
+  A.equal(r.pos.length, 100);
+  A.ok(r.pos[0].lat > 35 + 24.39 / 60);
+  A.deepEqual([r.first().t, r.first().lat.toFixed(9)], [1000, (35 + 23 / 60).toFixed(9)]);
+  r.clear();
+  A.equal(r.first(), null);
+  r.feed(place(1, 30), 5000);
+  A.equal(r.first().t, 5000);
+  A.equal(r.lines, 1);
+});
+test('はじめの点：使う解の種類のうちで，一番早い点', () => {
+  const r = new U.Rx(), at = (need) => { const p = r.first((q) => U.reach(q, need)); return p && p.t; };
+  [[1, 10], [5, 20], [4, 30], [2, 40], [4, 50]].forEach(([q, t]) => r.feed(place(q, 23), t));
+  A.deepEqual(['any', 'dgnss', 'float', 'fix'].map(at), [10, 20, 20, 30]);
+});
+test('reach：解の種類の細かさの順は，単独，DGNSS，Float，Fix．ほかの種類は，全部のときだけ', () => {
+  const kinds = [1, 2, 5, 4, 6, 7, 8, 0], got = (need) => kinds.filter((q) => U.reach(q, need));
+  A.deepEqual(['any', 'dgnss', 'float', 'fix'].map(got), [kinds, [2, 5, 4], [5, 4], [4]]);
+});

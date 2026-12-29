@@ -105,4 +105,4 @@ function effects(groups, table) {
     A.deepEqual([ui.errors, await ui.ev(() => PREFS.saved())], [[], {}]);
   });
 }
-module.exports = { effects };
+module.exports = { effects, start };

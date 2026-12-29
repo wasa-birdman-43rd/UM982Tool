@@ -25,7 +25,15 @@ function finish(list = points.filter((p) => p.on)) {
   show(true);
   APP.say('2点の差　停止');
 }
+/* 決めた時間がたった点を止める．最初の点から，受信元の時計で測る */
+function due() {
+  const ms = PREFS.get('test.pointStop') * 1000, i = points.findIndex((p) => p.on && p.pos.length && ms > 0 && APP.t - p.pos[0].t >= ms);
+  if (i < 0) return;
+  stop(points[i]);
+  APP.say(`点${'AB'[i]}　自動で停止`);
+}
 function take() {
+  due();
   const g = APP.rx.gga;
   if (!g || g === last) return;
   last = g;
@@ -84,6 +92,6 @@ APP.pane({
     APP.on('reset', (at) => { last = null; finish(points.filter((p) => p.on && (at || p.pos.length))); }); // ログの位置を移しても，測り終えた点は残す．終わったログで「開始」を押してから再生したときは，そのまま測る
     APP.on('source', (late) => { for (const p of points) if (late === 'sim' || (late && (!p.pos.length || p.pos[0].t >= APP.link.since))) p.from = APP.sourceName(); else { if (p.on && p.pos.length) APP.say('2点の差　停止　基板の変化'); p.pos = []; p.ell = []; p.on = false; } show(true); }); // つないだあとに届いた点だけなら，今の基板のもの．まだ1つもなければ，測り続ける
   },
-  draw() { show(); },
+  draw() { due(); show(); },
 });
 })();

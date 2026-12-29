@@ -20,15 +20,17 @@ APP.pane({
   draw(rx, t) {
     const area = PLOT.fit(canvas);
     if (!area) return;
-    const { main: M, sub: S, gray, off, ring, cross, pane } = PLOT.COLOR;
+    const { main: M, sub: S, gray, ink, off, ring, cross, pane } = PLOT.COLOR;
     const { g, w, h } = area, R = Math.max(20, Math.min(h, w) / 2 - 14), cx = w / 2, cy = h / 2;
     g.lineWidth = 1;
     g.strokeStyle = ring;
-    for (const k of [1, 2 / 3, 1 / 3]) { g.beginPath(); g.arc(cx, cy, R * k, 0, 7); g.stroke(); }
+    const step = PREFS.get('sky.step'), mask = PREFS.get('sky.mask');
+    for (let e = 0; e < 90; e += step) { g.beginPath(); g.arc(cx, cy, R * ((90 - e) / 90), 0, 7); g.stroke(); }
     PLOT.rule(g, cx - R, cy, cx + R, cy, cross);
     PLOT.rule(g, cx, cy - R, cx, cy + R, cross);
     const taken = []; // 字と印のある場所．番号を重ねない
-    if (R > 50) for (const e of [30, 60]) {
+    if (mask) { g.strokeStyle = ink; g.setLineDash([4, 3]); g.beginPath(); g.arc(cx, cy, R * ((90 - mask) / 90), 0, 7); g.stroke(); g.setLineDash([]); }
+    if (R > 50) for (const e of step === 45 ? [45] : [30, 60]) { // 10°や15°おきでは，数字が重なるので，30°おきに書く
       const y = cy - R * (1 - e / 90) + 11;
       PLOT.text(g, String(e), cx + 2, y, { color: off, size: 10 });
       taken.push([cx, y - 8, cx + 14, y]);
@@ -57,7 +59,7 @@ APP.pane({
     // 番号は，印とほかの番号に重ならないところにだけ書く
     taken.push(...marks.map((m) => [m.x - 5, m.y - 5, m.x + 5, m.y + 5]));
     const free = (a) => a[0] > 0 && a[2] < w && !taken.some((b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]);
-    for (const m of marks) for (const x of [m.x + 7, m.x - 27]) {
+    if (PREFS.get('sky.numbers')) for (const m of marks) for (const x of [m.x + 7, m.x - 27]) {
       const at = [x, m.y - 5, x + 20, m.y + 5];
       if (!free(at)) continue;
       PLOT.text(g, m.key, x < m.x ? m.x - 7 : x, m.y + 4, { size: 10, align: x < m.x ? 'right' : 'left' });
@@ -66,6 +68,7 @@ APP.pane({
     }
     PLOT.text(g, '□ 主のみ', 6, h - 8, { color: M, size: 11 });
     if (marks.some((m) => !m.a)) PLOT.text(g, '□ 副のみ', 6, h - 24, { color: S, size: 11 });
+    if (mask) PLOT.text(g, `仰角 ${mask}°`, w - 6, h - 8, { align: 'right', size: 11 });
   },
 });
 })();
