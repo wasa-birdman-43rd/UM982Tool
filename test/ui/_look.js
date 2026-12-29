@@ -342,12 +342,13 @@ async function options(page) {
     return out;
   });
 }
-/* ステータスバー：全部（9つ）が出ても，理由，診断，一時停止，記録，偽データの表示は切れない．知らせと行数から縮む．記録の欄は，記録中と，終わったあと */
+/* ステータスバー：全部（9つ）が出ても，理由，診断，一時停止，記録，偽データの表示は切れない．知らせと行数から縮む．記録の欄は，記録中と，終わったあと．
+   右端の0.5は，letters() と同じ余裕．ブラウザによって，幅の計算の端数（1/64 px）だけ窓を越える */
 async function crowded(page) {
   for (const [rec, recEnd, want] of [[{ on: true, path: '', bytes: 12345678 }, null, '記録 12.3 MB'], [{ on: false, path: '', bytes: 0 }, { time: '23:58:58', byHand: false }, '記録終了 23:58:58']]) {
     await page.evaluate(([rec, recEnd]) => { src.feed('weak', 10); APP.sim = true; APP.act('pause'); APP.link.error = 'COM13を開けません．ほかのソフトが使用中'; APP.link.dropped = 1234; Object.assign(APP, { rec, recEnd }); APP.say('保存　C:\\Users\\wasa\\Documents\\UM-center\\um982_20261227_120000.csv'); }, [rec, recEnd]);
     await sleep(200);
-    const got = await page.locator('#sb > span:visible').evaluateAll((a) => a.map((n) => [n.id, ruler.lack(n), n.getBoundingClientRect().right <= innerWidth, n.clientWidth, n.textContent]));
+    const got = await page.locator('#sb > span:visible').evaluateAll((a) => a.map((n) => [n.id, ruler.lack(n), n.getBoundingClientRect().right <= innerWidth + 0.5, n.clientWidth, n.textContent]));
     await page.evaluate(() => { APP.sim = false; APP.act('pause'); APP.link.error = ''; APP.link.dropped = 0; APP.rec = { on: false, path: '', bytes: 0 }; APP.recEnd = null; APP.say(''); });
     A.equal(got.length, 9, JSON.stringify(got));
     A.equal(got.find((x) => x[0] === 's-rec')[4], want);

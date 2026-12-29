@@ -237,4 +237,16 @@ test('ステータスバー：全部が出ても，理由，診断，一時停�
     await crowded(p);
   }
 });
+/* 1 pxに満たない分だけ縮んでも，終わりが「…」になる．scrollWidthや，端数を許す比べ方では見つからないので，幅が少しも変わらないことを見る */
+test('ステータスバー：記録を止めた直後，「保存　場所」が入りきらなくても，縮むのはそれだけ', async () => {
+  await p.evaluate(() => { src.feed('ok', 30); Object.assign(APP.link, { port: 'COM3', baud: 115200 }); Object.assign(APP.rx, { lines: 367200, ver: { model: 'UM982', fw: 'R4.10Build11833', sim: false, t: APP.t } }); APP.recEnd = { time: '23:58:58', byHand: true }; });
+  const widths = async (say) => { await p.evaluate((s) => APP.say(s), say); await sleep(200); return p.locator('#sb > span:visible').evaluateAll((a) => a.map((n) => [n.id, n.getBoundingClientRect().width, ruler.lack(n) > 1])); };
+  for (const w of [1024, 1093, 1200]) {
+    await p.setViewportSize({ width: w, height: 600 });
+    const free = await widths(''), full = await widths('保存　C:\\Users\\wasa\\OneDrive\\ドキュメント\\UM-center\\um982_20261229_120000.log'.padEnd(140, '0'));
+    A.deepEqual(free.map(([id]) => id), ['s-port', 's-model', 's-lines', 's-last', 's-rec'], JSON.stringify(free));
+    A.deepEqual([full.slice(0, -1), full.at(-1)[0], full.at(-1)[2]], [free, 's-say', true], `${w} ${JSON.stringify(full)}`);
+  }
+  await p.evaluate(() => { APP.recEnd = null; APP.say(''); });
+});
 test('画面の中で例外が出ていない', () => A.deepEqual(ui.errors, []));

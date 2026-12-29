@@ -321,8 +321,8 @@ test('記録：つないでいるときだけ．始めたら版を聞く', async
   await p.keyboard.press('F2');
   await p.waitForFunction(() => APP.link.state === 'closed' && !APP.src);
   await ev(() => poll([]));
+  const at = await clock(); // 時計を進める前に読む．進めてからでは，秒が変わっていることがある
   await pass(110);
-  const at = await clock();
   A.deepEqual([await recCell(), await text('say')], [[`記録終了 ${at}`, 'x'], '保存　C:/log/a.log']); // 利用者が「記録停止」で止めたのでなければ，注意の色
   // 書けなくなって止まったときは，保存とは言わない
   await connect();
@@ -462,6 +462,7 @@ test('記録が終わったこと：次に記録を始めるまで，何をし�
   const stop = async (path, more) => { const n = await ev(() => calls.length); await p.keyboard.press('F3'); for (let i = 0; i < 10 && await ev(() => calls.length) === n; i++) { await on(path, more); await pass(50); await settle(); } };
   await start('C:/log/g.log');
   A.deepEqual(await recCell(), ['記録 1 B', '']);
+  await pass(1000 - await ev(() => Date.now() % 1000)); // 秒の始めから止める．終わってから時刻を読むまでの間（1秒より短い）に，秒が変わらないように
   await stop('C:/log/g.log');
   const want = [`記録終了 ${await clock()}`, ''];
   await pass(110);

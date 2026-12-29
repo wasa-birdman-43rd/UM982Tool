@@ -97,7 +97,8 @@ td{user-select:text}
 #sb span{border-right:1px solid #bdbdbd;padding:2px 10px 3px;white-space:nowrap;flex:none;overflow:hidden;text-overflow:ellipsis}
 #sb #s-port{max-width:38%}
 #sb #s-model,#sb #s-lines,#sb #s-last{flex-shrink:1}
-#sb #s-say{flex-shrink:1000;min-width:96px}
+/* 知らせが96 pxになるまで，ほかの欄は縮めない．比が小さいと，ほかの欄も1 px未満だけ縮み，字の終わりが「…」になる */
+#sb #s-say{flex-shrink:1000000;min-width:96px}
 #sb .x{background:var(--warn)}
 #sb .bad{background:var(--bad)}
 #sb #fake{border:0;margin-left:auto;flex:none}
