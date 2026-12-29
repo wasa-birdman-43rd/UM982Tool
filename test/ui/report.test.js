@@ -44,7 +44,7 @@ test('知らせの文から，場所，名前，アドレス，命令の中身�
 });
 test('環境設定：場所，自由な文字，一覧と，secret の印の付いた項目，緯度と経度は，「変更あり」だけにする', () => {
   const x = (id, type, more) => ({ id, type, ...more });
-  for (const hide of [x('rec.folder', 'path'), x('rec.name', 'text'), x('console.macros', 'list'), x('console.hide', 'text'), x('scatter.lat', 'number'), x('scatter.lon', 'number'), x('scatter.alt', 'number'), x('zz.a', 'choice', { secret: true })]) A.equal(R.hidden(hide), true, hide.id);
+  for (const hide of [x('rec.folder', 'path'), x('rec.name', 'text'), x('console.macros', 'list'), x('console.hide', 'text'), x('scatter.lat', 'number'), x('scatter.lon', 'number'), x('scatter.alt', 'number'), PREFS.item('graph.y.alt.lo'), PREFS.item('graph.y.alt.hi'), x('zz.a', 'choice', { secret: true })]) A.equal(R.hidden(hide), true, hide.id);
   for (const show of [x('fmt.latlonDigits', 'number'), x('fmt.height', 'choice'), x('corr.silence', 'number'), x('key.connect', 'key')]) A.equal(R.hidden(show), false, show.id);
   for (const item of PREFS.ITEMS) if (['path', 'text', 'list'].includes(item.type)) A.ok(R.hidden(item), item.id);
   A.equal(PREFS.set('rec.folder', 'C:\\Users\\昌樹\\log').ok && PREFS.set('rec.name', '昌樹_{date}_{time}').ok && PREFS.set('diag.len', 5).ok && PREFS.set('csv.sep', 'tab').ok, true);

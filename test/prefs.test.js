@@ -203,6 +203,15 @@ test('書き出して，読み込むと，同じになる', () => {
   A.equal(got.length, 1);
   A.deepEqual(Q.saved(), { ...mine, 'zz.path': 'D:\\' }); // ファイルにない項目は初期値．場所は触らない
 });
+test('キーの一部だけを書いたファイル：ほかのキーの初期値と重なれば，起動のときの読み込みと同じに直す', () => {
+  for (const [file, want] of [[{ 'key.connect': 'F5' }, ['F5', null]], [{ 'key.basic': 'F2' }, ['F2', 'F5']], [{ 'key.basic': 'F2', 'key.connect': 'F5' }, ['F5', 'F2']]]) {
+    const P = load(), Q = load(), r = P.importText(JSON.stringify({ kind: 'UM-center 環境設定', form: 1, version: '1', prefs: file })), keys = (X) => X.ITEMS.filter((x) => x.type === 'key').map((x) => [x.id, X.get(x.id)]);
+    r.apply();
+    Q.load(file);
+    A.deepEqual(['key.connect', 'key.basic'].map((id) => P.get(id)), want, JSON.stringify(file));
+    A.deepEqual(keys(P), keys(Q));
+  }
+});
 test('書き出しでないファイル：何も変えない．使えない値は数える', () => {
   const P = load(), body = (more) => JSON.stringify({ kind: 'UM-center 環境設定', form: 1, version: '1', prefs: {}, ...more });
   P.set('diag.len', 4);

@@ -352,6 +352,7 @@ function halt() {
 }
 async function connect(make) {
   const my = ++session;
+  chosen = { record: PREFS.get('start.record'), basic: PREFS.get('start.basic') };
   APP.sim = false;
   setLink({ state: 'closed', ended: false });
   await halt();
@@ -482,18 +483,19 @@ function onStatus(p) {
 
 /* つながったあとに，環境設定でオンにした分だけ，記録を始め，基本の出力を頼む．つなぎ直しと，初期化のあとの開き直しは，session が変わらないので見分けられる．
    基本の出力は，版の行が届いてから1回だけ．待つ間に切れたら送らない */
+let chosen = {}; // つなぎ始めたときに，オンだったもの．そのあとでオンにしたものは，次の接続から
 let greeted = 0, expecting = null; // 記録と出力の仕事を済ませた session．版の行を待っている間の opens
 async function greet() {
   const my = session, at = APP.link.opens, fresh = greeted !== my, same = () => my === session && at === APP.link.opens && serialOpen();
   greeted = my;
   const before = said;
-  if (fresh && PREFS.get('start.record') && !APP.rec.on && APP.can('record')) await ACTS.record.run();
+  if (fresh && chosen.record && PREFS.get('start.record') && !APP.rec.on && APP.can('record')) await ACTS.record.run();
   const failed = said === before ? '' : said; // 記録を始められなかった理由．出力の知らせで隠さない
-  if (!same() || !PREFS.get('start.basic') || !(fresh || PREFS.get('start.again'))) return;
+  if (!same() || !PREFS.get('start.basic') || !(fresh ? chosen.basic : PREFS.get('start.again'))) return;
   expecting = at;
   await until(() => !same() || APP.rx.ver, BACK);
   if (expecting === at) expecting = null;
-  if (!same()) return;
+  if (!same() || !PREFS.get('start.basic')) return; // 待つ間にオフにした
   if (APP.rx.ver) await basic(); else APP.say('基本の出力　送信なし　版の応答なし');
   if (failed) APP.say(failed);
 }

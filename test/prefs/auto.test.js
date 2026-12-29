@@ -17,6 +17,15 @@ test('接続の自動の処理の全部の組：送るのは，版の問い合�
   }
 }));
 
+test('つないだ直後，つながったと画面に届く前に，オンにしたものは，次の接続から', async () => with_({}, async ({ ev }) => {
+  const got = await ev(async () => {
+    const open = answers.open;
+    answers.open = () => { const r = open(); setTimeout(() => { for (const id of ['start.record', 'start.basic']) PREFS.set(id, true); }); return r; };
+    return [[...await rig.join()], [...await rig.join()]];
+  });
+  A.deepEqual(got, [['VERSIONA'], ['VERSIONA', '記録', 'VERSIONA', ...BASIC]]);
+}));
+
 test('版の行が来なければ，基本の出力を送らない．待つ間に切れても，切っても送らない', async () => with_({ prefs: { 'start.basic': true } }, async ({ ev }) => {
   const only = (list) => A.deepEqual([...new Set(list)], ['VERSIONA']);
   only(await ev(async () => { rig.mute = true; const got = [...await rig.join()]; await rig.drop(); rig.mute = false; got.push(...await rig.back()); return got; })); // つなぎ直したあとの版の行は，別の接続のもの

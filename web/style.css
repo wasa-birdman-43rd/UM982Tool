@@ -307,11 +307,19 @@ td.in>div{display:flex}
   .pane-corr .roll :is(th,td):nth-child(3){border-right:0}
   .pane-corr .roll :is(th,td):nth-child(5){grid-column:2/4}
 }
-@container (max-width:471px){
+@container (min-width:440px) and (max-width:471px){
+  /* RTCM：ほかの列を詰めて，「内容」の幅を残す．入りきらない見出しだけ折る */
+  #rtcm th{white-space:normal;word-break:keep-all}
+  #rtcm th:nth-child(1){width:42px!important}#rtcm th:nth-child(3){width:56px!important}#rtcm th:nth-child(4){width:142px!important}#rtcm th:nth-child(5){width:92px!important}
+}
+@container (max-width:439px){
   /* RTCM：見出しを2行に折る */
   #rtcm th,#rtcm td:nth-child(2){white-space:normal;word-break:keep-all;line-height:min(16px,var(--row) - 3px)}
   #rtcm td:nth-child(2){word-break:normal;overflow-wrap:anywhere}
   #rtcm th:nth-child(1){width:42px!important}#rtcm th:nth-child(3){width:56px!important}#rtcm th:nth-child(4){width:74px!important}#rtcm th:nth-child(5){width:72px!important}
+}
+@container (min-width:380px) and (max-width:439px){
+  #rtcm th:nth-child(4){width:104px!important}
 }
 @container (max-width:373px){
   #static,#static+table{min-width:332px}

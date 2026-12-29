@@ -13,6 +13,7 @@
           py: true                  Pythonへ渡す
           local: true               書き出さない
           with: [{ id, is:[値] }]   どれか1つが合えば効く
+          secret: true              報告用の情報に，値を出さない（report.js）
           note: (get) => ''         行に出す注意 }
    値：onoff は真偽，choice は選ぶものの値，number は数，text は文字，color は '#rrggbb'，path は場所，
        order は出すものだけを出す順に並べた配列，key は 'F2' か 'Ctrl+Digit1'，list は [{name, cmd}] */
@@ -136,7 +137,7 @@ const BANDS = [['hdg', '方位'], ['pitch', 'ピッチ'], ['hs', '方位のσ'],
 const FIRST = { std: ['hdg', 'pitch', 'len', 'cn'], head: ['hdg', 'pitch', 'hs', 'len'], corr: ['q', 'age', 'sh'], conf: ['hdg', 'pitch', 'len', 'cn'] };
 /* 縦軸の下の端と上の端．空は自動 */
 const SCALE = 'ここはいつもm．目盛りは，今の長さの単位で出る';
-const axis = (part, key, name, unit, min, max, step, change) => [['lo', '下端', '下'], ['hi', '上端', '上']].map(([k, end, side]) => ({ id: `graph.y.${key}.${k}`, group: 'graph', part, name: `${name}の${end}`, type: 'number', init: null, empty: '自動', min, max, step, unit,
+const axis = (part, key, name, unit, min, max, step, change) => [['lo', '下端', '下'], ['hi', '上端', '上']].map(([k, end, side]) => ({ id: `graph.y.${key}.${k}`, group: 'graph', part, name: `${name}の${end}`, type: 'number', init: null, empty: '自動', min, max, step, unit, ...(key === 'alt' && { secret: true }),
   help: { what: `時系列の「${name}」の，縦軸の${side}の端．空なら，出ている値に合わせる．範囲の外は，段の端に▲か▼が出る．`, change } }));
 const EDGES = [
   ...axis('縦軸，角度', 'hdg', '方位', '°', -180, 360, 0.1, '北をまたぐ範囲は，−10〜10のように入れる'),
@@ -542,7 +543,7 @@ function importText(text) {
   for (const x of ITEMS) if (x.local && good.delete(x.id)) bad.push(x.id); // このPCだけのもの
   const whole = new Map(good);
   for (const x of ITEMS) if (x.local && !same(value(x), x.init)) whole.set(x.id, value(x));
-  const { dropped } = mend(whole), to = (x) => (whole.has(x.id) ? whole.get(x.id) : x.init), changes = all.filter((x) => !same(value(x), to(x))).map((x) => x.id);
+  const { dropped, instead } = mend(whole), to = (x) => (instead.has(x.id) ? instead.get(x.id) : whole.has(x.id) ? whole.get(x.id) : x.init), changes = all.filter((x) => !same(value(x), to(x))).map((x) => x.id);
   return { ok: true, why: '', changes, bad: [...bad, ...[...dropped].filter((id) => good.has(id)), ...unknown].map(nameOf), apply() {
     const moved = all.filter((x) => changes.includes(x.id) || kept.has(x.id));
     for (const x of moved) put(x, to(x));
