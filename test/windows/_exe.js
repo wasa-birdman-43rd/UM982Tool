@@ -89,6 +89,7 @@ const { bench, explain, sleep, UM, ROOT, Ui } = require('../e2e/_kit.js');
 const WINDOWS = process.platform === 'win32';
 const FOLDER = 'artifacts/windows', FILE = path.basename(process.argv[1] || 'exe', '.js');
 const ATTACH = 60000, LEAVE = 15000; // 画面につながるまでと，閉じ終わるまでに待つ長さ[ms]
+const GUARD = 10000; // app/main.py の見張り（Ending.GIVE_UP）が，固まったexeを終わらせるまでの長さ[ms]
 const within = (place, folder) => { const r = path.relative(fs.realpathSync.native(folder), fs.realpathSync.native(place)); return !r.startsWith('..') && !path.isAbsolute(r); };
 const later = (ms) => new Promise((done) => setTimeout(done, ms, null).unref()); // 競争の片方に使う．待っている間に用が済んだら，プロセスを引き止めない
 /* 失敗の文に足すものを読む．読めないとき，5秒で返らないとき（画面が固まった）は，そう書く */
@@ -132,6 +133,7 @@ class Exe extends Ui {
   static async end() {
     const left = [...Exe.left];
     for (const exe of left) await exe.close().catch(() => {});
+    if (left.length) process.exitCode = 1; // afterだけが落ちたとき，nodeの終了コードは0になる
     A.deepEqual(left.map((exe) => exe.pid), [], '閉じ忘れたexe');
   }
   async begin({ settings, beside, size }) {
@@ -285,8 +287,8 @@ class Exe extends Ui {
     let answer = 0;
     if (WINDOWS) answer = await this.win('close'); else await Promise.race([this.page.evaluate(() => { APP.api.quit(); }).catch(() => {}), later(5000)]); // 返事の前に窓が閉じることも，返事がないこともある．終わったかは，下で見る
     this.before = { '×の前の返事ms': answer, スレッドの場所を頼めた: armed, ...this.before };
-    await this.ended();
-    const ms = Date.now() - began;
+    const over = await this.ended(), ms = Date.now() - began;
+    if (over !== '終了コード 0' || ms >= GUARD) throw new Error(`閉じたが，ふつうに終わっていない．exeの中の見張りが止めた見込み　${ms} ms　${over}`);
     if (answer === null || answer > 100) this.note('閉じる前に，窓が返事をするまでのms', `${answer ?? '500を超えた'}（閉じ終わるまで ${ms}）`); // 長く固まっていても，15秒で閉じれば合格になるため，長さも残す
     return ms;
   }
@@ -294,6 +296,7 @@ class Exe extends Ui {
     await this.detach().catch(() => {}); // exeが先に終わっていることがある
     const over = await Promise.race([this.over, later(LEAVE)]);
     if (!over) throw new Error(`閉じても，${LEAVE / 1000}秒で終わらない\n${await this.stuck()}`);
+    return over;
   }
   /* 終わらなかったときの様子．止める前に読む */
   async stuck() {

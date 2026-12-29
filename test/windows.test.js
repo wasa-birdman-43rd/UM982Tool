@@ -94,5 +94,19 @@ it('閉じ忘れたexeは，最後に止めて，失敗にする', async () => {
   Exe.left.add(exe);
   await A.rejects(Exe.end(), /閉じ忘れたexe/);
   A.deepEqual([asked, Exe.left.size], [['片付け'], 0]);
+  A.equal(process.exitCode, 1); // run.py は，終了コードで合否を決める
+  process.exitCode = undefined;
   await Exe.end();
+  A.equal(process.exitCode, undefined);
+});
+
+it('閉じたあとに固まり，exeの中の見張りが終わらせたときは，失敗にする', async () => {
+  const quit = async (over, after) => {
+    const { exe } = fake({ windows: () => [], close: () => 2 });
+    Object.assign(exe, { arm: async () => true, detach: async () => {}, page: { evaluate: async () => {} }, over: new Promise((done) => setTimeout(done, after, over)) });
+    return exe.quit();
+  };
+  A.ok(await quit('終了コード 0', 5) < 5000);
+  await A.rejects(quit('終了コード 1', 5), /ふつうに終わっていない.*終了コード 1/);
+  await A.rejects(quit('終了コード 0', 10050), /ふつうに終わっていない/);
 });
