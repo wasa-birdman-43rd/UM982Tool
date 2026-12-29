@@ -368,3 +368,13 @@ td.in>div{display:flex}
 #pages td{white-space:normal;vertical-align:top;word-break:auto-phrase}
 #pages th:nth-child(1){width:15%}#pages th:nth-child(2){width:33%}#pages th:nth-child(3){width:15%}#pages th:nth-child(4){width:20%}
 #pages .sel td{background:var(--pick)}
+/* コンソール：環境設定で足すもの．初期値では何も変わらない */
+#raw.wrap div{white-space:pre-wrap;word-break:break-all;height:auto;min-height:15px}
+#raw.wrap .er{width:auto}
+#raw .rs{background:var(--pick);width:max-content;min-width:100%}
+#raw.wrap .rs{width:auto}
+#raw i{font-style:normal;color:var(--sub);display:inline-block;min-width:44px;margin-right:8px;text-align:right}
+#cmd .macros{border-left:0;border-right:1px solid var(--line);padding:0 8px;flex:none;white-space:nowrap}
+#p-console>h2 em{min-width:0}
+#p-console>h2 em>*{flex:none}
+#p-console>h2 .lk.cut{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}

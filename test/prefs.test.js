@@ -23,6 +23,13 @@ const INIT = {
   'diag.silent': 3, 'diag.bad': 2, 'diag.badLines': 300, 'diag.cnMain': 35, 'diag.cnSub': 35, 'diag.satMain': 10, 'diag.satSub': 10, 'diag.sigma': 1, 'diag.len': 3, 'diag.age': 15,
   'diag.useMain': true, 'diag.useFix': true, 'diag.useSub': true, 'diag.useHeading': true, 'diag.useCorr': true, 'diag.fixLevel': 'any', 'diag.headingInt': false,
   'diag.sound': 'off', 'diag.volume': 50, 'diag.repeat': 0, 'diag.flash': 'off', 'diag.hold': 2,
+  /* コンソール */
+  'console.keep': 2000, 'console.show': 200, 'console.time': 'off', 'console.wrap': false, 'console.color': 'std', 'console.filter': 'all', 'console.hide': '', 'console.stopOnError': false,
+  'console.history': 100, 'console.macros': [],
+  /* キー */
+  'key.manual': 'F1', 'key.connect': 'F2', 'key.record': 'F3', 'key.basic': 'F5', 'key.pause': 'Space', 'key.layout1': 'Ctrl+Digit1', 'key.layout2': 'Ctrl+Digit2', 'key.layout3': 'Ctrl+Digit3', 'key.layout4': 'Ctrl+Digit4',
+  'key.console': 'Ctrl+KeyL', 'key.prefs': 'Ctrl+Comma',
+  'key.logOpen': null, 'key.csv': null, 'key.configOpen': null, 'key.configSave': null, 'key.read': null, 'key.maximize': null, 'key.layoutReset': null, 'key.clear': null, 'key.step': null, 'key.corr': null,
 };
 test('初期値が，手で書いた表と，欠けも余りもなく同じ', () => A.deepEqual(Object.fromEntries(PREFS.ITEMS.map((x) => [x.id, x.init])), INIT));
 

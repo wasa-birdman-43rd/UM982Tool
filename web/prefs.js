@@ -137,7 +137,28 @@ const rec = [];
 const recRules = [];
 
 /* ==== コンソール ==== */
-const consoles = [];
+const consoles = [
+  { id: 'console.keep', group: 'console', part: '受信文字列', name: '残す行数', type: 'number', init: 2000, min: 200, max: 10000, step: 100, unit: '行',
+    help: { what: '「停止」したときに，さかのぼって見られる行の数．記録したログとCSVの行は変わらない．', change: '増やすと，次に届く行からたまる．「停止」と絞り込みは遅くなる' } },
+  { id: 'console.show', group: 'console', part: '受信文字列', name: '流しているときの行数', type: 'number', init: 200, min: 50, max: 1000, step: 50, unit: '行',
+    help: { what: '止めずに流している間，枠の中に置いておく行の数．' } },
+  { id: 'console.time', group: 'console', part: '受信文字列', name: '時刻の表示', type: 'choice', init: 'off', choices: [['off', '出さない'], ['clock', '時刻'], ['gap', '前の行からの間隔（ms）']],
+    help: { what: '行の頭に，PCに届いた時刻か，上に出ている行からの間隔を付ける．間隔では，出力の抜けと遅れが分かる．まとめて届いた行は，同じ時刻になる．' } },
+  { id: 'console.wrap', group: 'console', part: '受信文字列', name: '長い行の折り返し', type: 'onoff', init: false,
+    help: { what: '枠より長い行を，折り返して全部出す．一番上の行は，途中で切れることがある．' } },
+  { id: 'console.color', group: 'console', part: '受信文字列', name: '色分け', type: 'choice', init: 'std', choices: [['std', '標準'], ['rs', '命令と返事の行も'], ['er', 'エラーだけ']],
+    help: { what: '標準は，出力の名前を青，エラーの行を赤い地にする．「命令と返事の行も」は，送った命令と基板の返事を青い地にする．エラーの赤い地は，なくせない．' } },
+  { id: 'console.filter', group: 'console', part: '受信文字列', name: 'はじめの絞り込み', type: 'choice', init: 'all', choices: [['all', 'すべて'], ['nmea', 'NMEA'], ['uni', 'Unicore'], ['rs', '命令と返事'], ['er', 'エラー']],
+    help: { what: '起動したときに，コンソールに出す行の種類．', change: '今の絞り込みも替わる．枠の見出しで選び直せる' } },
+  { id: 'console.hide', group: 'console', part: '受信文字列', name: '出さない出力', type: 'text', init: '', max: 200, pattern: '[A-Za-z0-9 ]*', shape: '英数字と空白だけ',
+    help: { what: 'コンソールに出さない出力の名前．空白で区切る．`GSV`は，`GPGSV`など，終わりが同じもの全部に当たる．', change: '受信と記録は続く．名前での絞り込みと，エラー，命令，返事には効かない' } },
+  { id: 'console.stopOnError', group: 'console', part: '受信文字列', name: '読めない行で止める', type: 'onoff', init: false,
+    help: { what: '読めない行が届いたら，コンソールを「停止」にする．化けた行と，その前の行を見て，線の接触か通信速度の違いかを見分ける．', change: '止まるのは表示だけで，受信と記録は続く' } },
+  { id: 'console.history', group: 'console', part: '命令', name: '履歴の数', type: 'number', init: 100, min: 10, max: 1000, step: 10, unit: '個',
+    help: { what: '入力欄の`↑`で呼び出せる，前に送った命令の数．履歴は，終了すると消える．' } },
+  { id: 'console.macros', group: 'console', part: '命令', name: 'よく使う命令', type: 'list', init: [], cols: [{ key: 'name', name: '名前', max: 20 }, { key: 'cmd', name: '命令', max: 200, pattern: '[ -~]+' }], most: 20,
+    help: { what: '登録すると，入力欄の左に「命令」が出る．選ぶと入力欄に入り，`Enter`か「送信」で送る．初期化，再起動，保存，信号の組は，先に確認が出る．', change: 'ファイルに残るので，パスワードを含む命令は入れない' } },
+];
 const consoleRules = [];
 
 /* ==== 補正データ ==== */
@@ -145,8 +166,44 @@ const corr = [];
 const corrRules = [];
 
 /* ==== キー ==== */
-const key = [];
-const keyRules = [];
+const keys = (part, list) => list.map(([id, name, init, what, change]) => ({ id: `key.${id}`, group: 'key', part, name, type: 'key', init, empty: 'なし', help: { what, change } }));
+const key = [
+  ...keys('はじめからあるキー', [
+    ['manual', '使い方', 'F1', '使い方を開く．カーソルを乗せた項目があれば，その説明の所が開く．'],
+    ['connect', '接続，切断', 'F2', '選んだポートの基板につなぐ．つないでいる間に押すと切る．'],
+    ['record', '記録開始，停止', 'F3', '届いた文字列の記録を始める．もう一度押すと止める．'],
+    ['basic', '基本の出力を始める', 'F5', '画面で使う出力を基板に頼む．押すと，すぐ基板へ送る．'],
+    ['pause', '表示の一時停止', 'Space', '表示を止める．もう一度押すと，今の値に戻る．`Space`のときだけ，文字の入力中は効かない．'],
+    ['layout1', '配置，標準', 'Ctrl+Digit1', '標準の配置に替える．'],
+    ['layout2', '配置，方位', 'Ctrl+Digit2', '方位の配置に替える．'],
+    ['layout3', '配置，補正', 'Ctrl+Digit3', '補正の配置に替える．'],
+    ['layout4', '配置，設定', 'Ctrl+Digit4', '設定の配置に替える．'],
+    ['console', 'コンソールの入力欄へ', 'Ctrl+KeyL', 'コンソールの枠を出し，命令の入力欄へ移る．'],
+    ['prefs', '環境設定', 'Ctrl+Comma', 'この窓を開く．', '「なし」にしても，「ファイル」メニューから開ける'],
+  ]),
+  ...keys('足せるキー', [
+    ['logOpen', 'ログを開く', null, '記録したファイルを選んで，再生する．今の接続は切れる．'],
+    ['csv', 'CSVで書き出す', null, '時刻ごとに1行の表を，ファイルに書き出す．'],
+    ['configOpen', '設定ファイルを開く', null, 'ファイルの値を，設定の枠の「新しい値」に入れる．基板には送らない．'],
+    ['configSave', '設定ファイルを保存', null, '設定の枠の「今の値」を，ファイルに書き出す．'],
+    ['read', '今の設定を読む', null, '基板から，版，モード，設定，出力の一覧を読む．基板の設定は変わらない．'],
+    ['maximize', '枠の最大化', null, '選んでいる枠を，窓いっぱいに広げる．もう一度押すと戻る．'],
+    ['layoutReset', '配置を初期状態に戻す', null, '今の配置の，枠の大きさと中身を，はじめの状態に戻す．'],
+    ['clear', '統計を消去', null, '行数，エラー数，時系列，位置の散らばりを消し，数え直す．', '確認は出ない．記録とCSVは消えない'],
+    ['step', '1行送り', null, 'ログを止めて，次の1行だけを読む．ログを開いているときだけ効く．'],
+    ['corr', '補正データの接続，切断', null, '補正データの枠の設定で受け取りを始める．つないでいる間に押すと切る．'],
+  ]),
+];
+/* 同じキーを2つに割り当てない．読んだ値が重なっていれば，表で前にあるものを生かし，あとのものは初期値，それも使われていれば「なし」 */
+const keyRules = [{
+  ids: key.map((x) => x.id),
+  ok: (get) => { const all = key.map((x) => get(x.id)).filter((v) => v !== null); return new Set(all).size === all.length; },
+  why: (get, id) => { const twin = key.find((x) => x.id !== id && get(x.id) !== null && get(x.id) === get(id)); return `${twin ? twin.name : 'ほかのキー'}と重なり`; },
+  mend: (get) => {
+    const used = new Set(), late = key.filter((x) => { const v = get(x.id), twice = v !== null && used.has(v); used.add(v); return twice; });
+    return Object.fromEntries(late.map((x) => { const v = used.has(x.init) ? null : x.init; used.add(v); return [x.id, v]; }));
+  },
+}];
 
 /* ==== 試験 ==== */
 const test = [];
