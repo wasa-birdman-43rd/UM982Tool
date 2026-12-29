@@ -1,0 +1,105 @@
+// 環境設定「起動と接続」の組と決めごと．画面は test/ui/_page.js で開く．自動で送る命令，記録，接続が，オンにした分だけかを見る
+const { test } = require('node:test');
+const A = require('node:assert/strict');
+const { launch, COM3 } = require('./_link.js');
+const { sleep } = require('../ui/_page.js');
+
+const BASIC = ['GPGGA 0.2', 'GPRMC 1', 'GPGST 1', 'UNIHEADINGA 0.1', 'GPGSV 1', 'GPGSVH 1', 'AGCA 1', 'FREQJAMSTATUSA 1'];
+const with_ = async (options, work) => { const at = await launch(options); try { await work(at); A.deepEqual(at.errors, []); } finally { await at.close(); } };
+
+test('接続の自動の処理の全部の組：送るのは，版の問い合わせと，オンにした基本の出力だけ．記録は，つないだときに1回', async () => with_({}, async ({ ev }) => {
+  for (let n = 0; n < 8; n++) {
+    const [basic, again, record] = [n & 1, n & 2, n & 4].map(Boolean), say = JSON.stringify({ basic, again, record });
+    await ev((set) => { PREFS.resetAll(); for (const [id, v] of Object.entries(set)) PREFS.set(id, v); }, { 'start.basic': basic, 'start.again': again, 'start.record': record });
+    const [first, second] = await ev(async () => { const a = [...await rig.join()]; await rig.drop(); rig.log.length = 0; const b = [...await rig.back()]; await APP.act('connect'); return [a, b]; });
+    A.deepEqual(first, ['VERSIONA', ...(record ? ['記録', 'VERSIONA'] : []), ...(basic ? BASIC : [])], say);
+    A.deepEqual(second, ['VERSIONA', ...(basic && again ? BASIC : [])], say);
+  }
+}));
+
+test('版の行が来なければ，基本の出力を送らない．待つ間に切れても，切っても送らない', async () => with_({ prefs: { 'start.basic': true } }, async ({ ev }) => {
+  const only = (list) => A.deepEqual([...new Set(list)], ['VERSIONA']);
+  only(await ev(async () => { rig.mute = true; const got = [...await rig.join()]; await rig.drop(); rig.mute = false; got.push(...await rig.back()); return got; })); // つなぎ直したあとの版の行は，別の接続のもの
+  only(await ev(async () => { rig.mute = true; const got = [...await rig.join()]; await APP.act('connect'); rig.mute = false; await rig.rest(); return got; }));
+  await ev(() => { window.real = performance.now.bind(performance); rig.mute = true; return rig.join(); });
+  await ev(() => { performance.now = () => real() + 16000; }); // 15秒待つ
+  await sleep(200);
+  A.equal(await ev(() => document.querySelector('#s-say').textContent), '基本の出力　送信なし　版の応答なし');
+  only(await ev(() => rig.log));
+}));
+
+test('初期化と再起動のあとは，基本の出力を送らず，記録も始めない', async () => with_({ prefs: { 'start.basic': true, 'start.record': true } }, async ({ ev, page }) => {
+  await ev(() => { rig.run(); return rig.join(); });
+  for (const [name, cmd] of [['再起動', 'RESET'], ['初期化', 'FRESET']]) {
+    await ev(() => { rig.log.length = 0; });
+    await ev((c) => { APP.act(c === 'RESET' ? 'reset' : 'factory'); }, cmd);
+    await page.locator('#ask').getByText(name, { exact: true }).click();
+    await page.waitForFunction((s) => document.querySelector('#s-say').textContent.startsWith(`${s}　`) && !/送信中/.test(document.querySelector('#s-say').textContent), name, { timeout: 20000 });
+    const got = await ev(() => rig.log);
+    A.equal(got[0], cmd);
+    A.deepEqual([...new Set(got.slice(1))].filter((c) => c !== 'LOGLIST').sort(), ['CONFIG', 'MODE', 'UNILOGLIST', 'VERSIONA'], name); // 読み直すだけ．LOGLISTは，つないでいるポートが分からないときに聞く
+  }
+}));
+
+test('記録を始められなかった理由は，基本の出力の知らせで隠れない', async () => with_({ prefs: { 'start.basic': true, 'start.record': true } }, async ({ ev, say }) => {
+  A.deepEqual(await ev(() => { rig.full = true; return rig.join(); }), ['VERSIONA', '記録', ...BASIC]);
+  A.equal(await say(), '記録できません．空き容量なし');
+}));
+
+test('頼む出力が1つもなければ，何も送らない', async () => with_({ prefs: { 'start.basic': true, ...Object.fromEntries(['gga', 'rmc', 'gst', 'heading', 'gsv', 'gsvh', 'agc', 'jam'].map((k) => [`out.${k}`, 0])) } }, async ({ ev, say, page }) => {
+  A.deepEqual(await ev(() => rig.join()), ['VERSIONA']);
+  A.equal(await say(), '基本の出力　頼む出力なし');
+  await page.keyboard.press('F5');
+  A.deepEqual(await ev(() => rig.rest()), ['VERSIONA']);
+}));
+
+test('自動の接続：つなぐのは前回のポートだけ．なければつながず，知らせる', async () => {
+  const other = { device: 'COM9', name: 'ほか', id: 'B' };
+  for (const [more, opened, said] of [
+    [{ ports: [other] }, [], '前回のポートなし　COM3'], [{ port: null }, [], ''],
+    [{ ports: [{ ...COM3, device: 'COM7' }, other], baud: 230400 }, [['COM7', 230400]], ''], // 番号だけが変わった，同じ基板
+    [{ ports: [COM3], prefs: {} }, [], ''],
+  ]) await with_({ prefs: { 'start.connect': true }, ...more }, async (at) => { await sleep(500); A.deepEqual([await at.opened(), await at.say()], [opened, said], JSON.stringify(more)); });
+});
+
+test('前回のポートを待つ間：知らせを出し，つながらなければやり直し，利用者が触ったらやめる', async () => {
+  const prefs = { 'start.connect': true, 'start.wait': true }, at = (more, work) => with_({ prefs, ports: [], later: [COM3], shows: 700, ...more }, work);
+  await at({}, async ({ ev, opened, say }) => {
+    await sleep(250);
+    A.equal(await say(), '前回のポート待ち　COM3');
+    await sleep(2500);
+    A.deepEqual([await opened(), await say(), await ev(() => APP.link.state)], [[['COM3', 'auto']], '', 'open']);
+    await ev(() => APP.act('connect')); // 切ったあとに，またつながない
+    await sleep(1500);
+    A.equal((await opened()).length, 1);
+  });
+  await at({ ports: [COM3], shows: 0, refuse: true }, async ({ ev, opened }) => { // 開けない間は，1秒ごとにやり直す
+    await sleep(2600);
+    const tries = (await opened()).length;
+    A.ok(tries >= 3 && tries <= 4, String(tries));
+    await ev(() => { rig.refuse = false; });
+    await sleep(1300);
+    A.equal(await ev(() => APP.link.state), 'open');
+  });
+  for (const touch of [() => APP.act('connect'), () => APP.act('port', { device: 'COM9', name: '', id: 'B' }), () => { answers.open_file = () => ({ ok: true, path: 'a.log', text: '$GNGGA\r\n', error: '' }); return APP.act('logOpen'); }]) {
+    await at({}, async ({ ev, opened }) => { await ev(touch); await sleep(2200); A.deepEqual(await opened(), [], String(touch)); });
+  }
+});
+
+test('記録中の切断の確認は，ログを開くときも出る．記録していなければ出ない', async () => with_({ prefs: { 'link.ask': true } }, async ({ ev, page }) => {
+  const asks = () => page.locator('#ask').count();
+  await ev(() => { answers.open_file = () => ({ ok: true, path: 'a.log', text: '$GNGGA\r\n', error: '' }); return rig.join(); });
+  await page.keyboard.press('F2');
+  await sleep(200);
+  A.deepEqual([await asks(), await ev(() => APP.link.state)], [0, 'closed']);
+  await ev(async () => { await rig.join(); await APP.act('record'); rig.tell(); APP.act('logOpen'); });
+  await sleep(200);
+  A.equal(await asks(), 1);
+  await page.keyboard.press('Enter'); // はじめは「やめる」
+  await sleep(200);
+  A.deepEqual(await ev(() => [APP.link.kind, APP.link.state, APP.rec.on]), ['serial', 'open', true]);
+  await ev(() => { APP.act('logOpen'); });
+  await page.locator('#ask').getByText('ログを開く', { exact: true }).click();
+  await sleep(200);
+  A.equal(await ev(() => APP.link.kind), 'log');
+}));

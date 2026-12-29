@@ -11,6 +11,7 @@ import argparse
 import ctypes
 import json
 import logging
+import math
 import os
 import platform
 import re
@@ -35,6 +36,7 @@ from app.store import Store, documents_folder, log_folder
 TITLE = 'UM-center'
 SIZE = (1440, 860)
 MIN_SIZE = (1024, 600)
+EDGE = 8  # Windowsの窓は，見えない縁が7ほどある．端に寄せた窓は，その分だけ画面の外に出ている
 LOAD_LIMIT = 30  # 秒．画面が出るのを待つ
 SELFTEST_LIMIT = 60  # 秒
 
@@ -157,8 +159,88 @@ def work_area():
         return None
 
 
-def placement(area):
-    """窓の大きさと位置．画面に入らないときは最大化で始め，元に戻したときも，はみ出さない大きさにする．"""
+class Rect(ctypes.Structure):
+    _fields_ = [(name, ctypes.c_int32) for name in ('left', 'top', 'right', 'bottom')]
+
+
+class MonitorInfo(ctypes.Structure):
+    _fields_ = [('size', ctypes.c_uint32), ('whole', Rect), ('work', Rect), ('flags', ctypes.c_uint32)]
+
+
+def monitor_area(box):
+    """その場所 (x, y, 幅, 高さ) に重なるか，一番近い画面の，タスクバーを除いた場所．どちらも表示倍率100%のときの長さ．分からなければNone．"""
+    if sys.platform != 'win32':
+        return None
+    try:
+        user32 = ctypes.WinDLL('user32')
+        user32.SetProcessDPIAware()
+        scale = user32.GetDpiForSystem() / 96
+        x, y, width, height = box
+        place, info = Rect(*(round(v * scale) for v in (x, y, x + width, y + height))), MonitorInfo(ctypes.sizeof(MonitorInfo))
+        user32.MonitorFromRect.restype = ctypes.c_void_p
+        user32.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        if not user32.GetMonitorInfoW(user32.MonitorFromRect(ctypes.byref(place), 2), ctypes.byref(info)):  # 2：なければ一番近いもの
+            return None
+        left, top, right, bottom = (getattr(info.work, name) / scale for name, _ in Rect._fields_)
+        return left, top, right - left, bottom - top
+    except Exception:
+        return None
+
+
+def inside(box, near):
+    """前の窓の場所を，今ある画面に収めたもの．分からなければNone．near(場所) は，その近くの画面の場所．
+
+    題の左と右の端が見えていて，下にはみ出していなければ，動かさない（2つの画面にまたがる窓も，そのまま）．
+    """
+    x, y, width, height = box
+
+    def seen(part):
+        room = near(part)
+        if room is None:
+            return False
+        left, top, wide, high = room
+        return part[0] >= left - EDGE and part[0] + part[2] <= left + wide + EDGE and y >= top - EDGE and y + height <= top + high + EDGE
+
+    if seen((x, y, 100, 30)) and seen((x + width - 150, y, 150, 30)):  # 右の端には，×がある
+        return box
+    room = near(box)
+    if room is None:
+        return None
+    left, top, wide, high = room
+    width, height = min(width, wide), min(height, high)
+    return min(max(x, left), left + wide - width), min(max(y, top), top + high - height), width, height
+
+
+def last_box(settings):
+    """前に閉じたときの窓 (x, y, 幅, 高さ) と，最大化していたか．ないときと，使えない値のときはNone．"""
+    kept = settings.get('window')
+    values = [kept.get(name) for name in 'xywh'] if isinstance(kept, dict) else [None]
+    if not all(type(v) in (int, float) and abs(v) < 1e5 for v in values) or min(values[2:]) < 200:
+        return None
+    return tuple(values), kept.get('max') is True
+
+
+def placement(area, settings={}, near=monitor_area):
+    """窓の大きさと位置．settingsは，前の設定のファイルの中身．環境設定で選んでいれば，前に閉じたときの場所か，最大化で始める．"""
+    prefs = settings.get('prefs')
+    chosen = prefs if isinstance(prefs, dict) else {}
+    last = last_box(settings) if chosen.get('window.restore') is True else None
+    box = last and inside(last[0], near)
+    result = usual(area)
+    if box:
+        room = near(box) or box  # 小さい画面では，最小の大きさも，その画面に合わせる
+        result = {
+            **dict(zip(('x', 'y', 'width', 'height'), box)),
+            'min_size': tuple(int(min(pair)) for pair in zip(MIN_SIZE, room[2:])),
+            'maximized': last[1],
+        }
+    if chosen.get('window.max') is True:
+        result['maximized'] = True
+    return result
+
+
+def usual(area):
+    """ふだんの大きさと位置．画面に入らないときは最大化で始め，元に戻したときも，はみ出さない大きさにする．"""
     if area is None:
         return {'width': SIZE[0], 'height': SIZE[1], 'min_size': MIN_SIZE}
     left, top, *room = (int(v) for v in area)
@@ -176,8 +258,11 @@ def placement(area):
 class WindowOps:
     """画面から頼まれる，窓の操作．windowは，窓を作ってから入れる．"""
 
-    def __init__(self, dialogs):
+    def __init__(self, dialogs, link=None):
         self.window = None
+        self._link = link
+        self._ask = 'off'  # 環境設定の「終了の確認」
+        self._asking = False
         self._dialogs = dialogs  # webview.FileDialog
         self._last = None  # 前に選んだフォルダ
 
@@ -190,6 +275,46 @@ class WindowOps:
 
     def quit(self):
         self.window.destroy()
+
+    def configure(self, values):
+        """環境設定の値の全部．入っていないものは初期値．"""
+        self._ask = values.get('quit.ask', 'off')
+
+    def _question(self):
+        """閉じる前に出す確認の文．聞かなくてよければ ''．"""
+        now = self._link.status() if self._ask in ('rec', 'open') else {'state': 'closed', 'path': ''}
+        linked = self._ask == 'open' and now['state'] != 'closed'
+        lines = [
+            now['path'] and f'記録中　{Path(now["path"]).name}',
+            linked and f'接続中　{now["port"]}',
+        ]
+        ends = '接続と記録' if linked and now['path'] else '接続' if linked else '記録'
+        return '\n'.join([*filter(None, lines), f'終了すると，{ends}も終わる']) if any(lines) else ''
+
+    def closing(self):
+        """窓が閉じる前に，窓のスレッドで呼ばれる．やめるときだけ False を返す（pywebviewは，ちょうど False のときだけ閉じるのをやめる）．
+
+        Windowsの終了では聞かない．聞けなかったときと，分からないときは，聞かずに閉じる．
+        """
+        if sys.platform != 'win32':
+            return True
+        asking, self._asking = self._asking, True
+        try:
+            user32 = ctypes.WinDLL('user32')
+            if user32.GetSystemMetrics(0x2000):  # SM_SHUTTINGDOWN
+                return True
+            if asking:  # 確認を出している間に，もう一度閉じようとした
+                return False
+            text = self._question()
+            if not text:
+                return True
+            hwnd = ctypes.c_void_p(self.window.native.Handle.ToInt64())
+            # OKとキャンセル，注意の印，はじめに選ばれているのはキャンセル．返るのは，キャンセル，Esc，×なら2
+            return user32.MessageBoxW(hwnd, text, TITLE, 0x1 | 0x30 | 0x100) != 2
+        except Exception:
+            return True
+        finally:
+            self._asking = asking
 
     def flash(self):
         """タスクバーのボタンを，窓が前に出るまで点滅させる．Windowsのほかでは何もしない．"""
@@ -216,6 +341,38 @@ class WindowOps:
         path = picked if isinstance(picked, str) else picked[0]
         self._last = Path(path).parent
         return path
+
+
+def logical(pixels, scale):
+    """画素を，表示倍率100%のときの長さに直す．pywebviewは，倍率を掛けて0の側へ切り捨てるので，同じ画素に戻る値にする．"""
+    value = pixels / scale
+    whole = round(value)
+    return whole if int(whole * scale) == pixels else round(value + math.copysign(0.001, value), 4)
+
+
+class LastBox:
+    """閉じたときの窓の大きさと位置を，次の起動のために残す．環境設定で選んでいるときだけ書く．windowは，窓を作ってから入れる．"""
+
+    def __init__(self, store):
+        self.window = None
+        self._store = store
+        self._box = None
+
+    def take(self):
+        """閉じる前に，窓のスレッドで呼ばれる．待たせないように，ここでは書かない．最小化していたら，元の大きさを取る．"""
+        if sys.platform != 'win32':
+            return
+        form = self.window.native
+        state, scale = str(form.WindowState), ctypes.WinDLL('user32').GetDpiForSystem() / 96
+        box = form.Bounds if state == 'Normal' else form.RestoreBounds
+        sides = zip('xywh', (box.X, box.Y, box.Width, box.Height))
+        self._box = {**{name: logical(v, scale) for name, v in sides}, 'max': state == 'Maximized'}
+
+    def close(self):
+        """Endingが呼ぶ．今のファイルの値で決めるので，使っている間に切り替えた分も効く．壊れたファイルには書かない．"""
+        prefs = self._store.peek().get('prefs')
+        if self._box and isinstance(prefs, dict) and prefs.get('window.restore') is True:
+            self._store.save({'window': self._box}, {})
 
 
 class Ending:
@@ -282,20 +439,24 @@ def run():
         return 1
     link = Link()
     corr = Corr(link.write, lambda: link.last_gga)
-    ending = Ending(corr, link)
+    store = Store()
+    box = LastBox(store)
+    ending = Ending(corr, link, box)
     try:
         import webview
 
         set_browser(webview)
-        ops = WindowOps(webview.FileDialog)
-        window = ops.window = webview.create_window(
+        ops = WindowOps(webview.FileDialog, link)
+        window = ops.window = box.window = webview.create_window(
             TITLE,
             page_url('web/index.html') + '#app',  # #app：画面が，pywebviewの関数がそろうのを待つ印
-            js_api=Api(link, corr, Store(), ops),
+            js_api=Api(link, corr, store, ops),
             background_color='#F0F0F0',
             text_select=True,  # 選べる場所は，web/style.css で決めている
-            **placement(work_area()),
+            **placement(work_area(), store.peek()),
         )
+        window.events.closing += box.take
+        window.events.closing += ops.closing
         window.events.closed += ending.start
         cache = Path(tempfile.gettempdir(), f'{TITLE}-{secrets.token_hex(8)}')  # pywebviewが作る
         try:

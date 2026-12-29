@@ -121,7 +121,15 @@ class Api:
         if not isinstance(values, dict):
             return {'ok': False, 'error': '値の形が不正'}
         self._values = dict(values)
+        self._deliver()
         return {'ok': True, 'error': ''}
+
+    def _deliver(self):
+        """環境設定の値の全部を，受け取る口（configure）のある部品へ渡す．渡すのは，ここだけ．"""
+        for part in (self._link, self._corr, self._window):
+            configure = getattr(part, 'configure', None)
+            if configure:
+                configure(self._values)
 
     @_safe()
     def flash(self):

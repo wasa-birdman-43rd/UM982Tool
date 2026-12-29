@@ -212,6 +212,13 @@ class Store:
             settings = None
         return settings or {}
 
+    def peek(self):
+        """窓を作る前に見る，今のファイルの中身．load() と違い，壊れたファイルを移さず，読めなかったことも覚えない．読めなければ {}．"""
+        try:
+            return _finite(self._now())
+        except OSError:
+            return {}
+
     def save(self, settings, before=None):
         """設定を書く．パスワードの欄は，どの深さにあっても落とす．{ok, error}
 

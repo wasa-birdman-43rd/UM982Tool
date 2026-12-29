@@ -162,6 +162,8 @@ function load(saved) {
   settings.prefs = PREFS.saved();
   HELP.fill();
   told = copy();
+  const opening = PREFS.get('start.layout');
+  if (opening !== 'last') settings.layout = told.layout = opening; // 「前回」として保存してあるものは，利用者が配置を選ぶまで変えない
   const lost = [bad.length && `使えない値 ${bad.length}　${APP.prefs.some(bad)}`, unknown && `新しい版の項目 ${unknown}`].filter(Boolean);
   if (lost.length) APP.say(`環境設定　${lost.join('　')}`);
   if (typeof s.error === 'string' && s.error) APP.say(s.error); // 前の設定を読めなかった
@@ -310,12 +312,43 @@ function settle() {
   const ended = !!APP.src.state.ended;
   setLink({ ended, state: ended ? 'closed' : 'open' });
 }
+/* 記録中に切るとき，環境設定で選んでいれば確認する．聞かなくてよければ，待たずに真 */
+const mayCut = (yes) => !PREFS.get('link.ask') || !APP.rec.on || APP.ask(`記録中　${size(APP.rec.bytes)}\n切断すると，記録も終わる`, yes);
 function toggleLink() {
-  if (APP.src || APP.link.state === 'opening') return disconnect();
+  awaiting = false;
+  if (APP.src || APP.link.state === 'opening') { const go = mayCut('切断'); return go === true ? disconnect() : go.then((ok) => (ok ? disconnect() : undefined)); }
   if (!APP.api || (port && port.demo)) return connect(() => SRC.demo());
   if (!port) return choosePort();
+  return join();
+}
+function join() {
   const { device } = port, baud = settings.baud;
   return connect(() => SRC.serial(APP.poller, device, baud));
+}
+/* 起動のときに，前回のポートへつなぐ．待つときは，現れるまで1秒ごとに見て，つながらなければやり直す．利用者がポート，接続，ログに触ったらやめる */
+let awaiting = false;
+async function rejoin() {
+  const saved = settings.port;
+  if (!saved) return;
+  let my = session, mine = port;
+  const free = () => awaiting && my === session && closed() && port === mine, waits = `前回のポート待ち　${saved.device}`;
+  awaiting = true;
+  await until(() => polls > 0, REPLY); // 初めの poll() より前に開くと，開いたことを見落とす
+  while (free()) {
+    if (port) {
+      const job = join();
+      my = session;
+      await job;
+    } else if (!PREFS.get('start.wait')) APP.say(`前回のポートなし　${saved.device}`);
+    else if (!said || said === waits) APP.say(waits); // 6秒で消えるので，待つ間は出し直す．ほかの知らせは隠さない
+    if (!PREFS.get('start.wait')) break;
+    await wait(1000);
+    if (!free()) break;
+    await findPorts();
+    if (free()) port = mine = findPort(settings.port);
+  }
+  awaiting = false;
+  unsay('前回のポート待ち');
 }
 function hello() { askedAt = performance.now(); APP.send('VERSIONA'); }
 /* 記録のファイルが始まるたびに，版を聞く．版の行がないと，開いたときに，擬似UM982の記録だと分からない．来るまで，frame() が聞き直す */
@@ -374,7 +407,25 @@ function onStatus(p) {
   if (p.state === 'closed') return; // 開く前と，閉じたあと．理由は start() の返り値
   if (p.state === 'open' && p.port && port && !port.demo && p.port !== port.device) moved(p.port);
   setLink({ state: p.state, port: p.port ?? link.port, baud: p.baud ?? link.baud, dropped: p.dropped || 0, error: p.error || '', opens: p.opens });
-  if (again) { APP.rx.renew(); seenVer = null; named = false; link.since = p.t && p.t.length ? p.t[0] : p.now; asked = 0; hello(); } // 行は，聞いた時刻より前に届いている
+  if (again) { APP.rx.renew(); seenVer = null; named = false; link.since = p.t && p.t.length ? p.t[0] : p.now; asked = 0; hello(); greet(); } // 行は，聞いた時刻より前に届いている
+}
+
+/* つながったあとに，環境設定でオンにした分だけ，記録を始め，基本の出力を頼む．つなぎ直しと，初期化のあとの開き直しは，session が変わらないので見分けられる．
+   基本の出力は，版の行が届いてから1回だけ．待つ間に切れたら送らない */
+let greeted = 0, expecting = null; // 記録と出力の仕事を済ませた session．版の行を待っている間の opens
+async function greet() {
+  const my = session, at = APP.link.opens, fresh = greeted !== my, same = () => my === session && at === APP.link.opens && serialOpen();
+  greeted = my;
+  const before = said;
+  if (fresh && PREFS.get('start.record') && !APP.rec.on && APP.can('record')) await ACTS.record.run();
+  const failed = said === before ? '' : said; // 記録を始められなかった理由．出力の知らせで隠さない
+  if (!same() || !PREFS.get('start.basic') || !(fresh || PREFS.get('start.again'))) return;
+  expecting = at;
+  await until(() => !same() || APP.rx.ver, BACK);
+  if (expecting === at) expecting = null;
+  if (!same()) return;
+  if (APP.rx.ver) await basic(); else APP.say('基本の出力　送信なし　版の応答なし');
+  if (failed) APP.say(failed);
 }
 
 /* 抜き差しで，ポートの名前が変わった．ツールバーと，次に使う設定も，新しい名前にする */
@@ -493,6 +544,12 @@ async function order(name, cmds) {
   return r;
 }
 APP.order = order;
+/* 基本の出力．moreは，続けて送る命令．頼むものがなければ，何も送らない */
+function basic(more = []) {
+  const cmds = UM.basic();
+  if (!cmds.length) { APP.say('基本の出力　頼む出力なし'); return []; }
+  return order('基本の出力', [...cmds, ...more]);
+}
 /* 確認．出している間に別の基板へ替わっていたら（自動のつなぎ直しでも），押しても送らせない */
 APP.sure = async (name, text, yes) => {
   const my = session, { opens: was } = APP.link;
@@ -512,7 +569,7 @@ let stopping = false; // 記録を止める前の，待ちの間．もう1度の
 const closed = () => !APP.src && APP.link.state !== 'opening';
 /* 名前：{label 文か関数, key 右に出すキー, can できるか, check 印, run} */
 const ACTS = {
-  logOpen: { label: 'ログを開く', run: async () => { const f = await APP.openFile('log'); if (f.ok) await connect(() => SRC.log(f.text, f.name)); } },
+  logOpen: { label: 'ログを開く', run: async () => { const f = await APP.openFile('log'); if (f.ok && (await mayCut('ログを開く'))) await connect(() => Object.assign(SRC.log(f.text, f.name), { speed: PREFS.get('link.play') })); } },
   record: { label: () => (APP.rec.on ? '記録停止' : '記録開始'), key: 'F3', can: () => !stopping && (serialOpen() || (!!APP.api && APP.rec.on)), run: async () => {
     const on = !APP.rec.on, seen = polls;
     if (!on) {
@@ -562,7 +619,7 @@ const ACTS = {
   seek: { can: isLog, run: rewind },
   scene: { can: () => !!APP.src && !!APP.src.machine, check: (s) => !!APP.src && !!APP.src.machine && APP.src.machine.scn === s, run: (s) => { APP.src.machine.scn = s; } },
 
-  basic: { label: '基本の出力を始める', key: 'F5', can: canSend, run: () => order('基本の出力', [...UM.BASIC, ...UM.READ]) },
+  basic: { label: '基本の出力を始める', key: 'F5', can: canSend, run: () => basic(UM.READ) },
   read: { label: '今の設定を読む', can: canSend, run: () => order('設定の読み取り', UM.READ) },
   store: { label: '基板に保存', can: canSend, run: () => { const n = APP.unsent(); return risky('SAVECONFIG', '基板に保存', [], n ? `\n送っていない新しい値 ${n}件は入らない` : ''); } },
   reset: { label: '再起動', can: canSend, run: () => risky('RESET', '再起動', UM.READ) },
@@ -1196,7 +1253,7 @@ function frame() {
   // 受信元の時計が来ない間は，自分で進める．値を古くするため．終わったログの時計は，受信元が進め続ける
   if (!APP.src || APP.link.state === 'opening') APP.t += passed;
   if (!APP.poller) APP.tc = APP.t;
-  if (canSend() && (!APP.rx.ver || (APP.rec.on && bare !== null)) && receiving() && asked < 10 && now - askedAt >= 3000) { asked++; hello(); }
+  if (canSend() && (!APP.rx.ver || (APP.rec.on && bare !== null)) && (receiving() || expecting === APP.link.opens) && asked < 10 && now - askedAt >= 3000) { asked++; hello(); }
   alarm(now);
   if (document.hidden) return;
   drawTools();
@@ -1262,7 +1319,7 @@ APP.boot = async ({ source, api } = {}) => {
     useLayout();
   }
   tools.base.value = showBase();
-  if (source) await connect(() => source); else if (!APP.api) await connect(() => SRC.demo());
+  if (source) await connect(() => source); else if (!APP.api) await connect(() => SRC.demo()); else if (PREFS.get('start.connect')) rejoin(); // つながるのを待たない
 };
 
 if (typeof module !== 'undefined') module.exports = APP; else root.APP = APP;

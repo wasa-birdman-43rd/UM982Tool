@@ -196,6 +196,16 @@ function wanted() {
   const text = (x) => norm([x.name, x.unit, x.part, title(x), ...['what', 'change'].map((k) => (HELP[`prefs.${x.id}`] || {})[k])].filter(Boolean).join('\n').replaceAll('`', ''));
   return { all, list: PREFS.ITEMS.filter((x) => (all ? (!only.checked || PREFS.changed(x.id) || drafts.has(x.id)) && words.every((w) => text(x).includes(w)) : x.group === group)) };
 }
+/* 分類の最後に出す1行．[字, 注意か] */
+const FEET = {
+  /* 頼む出力の量．1バイトは10ビットで送る．80%を超えるか，間隔が「受信なしとみなす時間」に近ければ注意 */
+  out: () => {
+    const { bytes, gap } = UM.flow(), baud = (APP.link.kind === 'serial' && APP.link.state === 'open' && APP.link.baud) || 115200, share = Math.round((1000 * bytes) / baud), silent = PREFS.get('diag.silent'), sparse = gap !== null && gap * 1.5 > silent;
+    return [`量の目安　${Math.round(bytes)} B/s　${baud} bpsの${share}%${sparse ? `　出力の間隔 ${gap} s　${PREFS.item('diag.silent').name} ${silent} s` : ''}`, share > 80 || sparse];
+  },
+};
+const feet = new Map();
+const foot = (id) => feet.get(id) || feet.set(id, el('tr', { class: 'foot', 'data-help': `prefs.${id}.flow` }, el('td', { colspan: 5 }))).get(id);
 /* 出す行が替わったときだけ，並べ直す．一度作った行は使い回し，消える行だけを外す．Tabで移る先の部品を，なくさないように */
 let drawn = '';
 const made = new Map(); // 番号 → 行．窓を閉じるまで
@@ -213,6 +223,7 @@ function show() {
       last = part;
       out.push(r.tr, ...(r.more ? [r.more] : []));
     }
+    if (!all && FEET[group]) out.push(foot(group));
     for (const n of [...head.parentNode.children]) if (n !== head && !out.includes(n)) n.remove();
     out.reduce((above, n) => { if (above.nextSibling !== n) above.after(n); return n; }, head);
     // 使っていた行が消えたら，次の行へ．なければ前の行，それもなければ表へ
@@ -235,6 +246,7 @@ function sync() {
   late = false;
   show();
   for (const r of rows) r.sync();
+  for (const [id, tr] of feet) { const [s, warn] = FEET[id](); text(tr.cells[0], s); tr.classList.toggle('W', warn); }
 }
 PREFS.on(sync);
 /* 欄に打ったあと，ほかの行を押すと，押し下げで欄の値が決まる．そこで行が消えたり伸びたりすると，離すときには別の所になり，押したことにならない．
