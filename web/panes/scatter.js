@@ -71,7 +71,7 @@ APP.pane({
     for (const ev of ['reset', 'prefs']) APP.on(ev, () => { at = -Infinity; });
   },
   draw(rx) {
-    const time = performance.now(), b = APP.rect(box), size = [b.left, b.top, b.width, b.height, devicePixelRatio].join(' '); // canvasの大きさは，描いたときに決めた値のままなので，入れ物で比べる
+    const time = performance.now(), b = APP.rect(box), size = [b.left, b.top, b.width, b.height, devicePixelRatio, PLOT.scale, PLOT.painted].join(' '); // canvasの大きさは，描いたときに決めた値のままなので，入れ物で比べる
     // 3600点の計算と描画は毎秒1回まで．大きさが変わったら，前の結果ですぐ描き直す
     if (rx !== seen || time - at >= 1000 || !rx.pos.length !== !now) { at = time; seen = rx; now = STATS.scatter(rx.positions(UNITS.heightKey())); turn++; }
     if (drawn === `${size} ${turn}`) return;

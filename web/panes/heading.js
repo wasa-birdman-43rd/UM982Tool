@@ -9,10 +9,10 @@ const ROWS = [ // 番号，項目，単位（nullは，環境設定の長さの�
 const cells = {}, rows = {}, units = [];
 let body, dial, face, needle, side, zero, from = null, size = '', big = 22, now = null;
 
-/* 目盛り．大きさか，方位の範囲が変わったときだけ描き直す */
+/* 目盛り．大きさ，方位の範囲，配色が変わったときだけ描き直す */
 function layout() {
   // clientHeight は四捨五入．150%では中身が端数だけ枠より大きくなり，要らないスクロールバーが出る
-  const r0 = APP.rect(body), more = UNITS.unit('length') === 'm' ? 0 : 8, w = Math.min(body.clientWidth, Math.floor(r0.width)), h = Math.min(body.clientHeight, Math.floor(r0.height)), key = `${w}x${h} ${UNITS.heading(270, 0)} ${more}`; // moreは，cmとmmで，単位の欄に要る幅
+  const r0 = APP.rect(body), more = UNITS.unit('length') === 'm' ? 0 : 8, w = Math.min(body.clientWidth, Math.floor(r0.width)), h = Math.min(body.clientHeight, Math.floor(r0.height)), key = `${w}x${h} ${UNITS.heading(270, 0)} ${more} ${PLOT.painted}`; // moreは，cmとmmで，単位の欄に要る幅
   if (!w || key === size) return;
   size = key;
   let R = Math.min(140, h / 2 - 10, (w - 150 - more) / 2);

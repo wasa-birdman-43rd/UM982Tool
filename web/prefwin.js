@@ -323,7 +323,7 @@ APP.on('layout', () => {
   win.hidden = away;
   if (!away && focusBack && focusBack.isConnected) focusBack.focus({ preventScroll: true });
 });
-window.addEventListener('resize', () => { if (win) place(); });
+window.addEventListener('resize', () => { if (win) { place(); sync(); } }); // 文字の大きさの注意は，窓の大きさで変わる
 
 /* ---- 下のボタン ---- */
 async function resetAll() {

@@ -10,6 +10,10 @@ const read = (name) => fs.readFileSync(path.join(__dirname, name), 'utf8');
 
 /* ---- 初期値．環境設定を足す前と同じ動きになる値．手で書く．分類を足した人が，その分類の区切りに足す ---- */
 const INIT = {
+  /* 見た目 */
+  'look.theme': 'std', 'look.main': null, 'look.sub': null, 'look.text': 12, 'look.row': 19, 'look.font': 'std', 'look.mono': 'std',
+  'look.toolbar': ['record', 'log', 'pause', 'layout', 'base'], 'look.status': ['model', 'lines', 'last', 'diag'],
+  'look.rate': 10, 'look.hints': true, 'look.delay': 500, 'look.say': 6,
   /* 単位と書式 */
   'fmt.time': 'utc', 'fmt.latlon': 'deg', 'fmt.latlonDigits': 8, 'fmt.height': 'msl', 'fmt.heightDigits': 2,
   'fmt.heading': '360', 'fmt.angleDigits': 1, 'fmt.sigmaDigits': 2, 'fmt.testAngleDigits': 3,

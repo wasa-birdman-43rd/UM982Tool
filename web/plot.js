@@ -3,6 +3,8 @@
    PLOT.paint()                         色と書体を style.css の変数から読む．起動のときと，配色か書体を替えたとき
    PLOT.COLOR                           今の色．描くときに読む
    PLOT.scale                           画面の拡大の比．等倍は1
+   PLOT.painted                         paint() を呼んだ回数．図を描き直さずに使い回す枠が，色と書体が替わったことを知るため
+   PLOT.contrast(a, b)，PLOT.apart(a, b)  2色の明るさの比（1〜21．WCAG 2）と，色の離れ具合（CIE76のΔE）．色は '#rgb' か '#rrggbb'
    PLOT.fit(canvas)                     大きさと表示倍率を合わせて消す．{g,w,h} を返す．見えていなければ null．g.dpr は表示倍率，g.px は一番細い線の太さ
    PLOT.text(g, s, x, y, {align,color,size})
    PLOT.rule(g, x1, y1, x2, y2, color)  にじまない縦横の線
@@ -23,7 +25,15 @@ function paint() {
   const css = root.getComputedStyle(root.document.documentElement), of = (name) => css.getPropertyValue(`--${name}`).trim();
   for (const [key, name] of Object.entries(NAMES)) COLOR[key] = of(name);
   font = of('ui');
+  api.painted++;
 }
+/* 0〜1の，光の強さに比例した赤，緑，青（sRGB） */
+const light = (color) => { const s = color.slice(1); return (s.length === 3 ? [...s].map((c) => c + c) : s.match(/../g)).map((h) => parseInt(h, 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); };
+const XYZ = [[0.4124, 0.3576, 0.1805], [0.2126, 0.7152, 0.0722], [0.0193, 0.1192, 0.9505]], WHITE = [0.95047, 1, 1.08883]; // sRGBの原色と，白（D65）
+const xyz = (color) => { const c = light(color); return XYZ.map((r) => r[0] * c[0] + r[1] * c[1] + r[2] * c[2]); };
+function contrast(a, b) { const [x, y] = [xyz(a)[1], xyz(b)[1]].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); }
+function lab(color) { const [x, y, z] = xyz(color).map((v, i) => { const t = v / WHITE[i]; return t > 216 / 24389 ? Math.cbrt(t) : (t * 24389 / 27 + 16) / 116; }); return [116 * y - 16, 500 * (x - y), 200 * (y - z)]; }
+function apart(a, b) { const p = lab(a), q = lab(b); return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); }
 
 function fit(canvas) {
   const box = canvas.parentElement.getBoundingClientRect(), z = api.scale, d = (root.devicePixelRatio || 1) * z, at = (v) => Math.floor(v * d + 0.05); // 0.05は計算の端数
@@ -165,6 +175,6 @@ function bands(canvas, list, { t, span, right = 92 }) {
   return { x0, x1, top, height, bottom, at: (x) => t - ((x1 - x) / (x1 - x0)) * span };
 }
 
-const api = { COLOR, paint, scale: 1, AXIS, LEFT, fit, text, rule, ticks, window: windowed, near, trace, bands };
+const api = { COLOR, paint, painted: 0, contrast, apart, scale: 1, AXIS, LEFT, fit, text, rule, ticks, window: windowed, near, trace, bands };
 if (typeof module !== 'undefined') module.exports = api; else root.PLOT = api;
 })(this);

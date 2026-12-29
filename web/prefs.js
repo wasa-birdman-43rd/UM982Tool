@@ -34,7 +34,35 @@ const out = [];
 const outRules = [];
 
 /* ==== 見た目 ==== */
-const look = [];
+const LOOKS = '配色か相手の色と見分けにくい色は使わず，配色の色で出す．';
+const look = [
+  { id: 'look.theme', group: 'look', part: '色', name: '配色', type: 'choice', init: 'std', choices: [['std', '標準'], ['high', '高コントラスト'], ['dark', '暗い']],
+    help: { what: '画面の色の組．高コントラストは，明るい所でも見分けやすい濃い色で，暗いは，暗い所でまぶしくない色．窓の一番上の帯は，Windowsの色のまま．' } },
+  { id: 'look.main', group: 'look', part: '色', name: '主アンテナの色', type: 'color', init: null, empty: '配色に合わせる',
+    help: { what: `主アンテナの値，グラフの線，印の色．\`#\`と，赤，緑，青を2桁ずつの16進で書く．${LOOKS}` } },
+  { id: 'look.sub', group: 'look', part: '色', name: '副アンテナの色', type: 'color', init: null, empty: '配色に合わせる',
+    help: { what: `副アンテナの値，グラフの線，印の色．\`#\`と，赤，緑，青を2桁ずつの16進で書く．${LOOKS}` } },
+  { id: 'look.text', group: 'look', part: '字と行', name: '文字の大きさ', type: 'number', init: 12, min: 10, max: 18, step: 1, unit: 'px',
+    help: { what: '画面の字の大きさ．行，線の間，図も同じ比で変わる．窓が小さいときは，全部が入る大きさで止まる．', change: '大きくすると，1度に見える値と線の細かさが減る' } },
+  { id: 'look.row', group: 'look', part: '字と行', name: '表の行の高さ', type: 'number', init: 19, min: 17, max: 30, step: 1, unit: 'px',
+    help: { what: '診断，測位，設定などの表と，メッセージの一覧の，1行の高さ．方位の枠の値，コンソール，環境設定の行は変わらない．', change: '高くすると押しやすいが，1度に見える行が減る' } },
+  { id: 'look.font', group: 'look', part: '字と行', name: '画面の書体', type: 'choice', init: 'std', choices: [['std', '標準'], ['Meiryo UI', 'Meiryo UI'], ['BIZ UDPGothic', 'BIZ UDPゴシック'], ['MS UI Gothic', 'MS UI Gothic']],
+    help: { what: '画面と図の字の形．標準は`Yu Gothic UI`．PCにない書体を選ぶと，標準の書体で出る．' } },
+  { id: 'look.mono', group: 'look', part: '字と行', name: 'コンソールの書体', type: 'choice', init: 'std', choices: [['std', '標準'], ['Cascadia Mono', 'Cascadia Mono'], ['Courier New', 'Courier New'], ['BIZ UDGothic', 'BIZ UDゴシック'], ['MS Gothic', 'MS ゴシック']],
+    help: { what: 'コンソールと命令の字の形．標準は`Consolas`．PCにない書体を選ぶと，標準の書体で出る．' } },
+  { id: 'look.toolbar', group: 'look', part: '出す項目', name: 'ツールバーに出す項目', type: 'order', init: ['record', 'log', 'pause', 'layout', 'base'], choices: [['record', '記録'], ['log', 'ログの操作'], ['pause', '一時停止'], ['layout', '配置'], ['base', '基線長']],
+    help: { what: 'ツールバーに出すものと，左からの並び．接続，ポート，通信速度は外せず，「ログの操作」は，外していてもログを開いている間は出る．外しても，キーと，入れてある基線長は効く．' } },
+  { id: 'look.status', group: 'look', part: '出す項目', name: 'ステータスバーに出す項目', type: 'order', init: ['model', 'lines', 'last', 'diag'], choices: [['model', '型番'], ['lines', '行数とエラー'], ['last', '最終受信'], ['diag', '診断の要点'], ['fix', '解の種類'], ['age', '補正の古さ'], ['hdg', '方位'], ['clock', '時刻']],
+    help: { what: 'ステータスバーに出すものと，左からの並び．接続，一時停止，記録，知らせ，「偽データ」などの値の出どころは外せない．入りきらない字は，終わりが「…」になる．' } },
+  { id: 'look.rate', group: 'look', part: '動き', name: '描画の回数', type: 'choice', init: 10, choices: [[2, '2'], [5, '5'], [10, '10'], [20, '20']], unit: '回/s',
+    help: { what: '枠の中を，1秒に何回描き直すか．受信と記録の速さは変わらない．位置の散らばりとσは，いつも1秒に1回．', change: '少なくするとPCの負担が減り，値が替わるのは遅れる' } },
+  { id: 'look.hints', group: 'look', part: '動き', name: 'ヒントを出す', type: 'onoff', init: true,
+    help: { what: 'カーソルを乗せたときに，項目の説明を出すかどうか．「ヘルプ」メニューの「ヒントを出す」と同じもの．止めても，グラフの値は出る．' } },
+  { id: 'look.delay', group: 'look', part: '動き', name: 'ヒントが出るまでの時間', type: 'number', init: 500, min: 100, max: 3000, step: 100, unit: 'ms',
+    help: { what: 'カーソルを乗せてから，説明かグラフの値が出るまでの時間．1000 msで1秒．' } },
+  { id: 'look.say', group: 'look', part: '動き', name: '知らせを残す時間', type: 'number', init: 6, min: 3, max: 60, step: 1, unit: 's',
+    help: { what: 'ステータスバーに出る，操作の結果や，できなかった理由を消すまでの時間．' } },
+];
 const lookRules = [];
 
 /* ==== 単位と書式 ==== */
