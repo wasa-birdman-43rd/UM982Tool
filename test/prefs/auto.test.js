@@ -110,6 +110,15 @@ test('切ったあとも，記録を書き終えるまで「保存」と出さ�
   A.equal(await see({ ...off, error: lost }, { state: 'open' }), lost);
 }));
 
+test('書き終わるまでに基板が切れていても，「保存」と出す．切れた訳は，そのあともステータスバーに出ている', async () => with_({}, async ({ ev, say }) => {
+  const off = { on: false, path: '', bytes: 0 }, busy = '記録の終わりを書き込み中　C:\\a1.log', lost = { state: 'lost', error: 'COM3が切れました．再接続待ち' };
+  const see = async (rec) => { await ev((p) => rig.tell(p), { ...lost, rec }); await sleep(150); return say(); };
+  await ev(async (busy) => { await rig.join(); await APP.act('record'); rig.tell(); const real = answers.record; answers.record = () => ({ ok: true, path: 'C:\\a1.log', bytes: 1, error: busy }); await APP.act('record'); answers.record = real; await rig.drop(); }, busy);
+  A.equal(await see({ ...off, left: 'C:\\a1.log', error: busy }), busy);
+  A.equal(await see(off), '保存　C:\\a1.log');
+  A.match(await ev(() => document.querySelector('#s-port').textContent), /再接続待ち/);
+}));
+
 test('止めたあとの残りを書けなかったら，理由を出す．書き込み中のあとに書き終わったら，保存した場所を出す', async () => with_({}, async ({ ev, say }) => {
   const off = { on: false, path: '', bytes: 0 }, stop = async (answer) => { await ev(async (r) => { await rig.join(); await APP.act('record'); rig.tell(); const real = answers.record; answers.record = () => r; await APP.act('record'); answers.record = real; }, answer); await sleep(150); };
   await stop({ ok: true, path: '', bytes: 0, error: '記録の終わりを書けません．空き容量なし　C:\\a1.log' });

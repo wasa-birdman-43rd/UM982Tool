@@ -19,6 +19,7 @@
    2. _rig.py を1つ起動する．擬似UM982，配信局，Win32の操作はこの中
    3. 次の環境変数で，exeを起動する
         UM_CENTER_DEBUG_PORT  空いている番号．画面を外から動かす口（CDP）が，127.0.0.1のその番号に開く
+        UM_CENTER_STACKS      固まったときに，exeが自分のスレッドの場所を書くファイル．頼むのは，閉じる前（arm）．窓とは別のスレッドが，GILなしで書く
         APPDATA               exe.appdata（設定の置き場所）
         TEMP，TMP             exe.temp（_MEI* と，WebView2の一時フォルダができる）
         PYTHON で始まるもの   消す
@@ -33,6 +34,7 @@
 
    ==== 後始末 ====
    場面が終わると，×と同じ操作で閉じ，終わるまで15秒待つ．終わらなければ，その場面は失敗にして，強制終了する．
+   そのとき失敗の文に，閉じる前と今の窓の様子，exeの全部のスレッドの場所，もう一度×を送ると閉じたかを入れる（stuck）．もう一度で閉じても，失敗のまま．
    閉じるところで失敗したら，残りを止める前に，そのときの様子（brief）を失敗の文に足す．
    止めるのは，起動したexeと，その子孫だけ．番号と作られた時刻で見分ける（_win.py）．名前でまとめて止めない．
    そのあと exe.root を消す．
@@ -92,6 +94,18 @@ const later = (ms) => new Promise((done) => setTimeout(done, ms, null).unref());
 /* 失敗の文に足すものを読む．読めないとき，5秒で返らないとき（画面が固まった）は，そう書く */
 const quiet = async (job) => { try { return await Promise.race([job(), later(5000).then(() => { throw new Error('5秒待っても返らない'); })]); } catch (e) { return `読めない：${String(e.message).split('\n')[0]}`; } };
 
+/* faulthandler の書いたものを，短くする．1つのスレッドを1行にし，上にあるほど今の場所．同じものは数だけ．窓のスレッド（winforms.py の create）が先 */
+function threads(text) {
+  const all = new Map(), last = text.slice(Math.max(0, text.lastIndexOf('Timeout (')));
+  for (const part of last.split(/^(?:Current thread|Thread) .*$/m).slice(1)) {
+    const rows = [...part.matchAll(/File "(?:.*[\\/])?([^"\\/]+)", line (\d+) in (.+)/g)].filter(([, , , name]) => !name.startsWith('_bootstrap')).map(([, file, line, name]) => `${file}:${line} ${name.trim()}`);
+    const key = (rows.length > 9 ? [...rows.slice(0, 7), '…', rows.at(-1)] : rows).join(' < ') || 'Pythonの行なし';
+    all.set(key, (all.get(key) || 0) + 1);
+  }
+  const form = (row) => /winforms\.py:\d+ create/.test(row);
+  return [...all].sort((a, b) => form(b[0]) - form(a[0])).map(([row, n]) => `${form(row) ? '窓のスレッド　' : ''}${row}${n > 1 ? `　×${n}` : ''}`);
+}
+
 /* 起動する命令 [プログラム, …引数] */
 function command() {
   const text = process.env.UM_CENTER_EXE || path.join(ROOT, 'dist/UM-center.exe');
@@ -113,8 +127,16 @@ function addPorts() {
 }
 
 class Exe extends Ui {
-  static async end() {} // 場面ごとに片付けている
+  static left = new Set(); // 開いて，まだ片付けていないもの
+  /* 場面ごとに片付けている．残っていれば，ここで止めて，失敗にする．残すと，nodeが終わらない */
+  static async end() {
+    const left = [...Exe.left];
+    for (const exe of left) await exe.close().catch(() => {});
+    A.deepEqual(left.map((exe) => exe.pid), [], '閉じ忘れたexe');
+  }
   async begin({ settings, beside, size }) {
+    Exe.left.add(this);
+    this.traces = [];
     this.size = size;
     // os.tmpdir() は C:\Users\RUNNER~1 の形のことがある．本当の名前に直す
     this.folder = this.root = beside ? beside.root : fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), '鳥人間 電装-'));
@@ -136,11 +158,14 @@ class Exe extends Ui {
     A.ok(!this.over || await Promise.race([this.over, false]), '前のexeが動いている');
     const [program, ...rest] = command();
     this.port = await freePort();
+    this.stacks = `${this.root}-${this.port}.txt`; // rootの外．場面が，rootの中身の一覧を比べることがある
+    this.traces.push(this.stacks);
     this.began = Date.now();
     this.output = '';
+    this.before = null;
     this.app = spawn(program, rest, {
       cwd: this.root,
-      env: environment({ UM_CENTER_DEBUG_PORT: String(this.port), ...(WINDOWS ? { APPDATA: this.appdata, TEMP: this.temp, TMP: this.temp } : { HOME: this.root, TMPDIR: this.temp }) }),
+      env: environment({ UM_CENTER_DEBUG_PORT: String(this.port), UM_CENTER_STACKS: this.stacks, ...(WINDOWS ? { APPDATA: this.appdata, TEMP: this.temp, TMP: this.temp } : { HOME: this.root, TMPDIR: this.temp }) }),
       stdio: ['ignore', ...(WINDOWS ? ['ignore', 'ignore'] : ['pipe', 'pipe'])],
     });
     this.over = new Promise((done) => {
@@ -202,7 +227,7 @@ class Exe extends Ui {
     await this.page.exposeFunction('um982Ports', () => this.rig('listing'));
   }
   async detach() {
-    if (this.browser) await this.browser.close(); // 口を切るだけ．exeは動き続ける
+    if (this.browser) await Promise.race([this.browser.close(), later(5000)]); // 口を切るだけ．exeは動き続ける．固まったexeでは，返らないことがある
     this.browser = this.page = this.session = null;
   }
   focus(on) { return this.session.send('Emulation.setFocusEmulationEnabled', { enabled: on }); }
@@ -238,10 +263,28 @@ class Exe extends Ui {
     return seen.join('，');
   }
 
+  /* 秒数のあとに，全部のスレッドの場所を書くように，exeに頼む．固まってからでは頼めない．返すのは，1秒の間に受け取ったか */
+  async arm(seconds) {
+    const ask = `${this.stacks}.ask`, end = Date.now() + 1000;
+    fs.writeFileSync(ask, String(seconds));
+    while (fs.existsSync(ask) && Date.now() < end) await sleep(20);
+    return !fs.existsSync(ask);
+  }
+  /* 保存の窓などが消えた直後は，Windowsが窓を操作できるように戻すまで，×は押しても効かず，何も起きない．人と同じに，押せるようになってから押す．2秒で戻らなければ，そのまま押す */
+  async pressable() {
+    const able = async () => !(await this.win('windows')).some((one) => one.title === 'UM-center' && one.class !== '#32770' && !one.enabled), began = Date.now();
+    if (await able()) return;
+    while (!await able() && Date.now() - began < 2000) await sleep(20);
+    this.before = { '×を押せるまで待ったms': Date.now() - began };
+    this.note('×を押せるまで待ったms', String(Date.now() - began));
+  }
   async quit() {
-    const began = Date.now();
+    this.before = null;
+    if (WINDOWS) await this.pressable();
+    const armed = await this.arm(9), began = Date.now();
     let answer = 0;
-    if (WINDOWS) answer = await this.win('close'); else await this.page.evaluate(() => { APP.api.quit(); }).catch(() => {}); // 返事の前に窓が閉じることがある．終わったかは，下で見る
+    if (WINDOWS) answer = await this.win('close'); else await Promise.race([this.page.evaluate(() => { APP.api.quit(); }).catch(() => {}), later(5000)]); // 返事の前に窓が閉じることも，返事がないこともある．終わったかは，下で見る
+    this.before = { '×の前の返事ms': answer, スレッドの場所を頼めた: armed, ...this.before };
     await this.ended();
     const ms = Date.now() - began;
     if (answer === null || answer > 100) this.note('閉じる前に，窓が返事をするまでのms', `${answer ?? '500を超えた'}（閉じ終わるまで ${ms}）`); // 長く固まっていても，15秒で閉じれば合格になるため，長さも残す
@@ -250,7 +293,19 @@ class Exe extends Ui {
   async ended() {
     await this.detach().catch(() => {}); // exeが先に終わっていることがある
     const over = await Promise.race([this.over, later(LEAVE)]);
-    if (!over) throw new Error(`閉じても，${LEAVE / 1000}秒で終わらない　${inspect((await this.win('processes')).map((p) => [p.pid, p.name]))}`);
+    if (!over) throw new Error(`閉じても，${LEAVE / 1000}秒で終わらない\n${await this.stuck()}`);
+  }
+  /* 終わらなかったときの様子．止める前に読む */
+  async stuck() {
+    const line = (v) => inspect(v, { breakLength: Infinity, depth: 4 }), read = () => threads(fs.readFileSync(this.stacks, 'utf8'));
+    const now = await quiet(async () => line((await this.win('windows')).map((one) => ({ 題: one.title, 操作できるか: one.enabled, 応答なし: one.hung }))));
+    const answer = WINDOWS ? await quiet(async () => line(await this.win('answer'))) : '—';
+    const where = await quiet(async () => {
+      if (!read().length) { await this.arm(0.1); await sleep(1500); } // 閉じる前に頼んでいないとき．Pythonが動いていれば，今からでも書ける
+      return read().map((row) => row.slice(0, 420)).join('\n  ').slice(0, 1700) || 'exeが書かない';
+    });
+    const again = WINDOWS && await quiet(async () => { await this.win('close'); return await Promise.race([this.over, later(4000)]) ? '終わった' : '4秒待っても終わらない'; });
+    return `窓：${now}　返事ms：${answer}　${this.before ? line(this.before) : ''}\nスレッドの場所：\n  ${where}${again ? `\nもう一度×を送ると：${again}` : ''}`;
   }
   async kill() {
     await this.win('kill');
@@ -264,8 +319,12 @@ class Exe extends Ui {
   async close() {
     let failed = null;
     try { if (this.pid && (WINDOWS || this.page) && !await Promise.race([this.over, false])) await this.quit(); } catch (e) { explain(e, await this.brief()); failed = e; }
-    if (this.browser) await this.browser.close().catch(() => {});
+    await this.detach().catch(() => {});
     await this.dismiss(); // 残ったプロセスも，ここで止まる
+    if (this.process && this.process.exitCode !== 0) this.note('台の片付けの失敗', `終了コード ${this.process.exitCode}　${this.stderr.slice(-300)}`);
+    if (this.app && !await Promise.race([this.over, later(3000)])) { this.app.kill('SIGKILL'); this.note('台が止められなかったexe', String(this.pid)); }
+    Exe.left.delete(this);
+    for (const place of this.traces || []) for (const one of [place, `${place}.ask`]) try { fs.rmSync(one, { force: true, maxRetries: 20, retryDelay: 200 }); } catch (e) { this.note('消せないファイル', e.message); }
     if (this.root && !this.guest) try { fs.rmSync(this.root, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 }); } catch (e) { this.note('消せないフォルダ', e.message); }
     if (failed) throw failed;
   }
@@ -308,4 +367,4 @@ class Exe extends Ui {
   }
 }
 
-module.exports = { ...bench(Exe, FOLDER, { limit: 180000, atOnce: 2 }), sleep, UM, ROOT, Exe, WINDOWS };
+module.exports = { threads, ...bench(Exe, FOLDER, { limit: 180000, atOnce: 2 }), sleep, UM, ROOT, Exe, WINDOWS };

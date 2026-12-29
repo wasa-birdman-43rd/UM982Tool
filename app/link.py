@@ -310,13 +310,13 @@ class _Tape:
         return '' if self.over or self._stopped else self._path
 
     def look(self, room=True):
-        """poll() の rec と，画面に出すこと．止めたのに書き終わっていない間は，recの left に場所が入る．roomは，出す欄が空いているか．"""
+        """poll() の rec と，画面に出すこと．止めたのに書き終わっていない間は，recの left に場所が入る．roomは，出す欄が空いているか．空いていなければ，書けなかったことは recの error に入れる．"""
         with self._turn:
             rec = {'on': True, 'path': self._path, 'bytes': self._bytes} if self.path else dict(NO_RECORD)
             if self._stopped and self._path and not self.over:
                 rec['left'] = self._path
             if not room:
-                return rec, ''
+                return {**rec, 'error': self._error} if self._error else rec, ''
             if self._error:
                 self._told = True
                 return rec, self._error
@@ -1003,7 +1003,7 @@ class Link:
         """今の状態と，前に呼んでから届いた行．opensは開いた回数で，開き直しでも1増える．
 
         開き直しの前と後の行は，1回に混ぜない．前の行が残っていれば，それだけを state 'lost' と前のopensで返す．
-        recの left は，止めたあとも書いているファイル．recの error は，閉じた接続の記録のこと．どちらも，あるときだけ入る．
+        recの left は，止めたあとも書いているファイル．recの error は，閉じた接続の記録と，切れている間に書けなかった記録のこと．どちらも，あるときだけ入る．
         """
         with self._lock:
             session, opens, past = self._session, self._opens, [s.tape for s in self._past if s.tape]

@@ -751,6 +751,7 @@ class RecordTest(LinkCase):
         self.set('_new_log', lambda place: inside.set() or gate.wait(20) and real(place))
         result = self.background(lambda: link.record(True, self.folder))
         self.assertTrue(inside.wait(20))
+        self.wait(lambda: link._session.tape)  # 書くスレッドは，記録が始まるより一瞬早く動き出す．その間に届いた行は，記録の前の行
         for number in range(1, 4):
             board.send(f'${number}\r\n')
             self.until(link, lambda lines, _, number=number: f'${number}' in lines, 2)
@@ -769,6 +770,7 @@ class RecordTest(LinkCase):
             with mock.patch.object(link_module, '_new_log', lambda place, gate=gate, inside=inside: inside.set() or gate.wait(20) and real(place)):
                 result = self.background(lambda link=link: link.record(True, self.folder))
                 self.assertTrue(inside.wait(20))
+                self.wait(lambda link=link: link._session.tape)  # 書くスレッドは，記録が始まるより一瞬早く動き出す．その間に届いた行は，記録の前の行
                 started = time.monotonic()
                 self.assertTrue(finish(link)['ok'])
                 self.assertLess(time.monotonic() - started, 1)
@@ -973,6 +975,28 @@ class RecordTest(LinkCase):
         self.assertEqual(link.record(False), {'ok': True, 'path': '', 'bytes': 0, 'error': ''})
         self.assertEqual(link.poll()['error'], '')
 
+    def test_the_end_cannot_be_written_while_lost(self):
+        """基板が切れている間に，残りの書き込みが失敗したら，切れた訳とは別に，recで渡す．画面が「保存」と出さないため．つながれば，errorにも出る．"""
+        board, link = self.connect()
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+
+        def write(data):
+            gate.wait(20)
+            raise OSError(errno.ENOSPC, 'x')
+
+        self.record_to(link, write)
+        board.send('$1\r\n')
+        self.until(link, lambda lines, _: lines, 2)
+        board.close()
+        state = self.state(link, 'lost')[2]
+        self.assertNotIn('error', state['rec'])
+        gate.set()
+        self.wait(lambda: 'error' in link.poll()['rec'])
+        state = link.poll()
+        self.assertEqual((state['state'], state['rec']['error']), ('lost', '記録を止めました．空き容量なし'))
+        self.assertIn('切れました', state['error'])
+
     def test_failure_on_closing_the_file(self):
         """ファイルを閉じるときに分かった失敗も出す．"""
         board, link = self.connect()
@@ -992,6 +1016,7 @@ class RecordTest(LinkCase):
         with mock.patch.object(link_module, '_new_log', lambda place: inside.set() or gate.wait(20) and real(place)):
             result = self.background(lambda: link.record(True, self.folder))
             self.assertTrue(inside.wait(20))
+            self.wait(lambda: link._session.tape)  # 書くスレッドは，記録が始まるより一瞬早く動き出す．その間に届いた行は，記録の前の行
             board.send('$OLD\r\n')
             self.until(link, lambda lines, _: lines)
             link.record(False)

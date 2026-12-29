@@ -38,18 +38,17 @@ function scale(id) {
 }
 /* 方位の点．0°と360°をまたいでも線が続くように，段差のない列にして描く．端を決めたときは，その範囲に入る数に直す（10°は，350〜370なら370）．
    両方を決めたときは，近い方の端の外へ出す．片方だけのときは，まとまりを切らずに，全部を同じだけずらす．
-   目盛りの読み（0〜360°か±180°）で全部が端の内側なら，その読みの所に置く．端が読みの端（0°，360°，±180°）なら，外という所がないので，またいでも内側に続ける．
-   ほかは，平均が端のすぐ外（10°まで）から内側の1周に入る所．端の少し外は，1周先の内側ではなく，外として▲か▼で出す．1周近く回っているときは，まとまりがないので，1点ずつ */
+   端が読み（0〜360°か±180°）の端か，その外なら，どの値も内側なので，全部を内側に置く．そのほかは，平均の読みが端の内側なら，そこに置く（0°や±180°をまたいだ分も，続けて内側に出る）．
+   平均の読みが外なら，端のすぐ外（10°まで）から内側の1周に置く．端の少し外は，1周先の内側ではなく，外として▲か▼で出す．1周近く回っているときは，まとまりがないので，1点ずつ */
 function round(raw, [lo, hi]) {
   const flat = STATS.unwrap(raw.map((p) => p[1])), real = flat.filter((v) => v !== null), turned = (by) => raw.map((p, i) => [p[0], flat[i] === null ? null : flat[i] + by]);
   if ((lo === null && hi === null) || !real.length) return turned(0);
   const low = real.reduce((a, v) => Math.min(a, v), Infinity), high = real.reduce((a, v) => Math.max(a, v), -Infinity);
   if ((lo === null || hi === null) && high - low < 350) {
-    const first = PREFS.get('fmt.heading') === '180' ? -180 : 0, last = first + 360, up = -360 * Math.floor((low - first) / 360), down = -360 * Math.ceil((high - last) / 360);
-    if (hi === null && lo >= first && low + up >= lo && (lo === first || high + up <= last)) return turned(up);
-    if (lo === null && hi <= last && high + down <= hi && (hi === last || low + down >= first)) return turned(down);
-    const mean = real.reduce((a, v) => a + v, 0) / real.length;
-    return turned(360 * (hi === null ? Math.ceil((lo - 10 - mean) / 360) : Math.floor((hi + 10 - mean) / 360)));
+    const first = PREFS.get('fmt.heading') === '180' ? -180 : 0, last = first + 360, mean = real.reduce((a, v) => a + v, 0) / real.length;
+    const above = (edge, v) => 360 * Math.ceil((edge - v) / 360), below = (edge, v) => 360 * Math.floor((edge - v) / 360); // vを，edgeから上の1周，下の1周に入れるためにずらす分
+    if (hi === null) return turned(lo <= first ? above(lo, low) : mean + above(first, mean) >= lo ? above(first, mean) : above(lo - 10, mean));
+    return turned(hi >= last ? below(hi, high) : mean + below(last, mean) <= hi ? below(last, mean) : below(hi + 10, mean));
   }
   const mod = (v) => ((v % 360) + 360) % 360, from = lo === null ? null : hi === null ? lo : (lo + hi) / 2 - 180;
   return raw.map(([t, v]) => [t, v === null ? null : from === null ? hi - mod(hi - v) : from + mod(v - from)]);

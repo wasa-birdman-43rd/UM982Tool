@@ -474,7 +474,7 @@ function onStatus(p) {
     recNote = note;
     if (rec.left) keeping = rec.left;
     else if (keeping && rec === p.rec) { // 止める前に聞いた結果では，まだ決めない
-      if (!p.error && !note) APP.say(`保存　${keeping}`); // 切断などで終わったときも，置き場所を知らせる．書き終わるまでは出さない
+      if (!note && (!p.error || p.state === 'lost')) APP.say(`保存　${keeping}`); // 切断などで終わったときも，置き場所を知らせる．書き終わるまでは出さない．切れている間のp.errorは，切れた訳．書けなかったことは，noteで届く
       keeping = '';
     }
     if (rec.on && !APP.rec.on) startRec();

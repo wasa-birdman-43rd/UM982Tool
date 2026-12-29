@@ -530,7 +530,7 @@ if os.name == 'nt':
             user32.ShowWindowAsync(hwnd or self._main(), 3)
 
         def placement(self, hwnd=None):
-            """GetWindowPlacementの答え．{ok, flags, show, usual:[左,上,右,下]}．app/main.py の was_maximized が見るものと同じ．flagsの2は，元に戻すと最大化．"""
+            """GetWindowPlacementの答え．{ok, flags, show, usual:[左,上,右,下]}．app/main.py の window_box が見るものと同じ．usualは，タスクバーを除いた場所から数えた値．flagsの2は，元に戻すと最大化．"""
             place = Placement(ctypes.sizeof(Placement))
             ok = user32.GetWindowPlacement(hwnd or self._main(), ctypes.byref(place))
             box = place.usual

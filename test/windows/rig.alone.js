@@ -1,8 +1,9 @@
 // 台の窓の操作が，本物のWindowsで効くか．一番前の窓と本物のキーを使うので，これだけで動かす
 'use strict';
 const A = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
-const { suite, scene, sleep, ROOT } = require('./_exe.js');
+const { suite, scene, sleep, threads, ROOT } = require('./_exe.js');
 
 const main = async (exe) => (await exe.win('windows')).find((one) => one.title === 'UM-center');
 const front = (exe) => async () => (await exe.win('front') || {}).hwnd === (await main(exe)).hwnd;
@@ -49,6 +50,15 @@ suite(() => {
     await exe.until('元に戻る', async () => (await main(exe)).minimized, false);
     await exe.win('maximize');
     await exe.until('最大化', async () => (await main(exe)).maximized, true);
+  });
+
+  // 閉じても終わらなかったときに，失敗の文へ入れるもの．そのときに初めて使えないと分かるのでは遅いので，ふだんのexeで見ておく
+  scene('台：exeが，全部のスレッドの場所を書く．そのあとも動き続け，閉じられる', async (exe) => {
+    await exe.arm(0.1);
+    const rows = await exe.until('窓のスレッドの場所', () => threads(fs.readFileSync(exe.stacks, 'utf8')), ([row = '']) => row.startsWith('窓のスレッド　'));
+    exe.note('スレッドの場所', rows);
+    await exe.connect(await exe.board({ first: exe.BASIC }));
+    await exe.until('診断', exe.states, ['正常', '正常', '正常', '正常', '正常', '—']);
   });
 
   // 前は，題を読むのに窓の返事を0.5秒だけ待っていて，忙しい窓を「ない」と取り違えた（実行52316500732．docs/DECISIONS.md の段階7）

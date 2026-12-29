@@ -2,12 +2,15 @@
 'use strict';
 const { it } = require('node:test');
 const A = require('node:assert/strict');
+const fs = require('node:fs');
 const Module = require('node:module');
+const os = require('node:os');
+const path = require('node:path');
 
 /* 画面は開かないので，Playwrightが入っていないPC（check.py --windows）でも動くようにする */
 const load = Module._load;
 Module._load = (name, ...rest) => (name === 'playwright' ? {} : load(name, ...rest));
-const { Exe } = require('./windows/_exe.js');
+const { Exe, threads, WINDOWS } = require('./windows/_exe.js');
 
 /* 起動した形だけの台．返事は answers から */
 function fake(answers) {
@@ -40,4 +43,56 @@ it('様子を読めなくても，片付けまで進み，もとの失敗が残�
     await A.rejects(exe.close(), /^Error: もとの失敗\nexe：動いている pid 4321\nプロセス：読めない：台が落ちた\n窓：読めない：5秒待っても返らない/);
   } finally { clearTimeout(hold); }
   A.equal(asked.at(-1), '片付け');
+});
+
+/* faulthandler の書いたものの形（Python 3.12） */
+const DUMP = String.raw`Timeout (0:00:09)!
+Thread 0x00001a10 (most recent call first):
+  File "threading.py", line 355 in wait
+  File "webview\\util.py", line 264 in _call
+
+Thread 0x00001a20 (most recent call first):
+  File "threading.py", line 355 in wait
+  File "webview\\util.py", line 264 in _call
+
+Thread 0x00001a14 (most recent call first):
+  File "D:\\a\\UM982Tool\\app\\main.py", line 340 in closing
+  File "webview\\event.py", line 42 in execute
+  File "webview\\platforms\\winforms.py", line 401 in on_closing
+  File "webview\\platforms\\winforms.py", line 805 in create
+
+Thread 0x00001a18 (most recent call first):
+  <no Python frame>
+`;
+
+it('スレッドの場所：1つのスレッドが1行．窓のスレッドが先．同じものは数だけ', () => {
+  const rows = ['窓のスレッド　main.py:340 closing < event.py:42 execute < winforms.py:401 on_closing < winforms.py:805 create', 'threading.py:355 wait < util.py:264 _call　×2', 'Pythonの行なし'];
+  A.deepEqual(threads(DUMP), rows);
+  A.deepEqual(threads(`Timeout (0:00:01)!\nThread 0x1 (most recent call first):\n  File "a.py", line 1 in old\n${DUMP}`), rows); // 2回書いたら，あとのもの
+  A.deepEqual(threads(''), []);
+});
+
+it('閉じても終わらなかったら，窓の様子とスレッドの場所が，失敗の文に入る．Windowsでは，もう一度×を送った結果も', async () => {
+  const { exe } = fake({ windows: () => [{ title: 'UM-center', class: 'Form', enabled: true, hung: false }], answer: () => 3, close: () => 2 });
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'um982-')), hold = setTimeout(() => {}, 60000);
+  exe.stacks = path.join(folder, 'stacks.txt');
+  fs.writeFileSync(exe.stacks, DUMP);
+  exe.detach = async () => {};
+  try {
+    await A.rejects(exe.ended(), (e) => {
+      A.match(e.message, /^閉じても，15秒で終わらない\n窓：.*UM-center.*\nスレッドの場所：\n {2}窓のスレッド　main\.py:340 closing/);
+      A.match(e.message, /Pythonの行なし/);
+      if (WINDOWS) A.match(e.message, /もう一度×を送ると：4秒待っても終わらない$/);
+      return true;
+    });
+  } finally { clearTimeout(hold); fs.rmSync(folder, { recursive: true }); }
+});
+
+it('閉じ忘れたexeは，最後に止めて，失敗にする', async () => {
+  const { exe, asked } = fake({ processes, windows });
+  exe.over = Promise.resolve('終了コード 0');
+  Exe.left.add(exe);
+  await A.rejects(Exe.end(), /閉じ忘れたexe/);
+  A.deepEqual([asked, Exe.left.size], [['片付け'], 0]);
+  await Exe.end();
 });

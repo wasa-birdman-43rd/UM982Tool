@@ -5,10 +5,13 @@
 
 --selftest の終了コード：0 = 成功，1 = 失敗，3 = 時間切れ
 環境変数 UM_CENTER_DEBUG_PORT に番号を入れて起動したときだけ，画面を外から動かす口を，このPCの中に開く（試験用）．
+環境変数 UM_CENTER_STACKS にファイルの場所を入れて起動したときだけ，頼まれたときに，全部のスレッドの場所をそこへ書く（試験用）．
 """
 
 import argparse
 import ctypes
+import faulthandler
+import functools
 import json
 import logging
 import math
@@ -42,6 +45,7 @@ LOAD_LIMIT = 30  # 秒．画面が出るのを待つ
 SELFTEST_LIMIT = 60  # 秒
 
 DEBUG_PORT = 'UM_CENTER_DEBUG_PORT'
+STACKS = 'UM_CENTER_STACKS'
 # 最小化したときと，ほかの窓に隠れたときも，画面のタイマーを間引かせない（ふつうは1秒に1回，5分後は1分に1回になる）．
 # --autoplay-policy は，窓を1回も押していなくても，診断の知らせの音を鳴らすため．
 # --disable-features は1つにまとめる．2つ書くと，片方だけが効くことがある．ElasticOverscroll は，pywebviewが切っているもの．
@@ -108,9 +112,15 @@ def show_error(text):
         print(text, file=sys.stderr)
 
 
+@functools.cache
+def user32():
+    """Windowsの窓の関数．1回だけ開いて使い回す．開くときに，Windowsがほかのスレッドを待つことがあるので，閉じる途中では開かない．"""
+    return ctypes.WinDLL('user32')
+
+
 def shutting_down():
     """Windowsの終了の途中か．窓を出しても，返事が来ない．"""
-    return sys.platform == 'win32' and ctypes.WinDLL('user32').GetSystemMetrics(0x2000) != 0  # SM_SHUTTINGDOWN
+    return sys.platform == 'win32' and user32().GetSystemMetrics(0x2000) != 0  # SM_SHUTTINGDOWN
 
 
 def edge_module():
@@ -154,12 +164,11 @@ def work_area():
     if sys.platform != 'win32':
         return None
     try:
-        user32 = ctypes.WinDLL('user32')
-        user32.SetProcessDPIAware()  # pywebviewも，窓を作る前に呼ぶ．先に呼ばないと，倍率が1になる
+        user32().SetProcessDPIAware()  # pywebviewも，窓を作る前に呼ぶ．先に呼ばないと，倍率が1になる
         area = (ctypes.c_int32 * 4)()  # 左，上，右，下
-        if not user32.SystemParametersInfoW(0x30, 0, ctypes.byref(area), 0):  # SPI_GETWORKAREA
+        if not user32().SystemParametersInfoW(0x30, 0, ctypes.byref(area), 0):  # SPI_GETWORKAREA
             return None
-        left, top, right, bottom = (v * 96 / user32.GetDpiForSystem() for v in area)
+        left, top, right, bottom = (v * 96 / user32().GetDpiForSystem() for v in area)
         return left, top, right - left, bottom - top
     except Exception:
         return None
@@ -173,19 +182,25 @@ class MonitorInfo(ctypes.Structure):
     _fields_ = [('size', ctypes.c_uint32), ('whole', Rect), ('work', Rect), ('flags', ctypes.c_uint32)]
 
 
+def monitor_info(monitor):
+    """その画面の MonitorInfo．分からなければNone．"""
+    info, ask = MonitorInfo(ctypes.sizeof(MonitorInfo)), user32().GetMonitorInfoW
+    ask.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    return info if ask(monitor, ctypes.byref(info)) else None
+
+
 def monitor_area(box):
     """その場所 (x, y, 幅, 高さ) に重なるか，一番近い画面の，タスクバーを除いた場所．どちらも表示倍率100%のときの長さ．分からなければNone．"""
     if sys.platform != 'win32':
         return None
     try:
-        user32 = ctypes.WinDLL('user32')
-        user32.SetProcessDPIAware()
-        scale = user32.GetDpiForSystem() / 96
+        user32().SetProcessDPIAware()
+        scale = user32().GetDpiForSystem() / 96
         x, y, width, height = box
-        place, info = Rect(*(round(v * scale) for v in (x, y, x + width, y + height))), MonitorInfo(ctypes.sizeof(MonitorInfo))
-        user32.MonitorFromRect.restype = ctypes.c_void_p
-        user32.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-        if not user32.GetMonitorInfoW(user32.MonitorFromRect(ctypes.byref(place), 2), ctypes.byref(info)):  # 2：なければ一番近いもの
+        place = Rect(*(round(v * scale) for v in (x, y, x + width, y + height)))
+        user32().MonitorFromRect.restype = ctypes.c_void_p
+        info = monitor_info(user32().MonitorFromRect(ctypes.byref(place), 2))  # 2：なければ一番近いもの
+        if info is None:
             return None
         left, top, right, bottom = (getattr(info.work, name) / scale for name, _ in Rect._fields_)
         return left, top, right - left, bottom - top
@@ -268,12 +283,12 @@ def usual(area):
 
 
 class WindowOps:
-    """画面から頼まれる，窓の操作．windowは，窓を作ってから入れる．"""
+    """画面から頼まれる，窓の操作．windowは，窓を作ってから，hwnd（窓の番号）は，窓を出す直前に入れる．"""
 
     def __init__(self, dialogs, link=None):
-        self.window = None
+        self.window = self.hwnd = None
         self._link = link
-        self._asking = False
+        self._asks = self._asking = False  # 閉じる前に呼んでもらうか．確認を出している間か
         self._dialogs = dialogs  # webview.FileDialog
         self._last = None  # 前に選んだフォルダ
         self._values = {}  # 環境設定の，初期値と違う値 {番号: 値}
@@ -281,6 +296,13 @@ class WindowOps:
     def configure(self, values):
         """環境設定の値の全部．入っていないものは初期値．"""
         self._values = dict(values)
+        # 聞かない設定では，窓が閉じるまでの間，窓のスレッドで何もしない．止まると，窓が残ったまま閉じなくなる
+        asks = self._values.get('quit.ask') in ('rec', 'open')
+        if asks and not self._asks:
+            self.window.events.closing += self.closing
+        elif self._asks and not asks:
+            self.window.events.closing -= self.closing
+        self._asks = asks
 
     def save(self, name):
         types = SAVE_TYPES.get(Path(name).suffix.lower(), (EVERY,))
@@ -308,7 +330,7 @@ class WindowOps:
     def _question(self):
         """閉じる前に出す確認の文．聞かなくてよければ ''．"""
         ask = self._values.get('quit.ask')
-        now = self._link.status() if ask in ('rec', 'open') else {'state': 'closed', 'path': ''}
+        now = self._link.status()
         linked = ask == 'open' and now['state'] != 'closed'
         lines = [
             now['path'] and f'記録中　{Path(now["path"]).name}',
@@ -318,15 +340,14 @@ class WindowOps:
         return '\n'.join([*filter(None, lines), f'終了すると，{ends}も終わる']) if any(lines) else ''
 
     def closing(self):
-        """窓が閉じる前に，窓のスレッドで呼ばれる．やめるときだけ False を返す（pywebviewは，ちょうど False のときだけ閉じるのをやめる）．
+        """聞く設定のときだけ，窓が閉じる前に，窓のスレッドで呼ばれる．やめるときだけ False を返す（pywebviewは，ちょうど False のときだけ閉じるのをやめる）．
 
-        Windowsの終了では聞かない．聞けなかったときと，分からないときは，聞かずに閉じる．
+        Windowsの終了では聞かない．聞けなかったときと，分からないときは，聞かずに閉じる．待つものは，確認の窓だけ．.NETには聞かない．
         """
         if sys.platform != 'win32':
             return True
         asking, self._asking = self._asking, True
         try:
-            user32 = ctypes.WinDLL('user32')
             if shutting_down():
                 return True
             if asking:  # 確認を出している間に，もう一度閉じようとした
@@ -334,9 +355,8 @@ class WindowOps:
             text = self._question()
             if not text:
                 return True
-            hwnd = ctypes.c_void_p(self.window.native.Handle.ToInt64())
             # OKとキャンセル，注意の印，はじめに選ばれているのはキャンセル．返るのは，キャンセル，Esc，×なら2
-            return user32.MessageBoxW(hwnd, text, TITLE, 0x1 | 0x30 | 0x100) != 2
+            return user32().MessageBoxW(ctypes.c_void_p(self.hwnd), text, TITLE, 0x1 | 0x30 | 0x100) != 2
         except Exception:
             return True
         finally:
@@ -353,9 +373,8 @@ class WindowOps:
                 ('flags', ctypes.c_uint32), ('count', ctypes.c_uint32), ('wait', ctypes.c_uint32),
             ]  # fmt: skip
 
-        hwnd = self.window.native.Handle.ToInt64()
-        info = Info(ctypes.sizeof(Info), hwnd, 0x0E, 0, 0)  # FLASHW_TRAY（ボタンだけ）と FLASHW_TIMERNOFG（前に出るまで）
-        ctypes.WinDLL('user32').FlashWindowEx(ctypes.byref(info))
+        info = Info(ctypes.sizeof(Info), self.hwnd, 0x0E, 0, 0)  # FLASHW_TRAY（ボタンだけ）と FLASHW_TIMERNOFG（前に出るまで）
+        user32().FlashWindowEx(ctypes.byref(info))
 
     def _pick(self, dialog, **options):
         """選んだファイルの場所．やめたら ''．最初に見せるのは，前に選んだフォルダか，記録のフォルダ．"""
@@ -380,39 +399,50 @@ class Placement(ctypes.Structure):  # WINDOWPLACEMENT
     _fields_ = [(name, ctypes.c_uint32) for name in ('length', 'flags', 'show')] + [('min', ctypes.c_int32 * 2), ('max', ctypes.c_int32 * 2), ('usual', Rect)]
 
 
-def was_maximized(form):
-    """最小化した窓が，元に戻すと最大化になるか．分からなければ偽．"""
+def window_box(hwnd):
+    """窓の場所と大きさ {x, y, w, h, max}．表示倍率100%のときの長さ．最大化か最小化をしていれば，元の大きさ．窓がないか，分からなければNone．
+
+    Windowsにだけ聞く．.NETの窓（window.native）には聞かない．どれも，窓のスレッドの返事を待たない関数．
+    """
     try:
-        place = Placement(ctypes.sizeof(Placement))
-        known = ctypes.WinDLL('user32').GetWindowPlacement(ctypes.c_void_p(form.Handle.ToInt64()), ctypes.byref(place))
-        return bool(known) and place.flags & 2 != 0  # WPF_RESTORETOMAXIMIZED
+        handle, place, box = ctypes.c_void_p(hwnd), Placement(ctypes.sizeof(Placement)), Rect()
+        if not hwnd or not user32().GetWindowPlacement(handle, ctypes.byref(place)):
+            return None
+        small, full = user32().IsIconic(handle), user32().IsZoomed(handle)
+        if small or full:
+            user32().MonitorFromWindow.restype = ctypes.c_void_p
+            info, usual = monitor_info(user32().MonitorFromWindow(handle, 2)), place.usual
+            if info is None:
+                return None
+            # usualは，その画面の，タスクバーを除いた場所の左上から数えた値．画面の左上から数えた値に直す
+            right, down = info.work.left - info.whole.left, info.work.top - info.whole.top
+            box = Rect(usual.left + right, usual.top + down, usual.right + right, usual.bottom + down)
+        elif not user32().GetWindowRect(handle, ctypes.byref(box)):  # 画面の半分に寄せた窓では，usualは寄せる前の場所
+            return None
+        scale = user32().GetDpiForSystem() / 96
+        sides = zip('xywh', (box.left, box.top, box.right - box.left, box.bottom - box.top))
+        return {**{name: logical(v, scale) for name, v in sides}, 'max': bool(full or (small and place.flags & 2))}  # 2は，元に戻すと最大化（WPF_RESTORETOMAXIMIZED）
     except Exception:
-        return False
+        return None
 
 
 class LastBox:
-    """閉じたときの窓の大きさと位置を，次の起動のために残す．環境設定で選んでいるときだけ書く．windowは，窓を作ってから入れる．"""
+    """閉じたときの窓の大きさと位置を，次の起動のために残す．環境設定で選んでいるときだけ書く．hwnd（窓の番号）は，窓を出す直前に入れる．"""
 
     def __init__(self, store):
-        self.window = None
+        self.hwnd = None
         self._store = store
-        self._box = None
-
-    def take(self):
-        """閉じる前に，窓のスレッドで呼ばれる．待たせないように，ここでは書かない．最小化していたら，元の大きさを取る．"""
-        if sys.platform != 'win32':
-            return
-        form = self.window.native
-        state, scale = str(form.WindowState), ctypes.WinDLL('user32').GetDpiForSystem() / 96
-        box = form.Bounds if state == 'Normal' else form.RestoreBounds
-        sides = zip('xywh', (box.X, box.Y, box.Width, box.Height))
-        self._box = {**{name: logical(v, scale) for name, v in sides}, 'max': state == 'Maximized' or (state == 'Minimized' and was_maximized(form))}
 
     def close(self):
-        """Endingが呼ぶ．今のファイルの値で決めるので，使っている間に切り替えた分も効く．壊れたファイルには書かない．"""
+        """Endingが，窓が閉じると決まったあとに，窓のスレッドの外で呼ぶ．
+
+        窓そのものは，pywebviewがWebView2の終わりを待つ間，隠れて残っているので，まだ聞ける．もうなければ，前の値のまま．
+        今のファイルの値で決めるので，使っている間に切り替えた分も効く．壊れたファイルには書かない．
+        """
+        box = window_box(self.hwnd) if sys.platform == 'win32' else None
         prefs = self._store.peek().get('prefs')
-        if self._box and isinstance(prefs, dict) and prefs.get('window.restore') is True:
-            self._store.save({'window': self._box}, {})
+        if box and isinstance(prefs, dict) and prefs.get('window.restore') is True:
+            self._store.save({'window': box}, {})
 
 
 class Ending:
@@ -424,6 +454,7 @@ class Ending:
 
     WAIT = 3  # 秒．partsを閉じるのを待つ長さ
     GIVE_UP = 10  # 秒．WebView2の後始末（一時フォルダの削除）も含めて，これで必ず終える
+    LOCKED = 12  # 秒．どこかのスレッドがPythonを止めていて，GIVE_UPの見張りが動けないときに終える．GILの要らない見張り
 
     def __init__(self, *parts):
         self._parts = parts
@@ -442,6 +473,8 @@ class Ending:
             self._guard = threading.Timer(self.GIVE_UP, os._exit, (0,))
             self._guard.daemon = True
             self._guard.start()
+            # 終了コードは1になる．exeには標準エラーがないので，捨てる先を渡す
+            faulthandler.dump_traceback_later(self.LOCKED, exit=True, file=os.open(os.devnull, os.O_WRONLY))
 
     def _close(self):
         for part in self._parts:
@@ -457,6 +490,7 @@ class Ending:
         text = '\n'.join(filter(None, (part.unsaved() for part in self._parts if hasattr(part, 'unsaved'))))
         if text and not shutting_down():
             self._guard.cancel()  # 利用者が押すまで待つ
+            faulthandler.cancel_dump_traceback_later()
             show_error(text)
         os._exit(code)
 
@@ -475,12 +509,30 @@ def sweep(folder, limit=3):
         time.sleep(0.1)
 
 
+def stacks_on_request(place):
+    """試験用．「place.ask」というファイルに秒数が書かれたら，それを消し，その秒数のあとに，全部のスレッドの場所を place に書く．
+
+    書くのはfaulthandlerの見張りで，GILが要らない．Pythonが止まってからでは頼めないので，試験の台は，窓を閉じる前に頼んでおく．
+    """
+    ask, out = Path(f'{place}.ask'), open(place, 'w', encoding='utf-8')
+    while True:
+        time.sleep(0.1)
+        try:
+            seconds = float(ask.read_text())
+        except (OSError, ValueError):
+            continue
+        faulthandler.dump_traceback_later(seconds, file=out)
+        ask.unlink(missing_ok=True)
+
+
 def run():
     """通常の起動．戻らずに，プロセスを終える．"""
     # WebView2がないと，pywebviewは古いIEの部品で開こうとして，画面が崩れる．その前に止める．
     if sys.platform == 'win32' and webview2_version() is None:
         show_error('画面を開けません．WebView2ランタイムがありません')
         return 1
+    if STACKS in os.environ:
+        threading.Thread(target=stacks_on_request, args=(os.environ[STACKS],), name='stacks', daemon=True).start()
     link = Link()
     corr = Corr(link.write, lambda: link.last_gga)
     store = Store()
@@ -491,7 +543,7 @@ def run():
 
         set_browser(webview)
         ops = WindowOps(webview.FileDialog, link)
-        window = ops.window = box.window = webview.create_window(
+        window = ops.window = webview.create_window(
             TITLE,
             page_url('web/index.html') + '#app',  # #app：画面が，pywebviewの関数がそろうのを待つ印
             js_api=Api(link, corr, store, ops),
@@ -499,8 +551,13 @@ def run():
             text_select=True,  # 選べる場所は，web/style.css で決めている
             **placement(work_area(), store.peek()),
         )
-        window.events.closing += box.take
-        window.events.closing += ops.closing
+
+        def remember():
+            """窓を出す直前に，窓のスレッドで1回呼ばれる．閉じるときに.NETの窓に聞かなくて済むように，番号を覚える．"""
+            if sys.platform == 'win32':
+                ops.hwnd = box.hwnd = window.native.Handle.ToInt64()
+
+        window.events.before_show += remember
         window.events.closed += ending.start
         cache = Path(tempfile.gettempdir(), f'{TITLE}-{secrets.token_hex(8)}')  # pywebviewが作る
         try:

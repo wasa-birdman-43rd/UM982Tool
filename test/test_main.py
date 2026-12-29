@@ -58,10 +58,13 @@ class Gui:
     def __init__(self, work=lambda window: None, picked=None):
         self.work, self.picked = work, picked
         self.dialogs, self.scripts, self.failure = [], [], None
+        self.native = mock.Mock(**{'Handle.ToInt64.return_value': 0x1234})  # .NETの窓
         self.closed = threading.Event()
 
     def create_window(self, window):
         self.window = window
+        window.native = self.native
+        window.events.before_show.set()
         window.events.shown.set()
         inject_pywebview(self.renderer, window)
         thread = threading.Thread(target=self._work, daemon=True)
@@ -105,6 +108,9 @@ class MainCase(unittest.TestCase):
         self.shown = []
         self.patch(main, 'show_error', self.shown.append)
         self.addCleanup(webview.windows.clear)
+        self.locked = self.patch(main.faulthandler, 'dump_traceback_later')  # 本物は，試験のプロセスを終わらせる．本物で見るのは ProcessTest
+        main.user32.cache_clear()
+        self.addCleanup(main.user32.cache_clear)
 
     def patch(self, target, name, *value, **options):
         patch = mock.patch.object(target, name, *value, **options)
@@ -278,6 +284,8 @@ class SizeTest(MainCase):
         self.assertEqual([call[0] for call in user32.mock_calls][0], 'SetProcessDPIAware')  # 先に呼ばないと，倍率が1になる
         user32.SystemParametersInfoW.side_effect = lambda *_: 0
         self.assertIsNone(main.work_area())
+        load.assert_called_once_with('user32')  # 開くのは1回だけ
+        main.user32.cache_clear()
         load.side_effect = OSError
         self.assertIsNone(main.work_area())
 
@@ -382,6 +390,7 @@ class WindowPrefsTest(MainCase):
             getattr(user32, name).side_effect = function
         self.patch(sys, 'platform', 'win32')
         self.patch(ctypes, 'WinDLL', return_value=user32, create=True)
+        main.user32.cache_clear()
         return user32
 
     def test_monitor_area(self):
@@ -414,9 +423,30 @@ class WindowPrefsTest(MainCase):
                 self.assertEqual(int(main.logical(pixels, dpi / 96) * (dpi / 96)), pixels, dpi)
         self.assertEqual(main.logical(1500, 1.25), 1200)
 
-    def form(self, state, bounds, restore):
-        sides = [types.SimpleNamespace(**dict(zip(('X', 'Y', 'Width', 'Height'), box))) for box in (bounds, restore)]
-        return mock.Mock(native=types.SimpleNamespace(WindowState=state, Bounds=sides[0], RestoreBounds=sides[1]))
+    def look(self, state, bounds=(0, 0, 0, 0), restore=(0, 0, 0, 0), flags=0, work=(0, 0)):
+        """その形の窓を答える，偽物の user32．boundsは今の場所，restoreは元の大きさで，どちらも，画面の左上から（左，上，幅，高さ）．workは，画面の左上から，タスクバーを除いた場所の左上まで．"""
+
+        def placement(hwnd, place):
+            self.assertEqual((hwnd.value, place._obj.length, ctypes.sizeof(place._obj)), (0x1234, 44, 44))
+            left, top, width, height = restore
+            place._obj.flags, place._obj.usual = flags, main.Rect(left - work[0], top - work[1], left - work[0] + width, top - work[1] + height)
+            return 1
+
+        def rect(hwnd, box):
+            left, top, width, height = bounds
+            for name, value in zip(('left', 'top', 'right', 'bottom'), (left, top, left + width, top + height)):
+                setattr(box._obj, name, value)
+            return 1
+
+        def info(monitor, out):
+            self.assertEqual((monitor, out._obj.size), (0x1_0000_0007, 40))
+            out._obj.whole, out._obj.work = main.Rect(-1600, 0, 0, 900), main.Rect(-1600 + work[0], work[1], 0, 900)
+            return 1
+
+        self.windows(
+            GetWindowPlacement=placement, GetWindowRect=rect, GetMonitorInfoW=info, MonitorFromWindow=lambda hwnd, near: self.assertEqual(near, 2) or 0x1_0000_0007,
+            IsIconic=lambda hwnd: state == 'Minimized', IsZoomed=lambda hwnd: state == 'Maximized',
+        )  # fmt: skip
 
     def test_keep(self):
         """閉じたときに残すもの．ほかの設定は変えない．選んでいなければ書かない．"""
@@ -424,65 +454,67 @@ class WindowPrefsTest(MainCase):
         file = self.folder / 'settings.json'
         usual, small = (125, 250, 1500, 1000), (10, 20, 1250, 875)
         saved = {'version': 1, 'base': 0.5, 'prefs': {'window.restore': True, 'diag.len': 4}}
-        self.windows()
         for state, expected in (
             ('Normal', {'x': 100, 'y': 200, 'w': 1200, 'h': 800, 'max': False}),
             ('Maximized', {'x': 8, 'y': 16, 'w': 1000, 'h': 700, 'max': True}),
             ('Minimized', {'x': 8, 'y': 16, 'w': 1000, 'h': 700, 'max': False}),
         ):
+            self.look(state, usual, small)
             file.write_text(json.dumps(saved), encoding='utf-8')
             box = main.LastBox(kept)
-            box.window = self.form(state, usual, small)
-            self.assertIsNone(box.take())  # Falseを返すと，窓が閉じない
-            self.assertEqual(json.loads(file.read_text()), saved)  # 窓のスレッドでは書かない
+            box.hwnd = 0x1234
             box.close()
             self.assertEqual(json.loads(file.read_text()), {**saved, 'window': expected})
         for text in (json.dumps({**saved, 'prefs': {}}), json.dumps({**saved, 'prefs': {'window.restore': False}}), '{"prefs": {"window.restore": true}', '[]'):
             file.write_text(text, encoding='utf-8')
             box.close()
             self.assertEqual(file.read_text(encoding='utf-8'), text)
+        file.write_text(json.dumps(saved), encoding='utf-8')
+        main.LastBox(kept).close()  # 窓が出なかった
+        for name, answer in (('GetWindowPlacement', 0), ('GetWindowRect', 0), ('GetWindowRect', OSError)):  # 窓が，もうない
+            self.look('Normal', usual, small)
+            getattr(main.user32(), name).side_effect = answer if answer else lambda *_: 0
+            box.close()
+        self.assertEqual(json.loads(file.read_text()), saved)
         file.unlink()
         box.close()
-        main.LastBox(kept).close()  # 窓が出なかった
         self.assertFalse(file.exists())
+
+    def test_keep_beside_the_taskbar(self):
+        """タスクバーが左や上にある画面．Windowsの答えは，タスクバーを除いた場所から数えた値．本物のWindowsの，そういう画面では確かめていない．"""
+        for work in ((0, 0), (60, 0), (0, 50), (60, 50)):
+            for state in ('Maximized', 'Minimized'):
+                self.look(state, restore=(-1250, 250, 1250, 875), work=work)
+                self.assertEqual(main.window_box(0x1234), {'x': -1000, 'y': 200, 'w': 1000, 'h': 700, 'max': state == 'Maximized'})
 
     def test_keep_maximized_then_minimized(self):
         """最大化した窓を最小化して，タスクバーから閉じたとき．最大化していたことを，Windowsに聞く．"""
         (self.folder / 'settings.json').write_text(json.dumps({'prefs': {'window.restore': True}}))
         kept = store.Store(self.folder)
         for flags, expected in ((2, True), (0, False)):
-            def ask(hwnd, place):
-                self.assertEqual((hwnd.value, place._obj.length, ctypes.sizeof(place._obj)), (0x1234, 44, 44))
-                place._obj.flags = flags
-                return 1
-
-            self.windows(GetWindowPlacement=ask)
+            self.look('Minimized', (0, 0, 0, 0), (10, 20, 1250, 875), flags)
             box = main.LastBox(kept)
-            box.window = self.form('Minimized', (0, 0, 0, 0), (10, 20, 1250, 875))
-            box.window.native.Handle = mock.Mock(ToInt64=lambda: 0x1234)
-            box.take()
+            box.hwnd = 0x1234
             box.close()
             self.assertEqual(kept.peek()['window'], {'x': 8, 'y': 16, 'w': 1000, 'h': 700, 'max': expected})
 
     def test_keep_and_restore(self):
-        """画面が環境設定を保存し，閉じると場所も残り，次の起動で同じ場所になる．本物の run() を2回通す．"""
+        """画面が環境設定を保存し，閉じると場所も残り，次の起動で同じ場所になる．本物の run() を2回通す．閉じるまで，窓のスレッドでは何もしない．"""
+        self.look('Normal', (375, 50, 1375, 850))
         self.patch(main, 'work_area', lambda: MAIN)
         self.patch(main.placement, '__defaults__', ({}, screens(MAIN)))
 
         def work(window):
             window._js_api.load()
             window._js_api.save({'version': 1, 'prefs': {'window.restore': True}}, {})
-            window.native = self.form('Normal', (300, 40, 1100, 650), (0, 0, 0, 0)).native
-            with mock.patch.object(sys, 'platform', 'win32'), mock.patch.object(ctypes, 'WinDLL', create=True) as load:
-                load.return_value.GetDpiForSystem.return_value = 96
-                self.assertFalse(window.events.closing.set())  # 聞かずに閉じる
-            window.native = None
+            self.assertEqual(len(window.events.closing), 0)
 
-        self.run_main(Gui(work))
-        gui = Gui()
+        first, gui = Gui(work), Gui()
+        self.run_main(first)
+        self.assertEqual(first.native.mock_calls, [mock.call.Handle.ToInt64()])  # .NETの窓に聞くのは，起動のときの番号だけ
         self.run_main(gui)
         window = gui.window
-        self.assertEqual((window.initial_x, window.initial_y, window.initial_width, window.initial_height, window.maximized), (300, 40, 1100, 650, False))
+        self.assertEqual((window.initial_x, window.initial_y, window.initial_width, window.initial_height, window.maximized), (300, 40, 1100, 680, False))
 
 
 class QuitPrefsTest(MainCase):
@@ -492,15 +524,13 @@ class QuitPrefsTest(MainCase):
         super().setUp()
         self.now = {'state': 'closed', 'port': None, 'path': ''}
         self.ops = main.WindowOps(None, mock.Mock(status=lambda: self.now))
-        self.ops.window = mock.Mock()
-        self.ops.window.native.Handle.ToInt64.return_value = 0x1234
+        self.ops.hwnd = 0x1234
         self.user32, self.boxes, self.press = mock.Mock(), [], 2
         self.user32.GetSystemMetrics.side_effect = lambda number: self.assertEqual(number, 0x2000) or 0
         self.user32.MessageBoxW.side_effect = lambda hwnd, *rest: self.boxes.append((hwnd.value, *rest)) or self.press
         self.patch(sys, 'platform', 'win32')
         self.patch(ctypes, 'WinDLL', return_value=self.user32, create=True)
-        self.window = webview.Window('x', 'x', 'x')
-        self.window.events.closing += self.ops.closing
+        self.window = self.ops.window = webview.Window('x', 'x', 'x')
 
     def stays(self):
         """pywebviewの本物の仕組みを通す．真なら，窓は閉じない．"""
@@ -519,6 +549,8 @@ class QuitPrefsTest(MainCase):
             ({'quit.ask': 'open'}, {'接続中': both + '終了すると，接続も終わる', '途切れた': both + '終了すると，接続も終わる', '記録中': record + both + '終了すると，接続と記録も終わる'}),
         ):  # fmt: skip
             self.ops.configure(chosen)
+            self.ops.configure(chosen)  # 何度渡しても，呼ばれるのは1回
+            self.assertEqual(len(self.window.events.closing), int(bool(expected)))  # 聞かない設定では，閉じるときに何も呼ばれない
             for name, self.now in states.items():
                 with self.subTest(chosen=chosen, state=name):
                     self.boxes.clear()
@@ -569,7 +601,6 @@ class QuitPrefsTest(MainCase):
         def work(window):
             window._js_api.open(board.url, 115200)
             window._js_api.prefs({'quit.ask': 'open'})
-            window.native = self.ops.window.native
             got.append((window.events.closing.set(), [text for _, text, *_ in self.boxes]))
 
         sys.platform = 'linux'
@@ -577,6 +608,7 @@ class QuitPrefsTest(MainCase):
         real = main.WindowOps.closing
 
         def closing(ops):
+            ops.hwnd = 0x1234
             with mock.patch.object(sys, 'platform', 'win32'):
                 return real(ops)
 
@@ -696,8 +728,7 @@ class FlashTest(MainCase):
     def test_flash(self):
         """タスクバーのボタンだけを，窓が前に出るまで．"""
         ops, user32, seen = main.WindowOps(None), mock.Mock(), []
-        ops.window = mock.Mock()
-        ops.window.native.Handle.ToInt64.return_value = 0x1234
+        ops.hwnd = 0x1234
         user32.FlashWindowEx.side_effect = lambda info: seen.append([getattr(info._obj, name) for name, _ in info._obj._fields_])
         load = self.patch(ctypes, 'WinDLL', return_value=user32, create=True)
         self.patch(sys, 'platform', 'linux')
@@ -924,8 +955,10 @@ class EndingTest(MainCase):
         link = mock.Mock(unsaved=lambda: '記録の終わりを書き込み中')
         self.patch(main, 'show_error', lambda text: order.append(text) or time.sleep(0.5))
         self.patch(main.Ending, 'GIVE_UP', 0.3)
+        stopped = self.patch(main.faulthandler, 'cancel_dump_traceback_later')
         self.finish(link)
         self.assertEqual(order, ['記録の終わりを書き込み中'])
+        self.assertEqual(stopped.call_count, 1)  # GILの要らない見張りも止める
         self.patch(main, 'shutting_down', lambda: True)
         self.finish(link)
         self.finish(mock.Mock(unsaved=lambda: ''))
@@ -968,7 +1001,7 @@ class ProcessTest(unittest.TestCase):
         self.addCleanup(lambda: process.poll() is None and process.kill())
         return process
 
-    def ended(self, process):
+    def ended(self, process, code=0):
         """「閉じる」と出てから終わるまでの秒数．"""
         for line in process.stdout:
             if line.strip() == b'close':
@@ -976,7 +1009,7 @@ class ProcessTest(unittest.TestCase):
         started = time.monotonic()
         process.wait(20)
         self.errors = process.stderr.read().decode().replace('\r\n', '\n')
-        self.assertEqual(process.returncode, 0, self.errors)
+        self.assertEqual(process.returncode, code, self.errors)
         return time.monotonic() - started
 
     def test_recording(self):
@@ -1035,11 +1068,50 @@ class ProcessTest(unittest.TestCase):
         process = self.start('never')
         self.assertTrue(0.5 < self.ended(process) < 2)
 
+    def test_python_never_runs_again(self):
+        """後始末の中の部品が，Pythonを止めたまま戻らないとき．スレッドの見張りは動けないが，それでも終わる．"""
+        process = self.start('locked')
+        self.assertTrue(1.5 < self.ended(process, 1) < 4)
+
+    def test_stacks_on_request(self):
+        """試験の台が頼むと，Pythonが止まったあとでも，全部のスレッドの場所を書く．"""
+        place = tempfile.TemporaryDirectory()
+        self.addCleanup(place.cleanup)
+        out = Path(place.name, 'stacks.txt')
+        with mock.patch.dict(os.environ, {main.STACKS: str(out)}):
+            process = self.start('frozen', str(out))
+        end = time.monotonic() + 20
+        while time.monotonic() < end and not (out.exists() and '\n\nThread' in out.read_text(encoding='utf-8') and ' in run\n' in out.read_text(encoding='utf-8')):
+            time.sleep(0.05)
+        text = out.read_text(encoding='utf-8')
+        self.assertIn(' in frozen\n', text)
+        self.assertIn(' in stacks_on_request\n', text)
+        self.assertIsNone(process.poll())
+        self.assertFalse(Path(f'{out}.ask').exists())
+        process.kill()
+        process.wait(20)
+
+
+def hold():
+    """Pythonの全部のスレッドを止めたまま，戻らない．"""
+    if os.name == 'nt':
+        ctypes.PyDLL('kernel32').Sleep(60000)
+    else:
+        ctypes.PyDLL(None).sleep(60)
+
 
 def child(mode, *args):
+    def frozen(ask):
+        ask.write_text('1')
+        while ask.exists():
+            time.sleep(0.01)
+        hold()
+
     def work(window):
         api = window._js_api
-        if args:
+        if mode == 'frozen':
+            frozen(Path(f'{args[0]}.ask'))
+        elif args:
             assert api.open(args[0], 115200)['ok']
             assert api.record(True)['ok']
         if mode == 'record':
@@ -1061,6 +1133,10 @@ def child(mode, *args):
         main.Ending.GIVE_UP = 1
         real = gui.create_window
         gui.create_window = lambda window: (real(window), time.sleep(60))
+    if mode == 'locked':
+        main.Ending.GIVE_UP, main.Ending.LOCKED = 1, 2
+        real = gui.create_window
+        gui.create_window = lambda window: (real(window), time.sleep(0.3), hold())  # 0.3秒は，見張りが始まるのを待つ
     webview.initialize = lambda _: gui
     store._known_folder = lambda _: Path.home() / 'Documents'  # 本物の「ドキュメント」に書かない
     main.webview2_version = lambda: '1.0'
