@@ -33,7 +33,7 @@ const GUIDES = [
   ['巻尺の値との差は±0.03 mまで（仮）', [TITLE, LEN], ['series.len', 'heading.len']],
   ['σは1.0°まで，差は±3 cmまで（仮）', [TITLE, HS, LEN], ['diag.heading']],
   ['エラーは2%まで，途切れは3秒未満（仮）', [TITLE, BAD, LINK], ['diag.link']],
-  ['エラーは，直近300行の2%まで（仮）', [TITLE, BAD, ['web/core.js', 'WINDOW = 300;']], ['status.lines']],
+  ['エラーは，直近300行の2%まで（仮）', [TITLE, BAD, ['web/prefs.js', "'割合を数える行数', '行', 300,"]], ['status.lines']],
   ['3秒以上で「受信なし」（仮）', [TITLE, LINK], ['status.last']],
   ['ふだんは60前後．未接続か断線で110くらい（資料の要約）', [['docs/UM982.md', 'ふだんは60前後．つながっていないか，線が切れていると110くらい，妨害電波があると10くらいになることがある（原文 7.5.7）']], ['message.AGCA', 'nav.agcMain', 'nav.agcSub']],
 ];

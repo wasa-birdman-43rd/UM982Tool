@@ -6,7 +6,7 @@
    PLOT.fit(canvas)                     大きさと表示倍率を合わせて消す．{g,w,h} を返す．見えていなければ null．g.dpr は表示倍率，g.px は一番細い線の太さ
    PLOT.text(g, s, x, y, {align,color,size})
    PLOT.rule(g, x1, y1, x2, y2, color)  にじまない縦横の線
-   PLOT.ticks(lo, hi, {least,most,wrap,digits,floor})  目盛り．{lo,hi,step,list:[[値,文字],…]}．floor は，それより下へは広げない値
+   PLOT.ticks(lo, hi, {least,most,wrap,digits,floor,label})  目盛り．{lo,hi,step,list:[[値,文字],…]}．floor は，それより下へは広げない値．label(値, 桁) は，字の作り方を替えるとき
    PLOT.window(points, from, to)        [[t,値],…] のうち，その間のもの（線がつながるように，前の1点を含む）
    PLOT.trace(g, points, X, Y, {width,jump,steps})  線．nullで切る．jumpを超える段差もつながない
    PLOT.near(points, t, {within,hole,edge,now})  tに一番近い点の値．within[ms]より離れていれば null．
@@ -55,7 +55,7 @@ function rule(g, x1, y1, x2, y2, color = COLOR.grid) {
 
 /* 目盛り．間隔は1，2，5の並び．角度は360を割り切る数だけ（どこから始まっても同じ目盛りになるように） */
 const ANGLES = [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 30, 45, 90, 180, 360];
-function ticks(lo, hi, { least = 0, most = 3, wrap = null, digits = 2, floor = -Infinity } = {}) {
+function ticks(lo, hi, { least = 0, most = 3, wrap = null, digits = 2, floor = -Infinity, label = (v, d) => (wrap ? ((v % wrap) + wrap) % wrap : v).toFixed(d).replace(/^-(0\.?0*)$/, '$1') } = {}) {
   if (hi - lo < least) { const mid = (lo + hi) / 2; lo = mid - least / 2; hi = mid + least / 2; }
   if (!(hi > lo)) { lo -= 0.5; hi += 0.5; }
   if (lo < floor) { hi += floor - lo; lo = floor; }
@@ -71,7 +71,7 @@ function ticks(lo, hi, { least = 0, most = 3, wrap = null, digits = 2, floor = -
   if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to)) return { lo, hi, step, list }; // 1つずつ数えられない大きさ，数でない値．目盛りなし
   for (let i = from; i <= to; i++) {
     const v = i * step;
-    list.push([v, (wrap ? ((v % wrap) + wrap) % wrap : v).toFixed(d).replace(/^-(0\.?0*)$/, '$1')]);
+    list.push([v, label(v, d)]);
   }
   return { lo: from * step, hi: to * step, step, list };
 }
@@ -117,7 +117,7 @@ function trace(g, points, X, Y, { jump = Infinity, steps = false } = {}) {
 }
 
 const AXIS = 18, LEFT = 52; // 時間軸の高さと，縦の目盛りの数字の幅
-/* bands：[{lines:[{points,color}], digits, least, floor, wrap, names}]．namesがあれば，値を名前の並びとして段にする（解の種類） */
+/* bands：[{lines:[{points,color}], digits, least, floor, wrap, label, names}]．namesがあれば，値を名前の並びとして段にする（解の種類） */
 function bands(canvas, list, { t, span, right = 92 }) {
   const area = fit(canvas);
   if (!area) return null;

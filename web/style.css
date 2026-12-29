@@ -107,6 +107,7 @@ td{user-select:text}
 #sb #s-say{flex-shrink:1000000;min-width:96px}
 #sb .x{background:var(--warn)}
 #sb .bad{background:var(--bad)}
+#sb .flip{background:var(--ink);color:var(--pane)} /* 窓の点滅を選んだときだけ．診断の知らせの反転 */
 #sb #fake{border:0;margin-left:auto;flex:none}
 
 /* ヘルプ */
@@ -220,7 +221,7 @@ td{user-select:text}
 #hv .big b{font-size:22px}
 #hv span{color:var(--sub);flex:none}
 #hv b{font-weight:400;flex:1;text-align:right;padding-right:4px;user-select:text}
-#hv i{font-style:normal;color:var(--sub);width:14px;flex:none}
+#hv i{font-style:normal;color:var(--sub);width:var(--unit,14px);flex:none}
 #hv .W{background:var(--warn)}
 #zero{display:block;margin:1px 0 0 auto;height:19px;padding:0 6px;line-height:15px}
 

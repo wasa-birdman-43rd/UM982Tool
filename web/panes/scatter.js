@@ -2,7 +2,7 @@
    目盛りの数字は円の上に書かない（点が隠れて，数字も読めなくなる）．円の間隔と，一番外の円の半径を，図の上の隅に出す */
 (function () {
 'use strict';
-const { el, text, num } = APP;
+const { el, text } = APP;
 /* 解の種類ごとの点の形．並びは凡例の順．四角は，縁がにじまないように画素に合わせる */
 const SHAPES = [
   [4, 'Fix', (g, x, y) => g.fillRect(Math.round(x) - 2, Math.round(y) - 2, 4, 4)],
@@ -12,8 +12,9 @@ const SHAPES = [
   [null, 'ほか', (g, x, y) => g.strokeRect(Math.round(x) - 2.5, Math.round(y) - 2.5, 5, 5)],
 ];
 const shape = (q) => SHAPES.find(([k]) => k === q) || SHAPES[SHAPES.length - 1];
-const ROWS = [['r50', '50%', 'm', 3], ['r95', '95%', 'm', 3], ['count', '点数', '', 0], ['lat', '平均緯度', '°', 8], ['lon', '平均経度', '°', 8], ['alt', '平均標高', 'm', 2]];
-const cells = {};
+const ROWS = [['r50', '50%', 'length'], ['r95', '95%', 'length'], ['count', '点数', ''], ['lat', '平均緯度', 'lat'], ['lon', '平均経度', 'lon'], ['alt', '平均', 'height']]; // 3つ目は，値の種類（units.js）
+const cells = {}, units = {};
+let high;
 let canvas, box, now = null, seen = null, marks = [], at = -Infinity, drawn = '', turn = 0;
 
 /* 一番外の点が入る円．目盛りは1，2，5の並びで，3〜5本 */
@@ -44,7 +45,7 @@ function plot() {
     g.setLineDash([]);
   }
   if (now) {
-    const [most, gap] = [n * step, step].map((v) => `${v.toFixed(digits)} m`), look = { color: gray, size: 11 }, wide = (t) => g.measureText(t).width + 4;
+    const [most, gap] = [n * step, step].map((v) => `${UNITS.length(v, digits)} ${UNITS.unit('length')}`), look = { color: gray, size: 11 }, wide = (t) => g.measureText(t).width + 4;
     PLOT.text(g, most, w - 6, 14, { ...look, align: 'right' });
     PLOT.text(g, '外側の円', w - 6 - wide(most), 14, { ...look, align: 'right' });
     PLOT.text(g, '円の間隔', 6, 14, look);
@@ -61,22 +62,26 @@ APP.pane({
   mount(body) {
     canvas = el('canvas');
     box = el('div', { id: 'spread' }, canvas);
-    body.append(box, el('table', null, ROWS.map(([id, name, unit]) => el('tr', { 'data-help': `scatter.${id}` }, el('th', { style: 'width:84px' }, name), (cells[id] = el('td', { class: 'r' })), el('td', { style: 'width:34px' }, unit)))));
+    body.append(box, el('table', null, ROWS.map(([id, name]) => el('tr', { 'data-help': `scatter.${id}` }, (high = el('th', { style: 'width:84px' }, name)), (cells[id] = el('td', { class: 'r' })), (units[id] = el('td', { style: 'width:34px' }))))));
     APP.tip(canvas, (x, y) => {
       let best = null, d = 8;
       for (const m of marks) { const q = Math.hypot(m[0] - x, m[1] - y); if (q <= d) { d = q; best = m[2]; } }
-      return best && seen ? { title: `${UNITS.time(seen.utc(best.t))} ${UNITS.name('time')}`, rows: [['東西', `${num(best.e, 3)} m`], ['南北', `${num(best.n, 3)} m`], ['解', UM.QUAL[best.q] || '—']] } : { help: 'scatter.plot' };
+      return best && seen ? { title: `${UNITS.time(seen.utc(best.t))} ${UNITS.name('time')}`, rows: [['東西', best.e], ['南北', best.n]].map(([k, v]) => [k, `${UNITS.length(v)} ${UNITS.unit('length')}`]).concat([['解', UM.QUAL[best.q] || '—']]) } : { help: 'scatter.plot' };
     });
-    APP.on('reset', () => { at = -Infinity; });
+    for (const ev of ['reset', 'prefs']) APP.on(ev, () => { at = -Infinity; });
   },
   draw(rx) {
     const time = performance.now(), b = APP.rect(box), size = [b.left, b.top, b.width, b.height, devicePixelRatio].join(' '); // canvasの大きさは，描いたときに決めた値のままなので，入れ物で比べる
     // 3600点の計算と描画は毎秒1回まで．大きさが変わったら，前の結果ですぐ描き直す
-    if (rx !== seen || time - at >= 1000 || !rx.pos.length !== !now) { at = time; seen = rx; now = STATS.scatter(rx.pos); turn++; }
+    if (rx !== seen || time - at >= 1000 || !rx.pos.length !== !now) { at = time; seen = rx; now = STATS.scatter(rx.positions(UNITS.heightKey())); turn++; }
     if (drawn === `${size} ${turn}`) return;
     drawn = `${size} ${turn}`;
     plot();
-    for (const [id, , , d] of ROWS) text(cells[id], id === 'count' ? String(now ? now.n : 0) : num(now && (now.n > 1 || !/^r/.test(id)) ? now[id] : null, d));
+    text(high, `平均${UNITS.name('height')}`);
+    for (const [id, , kind] of ROWS) {
+      text(cells[id], kind ? UNITS[kind](now && (now.n > 1 || !/^r/.test(id)) ? now[id] : null) : String(now ? now.n : 0));
+      text(units[id], UNITS.unit(kind));
+    }
   },
 });
 })();

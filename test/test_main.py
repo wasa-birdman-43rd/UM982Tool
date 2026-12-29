@@ -388,6 +388,10 @@ class BrowserTest(MainCase):
         self.assertLessEqual({name for word in inner for name in word.split('=')[1].split(',')}, set(features[0]))
         self.assertLessEqual(set(before) - set(inner), set(words))
 
+    def test_sound(self):
+        """窓を1回も押していなくても，診断の知らせの音を鳴らせる．"""
+        self.assertIn('--autoplay-policy=no-user-gesture-required', self.edge().split())
+
     def test_environment(self):
         """WebView2が読む環境変数は残さない．開発用に，遠隔操作の口を開く値を入れている人がいる．
 

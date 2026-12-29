@@ -4,6 +4,7 @@
    環境設定で変わる数，単位，名前，キーは，直に書かずに印を置く．使うときは，今の値に替わった，ただの文字になる
      {diag.len} その項目の値　　{length:diag.len} cmの項目を今の長さの単位で　　{unit:length} 単位　　{name:height} 名前　　{key:basic} キー
      {mark:diag.len} 初期値なら「（仮）」，変えていれば「（環境設定）」　　{first:diag.len} 変えているときだけ「の初期値」．項目は , で並べられる
+     {in:length} 題の後ろの単位（「 [m]」．単位がなければ空）　　{csv:time} CSVでの名前　　{tell:zero} 文ごと替わる所．TELL に書く
    目安を足すときは，test/help.test.js の表に，出典の行も足す．根拠のない数字は書かない */
 (function (root) {
 'use strict';
@@ -14,7 +15,6 @@ const node = typeof module !== 'undefined', PREFS = node ? require('./prefs.js')
 const NEXT = '次の接続から効き，次の起動でも残る．つないでいる間は変えられない．';
 const CORR_NEXT = '補正データの次の接続から効き，次の起動でも残る．補正データをつないでいる間は変えられない．';
 const SEND = '「送る」ですぐ効く．「基板に保存」をしないと，電源を切ったときに消える．';
-const SATS = '10機以上，平均35 dB-Hz以上（仮）';
 const AGC = 'ふだんは60前後．未接続か断線で110くらい（資料の要約）';
 const QUALITY = '単独測位は衛星だけ，DGNSSとRTKは基準局の補正データも使う．RTK Fixが最も細かく，Floatはその手前．';
 
@@ -66,10 +66,10 @@ const HELP = {
   'manual.look': { title: '最初に見るところ', text: [
     '標準の配置の左下にある「診断」を，上から順に見る．黄色は注意，赤は異常．行を選ぶと，確かめるところが下の「処置」に出る．境目の値はどれも仮で，実機のデータで見直す．',
     '1. 通信：基板からの行が届いているか．ここが異常の間は，ほかの5項目を判定せず，「—」にする．',
-    '2. 主アンテナ：受けている衛星が10機以上，平均の受信強度が35 dB-Hz以上なら正常．「衛星なし」は，衛星の出力（`GPGSV`）が止まっているときにも出る．まず`F5`を押す．',
-    '3. 測位：位置が求まっているか．求まった結果を「解」と呼ぶ．「単独測位」，「RTK Float」，「RTK Fix」の順に細かい．補正データを使わなければ「単独測位」で，それでも正常．「測位なし」（赤）なら，「うまくいかないとき」を見る．',
-    '4. 副アンテナ：境目は主アンテナと同じ．ここが悪いと，方位は出ないか，当てにならない．',
-    '5. 方位：σ（受信機が見積もったばらつき）が{diag.sigma}°まで，基線長の差が{diag.len} cmまでなら正常．',
+    '2. 主アンテナ：受けている衛星が{diag.satMain}機以上，平均の受信強度が{diag.cnMain} dB-Hz以上なら正常．「衛星なし」は，衛星の出力（`GPGSV`）が止まっているときにも出る．まず`F5`を押す．',
+    '3. 測位：位置が求まっているか．求まった結果を「解」と呼ぶ．「単独測位」，「RTK Float」，「RTK Fix」の順に細かい．補正データを使わなければ「単独測位」で，それでも正常．{tell:fix}「測位なし」（赤）なら，「うまくいかないとき」を見る．',
+    '4. 副アンテナ：{tell:sub}．ここが悪いと，方位は出ないか，当てにならない．',
+    '5. 方位：σ（受信機が見積もったばらつき）が{diag.sigma}°まで，基線長の差が{diag.len} cmまでなら正常．{tell:int}',
     '6. 補正データ：解に使われていて，古さが{diag.age}秒までなら正常．受信機は，補正データが止まっても，しばらく解を出し続ける（資料では最大10分）ので，古さで見る．補正データを使わないときは，「—」のままでよい．',
     '灰色の「受信待ち」は，つないだ直後で，まだ届いていない項目．数秒待つ．補正データの行に黄色で出る「受信待ち」は，配信局などからデータが来ていない印．待っても直らないので，「補正データをつなぐ」を見る．「位置待ち」は，配信局へ送る位置がまだない印で，基板が測位すれば流れ始める．「解に未使用」は，データは届いているが，まだ解に使われていない印．つないだ直後に出て，使われると消える．',
   ] },
@@ -84,7 +84,7 @@ const HELP = {
   'manual.record': { title: '記録，再生，CSV', text: [
     '記録：基板につないで`F3`を押すと，届いた文字列をそのまま残す．もう一度押すと止まり，ファイルの場所が出る．置き場所は`ドキュメント\\UM-center`で，名前は`um982_年月日_時分秒.log`．記録している間は，ステータスバーに「記録」と大きさが出る．終わると「記録終了」と，終わった時刻（PCの時計）に替わり，次に記録を始めるまで残る．自分で止めたのでなく，切断，初期化，書き込みの失敗などで終わったときは，黄色になる．「切断」を押すと，記録も終わる．つなぎ直したら，もう一度`F3`を押す．115200以外の通信速度で「初期化」をしたときも，そこで終わる．線が抜けただけなら，つながったあと，同じファイルに続ける．90 MBを超えると，次のファイルに分ける．分かれた記録の再生とCSVは，ファイルごとになる．',
     '再生：「ファイル」メニューの「ログを開く」．今の接続は切れる．再生，一時停止（`Space`），1行送り，×1〜×10の倍率，位置のつまみが使え，基板から届いた値は，記録したときと同じように動く．補正データの受け取りと，送った命令は，記録に入らない．記録が途切れている所は，3秒に縮めて進む．再生中は，命令を送れない．再生をやめるときは，`F2`を押す．もう一度`F2`を押すと，ツールバーのポートの基板につなぐ．',
-    'CSV：「ファイル」メニューの「CSVで書き出す」．時刻ごとに1行で，位置，σ，速度，方位，ピッチ，基線長などが並ぶ．時刻はUTC（日本時間の9時間前）で，日付は最後の列にある．ログを開いているときは全部の行，基板につないでいるときは，接続してからの新しい72000行まで．ログから書き出すと，ログと同じ名前（`um982_年月日_時分秒.csv`．擬似UM982の記録なら，後ろに`_sim`が付く）になる．',
+    'CSV：「ファイル」メニューの「CSVで書き出す」．時刻ごとに1行で，位置，σ，速度，方位，ピッチ，基線長などが並ぶ．時刻は{tell:csv}で，日付は最後の列にある．ログを開いているときは全部の行，基板につないでいるときは，接続してからの新しい72000行まで．ログから書き出すと，ログと同じ名前（`um982_年月日_時分秒.csv`．擬似UM982の記録なら，後ろに`_sim`が付く）になる．',
     'おかしいことが起きたら，まず記録する．ステータスバーに「記録」と大きさが出ていなければ，`F3`で始める．出ていれば，もう記録中なので，押さない（押すと止まる）．ログがあれば，あとから同じ画面を出して調べられる．',
   ] },
   'manual.config': { title: '設定を変えて，保存する', text: [
@@ -142,7 +142,7 @@ const HELP = {
     '「COM3から応答なし」：どの通信速度でも，返事がなかった．ポートの選び間違い，ケーブル，基板の電源を見る．',
     '「主アンテナ」が「衛星なし」，「測位」が「測位なし」（赤）：まず`F5`を押す．アンテナを，空の開けた所に置く．屋内や建物のそばでは，電波が届かず，位置が出ないことがある．電源を入れた直後は，しばらく待つ．それでも出なければ，`ANT1`の接続と，線の傷を見る．線を挿し直すときは，先に基板の電源を切る．主アンテナが悪い間は，「方位」も「解なし」になる．',
     '「GGAなし」，「UNIHEADINGAなし」（黄色）：位置か方位の出力が届いていない．`F5`を押す．',
-    '「通信」が「文字化け」（黄色）：直近300行の{diag.bad}%を超えて，読めない行がある．通信速度の違い，ケーブルの傷，出力の量を見る．「メッセージ」に，使わない出力（`AGRICA`，`GPTHS`など）が出ていれば，コンソールから`UNLOG AGRICA`のように送って止める．`F5`は，前から出ている出力を止めない．警告が出ている間は，画面の値を信用しない．化けた文字列の検査が偶然合って，間違った値がまれに出るため．',
+    '「通信」が「文字化け」（黄色）：直近{diag.badLines}行の{diag.bad}%を超えて，読めない行がある．通信速度の違い，ケーブルの傷，出力の量を見る．「メッセージ」に，使わない出力（`AGRICA`，`GPTHS`など）が出ていれば，コンソールから`UNLOG AGRICA`のように送って止める．`F5`は，前から出ている出力を止めない．警告が出ている間は，画面の値を信用しない．化けた文字列の検査が偶然合って，間違った値がまれに出るため．',
     '「取りこぼし」が出た：PCが遅れて，読み切れなかった行がある．出力の周期を下げるか，ほかのソフトを閉じる．',
     '補正データが「切断」（赤）：理由は，補正データの枠の表の下に出る．自動でつなぎ直しを続け，その間は欄を変えられない．アドレスやポート番号を直すときは，先に「切断」を押す．',
     '補正データが「未接続」に戻り，表の下に「認証の失敗」と出た：ユーザー名とパスワードを直し，もう一度「接続」を押す．このときは，自動ではつなぎ直さない．「マウントポイント…がありません」も同じで，「配信局の一覧」から選び直す．',
@@ -163,7 +163,7 @@ const HELP = {
     '資料でも決まらず，実機でも確かめていないこと：ピッチの正負の向き，方位の補正とピッチの補正を足す向きと，画面の方位（`UNIHEADINGA`）に効くか，「信号の組」を変えたときに，保存していないほかの設定が残るか．',
     '資料にはあるが，実機で確かめていないこと：保存していない設定が，電源を切ると消えること，妨害電波の判定，アンテナを外したときの増幅度，「基線長」の0で既定に戻ること，補正データが切れたあとにRTKの解がいつまで続くか，もう1台のUM982を基準局にする手順．',
     'アンテナの給電の測り方と，USBのほかに電源があるかは，未確認．アンテナの線を触る前に，基板の電源を切る．',
-    '診断の境目{first:diag.sigma,diag.len,diag.bad,diag.age}（10機，35 dB-Hz，σ 1.0°，基線長の差 3 cm，エラー2%，補正データの古さ 15秒）は，仮の値．実機の記録がたまったら見直す．',
+    '診断の境目{first:diag.satMain,diag.cnMain,diag.satSub,diag.cnSub,diag.sigma,diag.len,diag.bad,diag.age}（10機，35 dB-Hz，σ 1.0°，基線長の差 3 cm，エラー2%，補正データの古さ 15秒）は，仮の値．実機の記録がたまったら見直す．',
   ] },
 
   /* ---- ツールバー ---- */
@@ -183,7 +183,7 @@ const HELP = {
   'menu.file': { title: 'ファイル', what: 'ログ，記録，CSV，設定ファイル，環境設定，終了．' },
   'menu.logOpen': { title: 'ログを開く', what: '記録したファイルを再生する．今の接続は切れ，画面の値とグラフは消える．大きさは100 MBまで．' },
   'menu.record': RECORD,
-  'menu.csv': { title: 'CSVで書き出す', what: '時刻ごとに1行の表を書き出す（時刻と，最後の列の日付はUTC）．ログでは全部の行で，名前もログと同じ．ほかは，接続してからの新しい72000行までで，どれも，偽の値なら名前に`_sim`が付く．' },
+  'menu.csv': { title: 'CSVで書き出す', what: '時刻ごとに1行の表を書き出す（時刻と，最後の列の日付は{csv:time}）．ログでは全部の行で，名前もログと同じ．ほかは，接続してからの新しい72000行までで，どれも，偽の値なら名前に`_sim`が付く．' },
   'menu.configOpen': CONFIG_OPEN,
   'menu.configSave': CONFIG_SAVE,
   'menu.prefs': { title: '環境設定（`Ctrl+,`）', what: 'このソフトの動き，見た目，境目の値を変える窓を出す．基板の設定は変えない．', change: 'すぐ効き，次の起動でも残る．' },
@@ -220,8 +220,8 @@ const HELP = {
   /* ---- ステータスバー ---- */
   'status.port': { title: '接続', what: 'つないでいるポートと通信速度．ログの再生中は，ログの名前．つながらないときと，切れたときは，理由が赤い地で出る．' },
   'status.model': { title: '型番とファームの版', what: '基板の型番と，ファーム（基板の中のプログラム）の版．`SIM`で始まる版は偽物．', src: '`VERSIONA`（つないだときに送る）' },
-  'status.lines': { title: '行数とエラー', what: '届いた行の数と，読めない部分のあった行の数．「取りこぼし」は，PCが読み切れずに捨てた行の数．', guide: 'エラーは，直近300行の{diag.bad}%まで{mark:diag.bad}' },
-  'status.last': { title: '最終受信 [s]', what: '最後に正しい行が届いてからの時間．', guide: '3秒以上で「受信なし」（仮）' },
+  'status.lines': { title: '行数とエラー', what: '届いた行の数と，読めない部分のあった行の数．「取りこぼし」は，PCが読み切れずに捨てた行の数．', guide: 'エラーは，直近{diag.badLines}行の{diag.bad}%まで{mark:diag.badLines,diag.bad}' },
+  'status.last': { title: '最終受信 [s]', what: '最後に正しい行が届いてからの時間．', guide: '{diag.silent}秒以上で「受信なし」{mark:diag.silent}' },
   'status.diag': { title: '診断の要点', what: '診断の中で，一番上にある異常．なければ，一番上の注意．どちらもなければ，何も出ない．' },
   'status.paused': { title: '一時停止，再生終了', what: '「一時停止」は，表示かログの再生が止まっている印．`Space`で戻る．「再生終了」は，ログの最後まで来た印．' },
   'status.rec': { title: '記録', what: '記録中は「記録」と，始めてから書いた大きさ（90 MBごとに分けたファイルの合計）．終わると「記録終了」と，その時刻（PCの時計）に替わり，次に始めるまで残る．黄色は，自分で止めたのでなく，切断，初期化，書き込みの失敗などで終わった印．' },
@@ -266,33 +266,33 @@ const HELP = {
   'diag.pane': { title: '診断', what: '基板の状態を，6項目で見たもの．上から順に見る．行を選ぶと，下の「処置」がその行のものになる．' },
   'diag.item': { title: '項目', what: '上から順に見る．通信が異常の間は，ほかの5項目を判定しない．' },
   'diag.state': { title: '状態', what: '正常，注意（黄色），異常（赤），「—」（使っていないか，まだ判定できない）．注意と異常の境目は，仮の値．' },
-  'diag.value': { title: '値', what: '判定に使った値．「受信待ち」は，まだ届いていない印で，つないだ直後なら数秒待つ．補正データの行では，配信局などからデータが来ていない印．' },
-  'diag.link': { title: '通信', what: '基板からの行が届き，読めているか．正常のときの値は，エラーの行数 / 届いた行数．', guide: 'エラーは{diag.bad}%まで，途切れは3秒未満{mark:diag.bad}' },
-  'diag.main': { title: '主アンテナ', what: '主アンテナで受けている衛星の数と，平均の受信強度．位置は，主アンテナで求める．', guide: SATS, src: '`GPGSV`' },
+  'diag.value': { title: '値', what: '判定に使った値．「受信待ち」は，まだ届いていない印で，つないだ直後なら数秒待つ．補正データの行では，配信局などからデータが来ていない印．{tell:use}' },
+  'diag.link': { title: '通信', what: '基板からの行が届き，読めているか．正常のときの値は，エラーの行数 / 届いた行数．', guide: 'エラーは{diag.bad}%まで，途切れは{diag.silent}秒未満{mark:diag.bad,diag.silent}' },
+  'diag.main': { title: '主アンテナ', what: '主アンテナで受けている衛星の数と，平均の受信強度．位置は，主アンテナで求める．', guide: '{diag.satMain}機以上，平均{diag.cnMain} dB-Hz以上{mark:diag.satMain,diag.cnMain}', src: '`GPGSV`' },
   'diag.fix': { title: '測位', what: `位置が求まっているか，どう求めたか．${QUALITY}`, src: '`GPGGA`' },
-  'diag.sub': { title: '副アンテナ', what: '副アンテナで受けている衛星の数と，平均の受信強度．弱いと，方位が出ないか，当てにならない．', guide: SATS, src: '`GPGSVH`' },
-  'diag.heading': { title: '方位', what: '主から副への方位と，σ（受信機が見積もったばらつき）．基線長がずれていれば，その差を出す．', guide: 'σは{diag.sigma}°まで，差は±{diag.len} cmまで{mark:diag.sigma,diag.len}', src: '`UNIHEADINGA`，ツールバーの基線長' },
+  'diag.sub': { title: '副アンテナ', what: '副アンテナで受けている衛星の数と，平均の受信強度．弱いと，方位が出ないか，当てにならない．', guide: '{diag.satSub}機以上，平均{diag.cnSub} dB-Hz以上{mark:diag.satSub,diag.cnSub}', src: '`GPGSVH`' },
+  'diag.heading': { title: '方位', what: '主から副への方位と，σ（受信機が見積もったばらつき）．基線長がずれていれば，その差を出す．', guide: 'σは{diag.sigma}°まで，差は±{diag.len} cmまで{tell:intGuide}{mark:diag.sigma,diag.len,diag.headingInt}', src: '`UNIHEADINGA`，ツールバーの基線長' },
   'diag.corr': { title: '補正データ', what: '解に使われている補正データの古さ．{diag.age}秒を超えたら「注意」{mark:diag.age}．「受信待ち」は，データが来ない印，「位置待ち」は測位待ち，「RTCMなし」は形式の違い，「切断」は，つなぎ直している印．', src: '`GPGGA`，補正データの接続' },
   'diag.advice': { title: '処置', what: '選んだ行で，確かめるところ．選んでいなければ，一番上の異常（なければ注意）のもの．正常な行を選んだまま，ほかの行が悪くなると，選択は外れる．' },
 
   'level.pane': { title: '衛星レベル', what: '衛星ごとの受信強度を，主と副の棒で並べたもの．縦線は，衛星系（GPSなど）の区切り．', src: '`GPGSV`，`GPGSVH`' },
-  'level.main': { title: '主の衛星数 [機]', what: '主アンテナで受けている衛星の数．「—」は，この出力が届いていない印．', guide: '10機以上（仮）', src: '`GPGSV`' },
-  'level.sub': { title: '副の衛星数 [機]', what: '副アンテナで受けている衛星の数．「—」は，この出力が届いていない印．', guide: '10機以上（仮）', src: '`GPGSVH`' },
-  'level.unit': { title: 'dB-Hz', what: '受信強度の単位．雑音に比べた電波の強さで，大きいほどよく受けている．', guide: '平均35 dB-Hz以上（仮）' },
+  'level.main': { title: '主の衛星数 [機]', what: '主アンテナで受けている衛星の数．「—」は，この出力が届いていない印．', guide: '{diag.satMain}機以上{mark:diag.satMain}', src: '`GPGSV`' },
+  'level.sub': { title: '副の衛星数 [機]', what: '副アンテナで受けている衛星の数．「—」は，この出力が届いていない印．', guide: '{diag.satSub}機以上{mark:diag.satSub}', src: '`GPGSVH`' },
+  'level.unit': { title: 'dB-Hz', what: '受信強度の単位．雑音に比べた電波の強さで，大きいほどよく受けている．', guide: '平均{tell:cn} dB-Hz以上{mark:diag.cnMain,diag.cnSub}' },
   'level.bars': { title: '衛星の受信強度 [dB-Hz]', what: '衛星ごとの受信強度．青が主，朱が副で，番号の下の数字は副の値．棒に乗せると，仰角（見上げる角度）と方位角も出る．', src: '`GPGSV`，`GPGSVH`' },
 
   'series.pane': { title: '時系列', what: '値の移り変わり．右の数字は今の値で，その下のσは，出ている時間のばらつき．図に乗せると，その時刻の値が出る．', change: '図の右クリックか`Enter`で，出す段を選ぶ．配置ごとに，次の起動でも残る．' },
   'series.span': { title: '時間の幅', what: '図の左端から右端までの時間．', change: 'すぐ効く．σを計算する範囲も変わる．配置ごとに，次の起動でも残る．10分より前の値は，たまらない．' },
-  'series.hdg': { title: '方位 [°]', what: '主から副へ向かう向き．真北が0°，時計回り．下のσは，出ている時間のばらつきで，受信機の見積もりとは別．', src: '`UNIHEADINGA`' },
+  'series.hdg': { title: '方位 [°]', what: '主から副へ向かう向き．真北が0°，時計回り．{tell:west}下のσは，出ている時間のばらつきで，受信機の見積もりとは別．', src: '`UNIHEADINGA`' },
   'series.pitch': { title: 'ピッチ [°]', what: '主から見た，副の上下の傾き．正負の向きは，実機で確かめていない．下のσは，出ている時間のばらつき．', src: '`UNIHEADINGA`' },
   'series.hs': { title: '方位のσ [°]', what: '受信機が見積もった方位のばらつき．本当の誤差とは限らない．', guide: '{diag.sigma}°まで{mark:diag.sigma}', src: '`UNIHEADINGA`' },
   'series.ps': { title: 'ピッチのσ [°]', what: '受信機が見積もったピッチのばらつき．本当の誤差とは限らない．', src: '`UNIHEADINGA`' },
-  'series.len': { title: '基線長 [m]', what: '計算で出た，2本のアンテナの間隔．実物の間隔は変わらないので，揺れたら方位も疑う．下のσは，出ている時間のばらつき．', guide: '巻尺の値との差は±{length:diag.len} {unit:length}まで{mark:diag.len}', src: '`UNIHEADINGA`' },
-  'series.alt': { title: '標高 [m]', what: '平均海面からの，主アンテナの高さ．下のσは，出ている時間のばらつき．', src: '`GPGGA`' },
-  'series.sh': { title: '水平 σ [m]', what: '受信機が見積もった，水平方向の位置のばらつき．本当の誤差とは限らない．', src: '`GPGST`' },
+  'series.len': { title: '基線長{in:length}', what: '計算で出た，2本のアンテナの間隔．実物の間隔は変わらないので，揺れたら方位も疑う．下のσは，出ている時間のばらつき．', guide: '巻尺の値との差は±{length:diag.len} {unit:length}まで{mark:diag.len}', src: '`UNIHEADINGA`' },
+  'series.alt': { title: '{name:height} [m]', what: '{tell:zero}からの，主アンテナの高さ．下のσは，出ている時間のばらつき．', src: '`GPGGA`' },
+  'series.sh': { title: '水平 σ{in:length}', what: '受信機が見積もった，水平方向の位置のばらつき．本当の誤差とは限らない．', src: '`GPGST`' },
   'series.q': { title: '解の種類', what: `位置をどう求めたか．${QUALITY}`, src: '`GPGGA`' },
   'series.age': { title: '補正の古さ [s]', what: '解に使っている補正データの古さ．補正データを使っていない間は「—」．', src: '`GPGGA`' },
-  'series.cn': { title: '受信強度 [dB-Hz]', what: '受けている衛星の，受信強度の平均．青が主，朱が副．', guide: '35 dB-Hz以上（仮）', src: '`GPGSV`，`GPGSVH`' },
+  'series.cn': { title: '受信強度 [dB-Hz]', what: '受けている衛星の，受信強度の平均．青が主，朱が副．', guide: '{tell:cn} dB-Hz以上{mark:diag.cnMain,diag.cnSub}', src: '`GPGSV`，`GPGSVH`' },
 
   'console.pane': { title: 'コンソール', what: '届いた文字列と，送った命令．下の欄から，命令を直接送れる．' },
   'console.filter': { title: '絞り込み', what: '出す行の種類．NMEA，Unicore，命令と返事，エラーと，出力の名前から選ぶ．', change: 'すぐ効く．残っている行（新しい2000行まで）も選び直す．次の起動では「すべて」に戻る．' },
@@ -305,13 +305,13 @@ const HELP = {
   'heading.dial': { title: '方位計', what: '上が真北．青い丸が主，朱の矢が副で，矢の向きが方位．方位の解がない間は，矢を出さない．' },
   'heading.main': { title: '主アンテナ', what: '`ANT1`につないだアンテナ．方位は，ここから副へ向かう向き．緯度と経度も，このアンテナの位置．' },
   'heading.sub': { title: '副アンテナ', what: '`ANT2`につないだアンテナ．機首方位を測るときは，こちらを前に置く．' },
-  'heading.hdg': { title: '方位 [°]', what: '主アンテナから副アンテナへ向かう向き．真北が0°，時計回り．機首方位にするには，主を後ろ，副を前に置く．', src: '`UNIHEADINGA`' },
+  'heading.hdg': { title: '方位 [°]', what: '主アンテナから副アンテナへ向かう向き．真北が0°，時計回り．機首方位にするには，主を後ろ，副を前に置く．{tell:west}', src: '`UNIHEADINGA`' },
   'heading.sigma': { title: '方位のσ [°]', what: '受信機が見積もった方位のばらつき．本当の誤差とは限らない．', guide: '{diag.sigma}°まで{mark:diag.sigma}', src: '`UNIHEADINGA`' },
   'heading.pitch': { title: 'ピッチ [°]', what: '主から見た，副の上下の傾き．正負の向きは，実機で確かめていない．', src: '`UNIHEADINGA`' },
   'heading.pitchSigma': { title: 'ピッチのσ [°]', what: '受信機が見積もったピッチのばらつき．本当の誤差とは限らない．', src: '`UNIHEADINGA`' },
-  'heading.len': { title: '基線長 [m]', what: '計算で出た，2本のアンテナの間隔．', guide: '巻尺の値との差は±{length:diag.len} {unit:length}まで{mark:diag.len}', src: '`UNIHEADINGA`' },
-  'heading.base': { title: '基線長の設定 [m]', what: '巻尺で測った値．ツールバーの「基線長」で変える．基板の設定とは別のもの．', src: 'ツールバーの基線長' },
-  'heading.diff': { title: '基線長の差 [m]', what: '計算で出たアンテナの間隔から，巻尺で測った値を引いた差．目安を超えたら，方位も疑う．', guide: '±{length:diag.len} {unit:length}まで{mark:diag.len}', src: '`UNIHEADINGA`，ツールバーの基線長' },
+  'heading.len': { title: '基線長{in:length}', what: '計算で出た，2本のアンテナの間隔．', guide: '巻尺の値との差は±{length:diag.len} {unit:length}まで{mark:diag.len}', src: '`UNIHEADINGA`' },
+  'heading.base': { title: '基線長の設定{in:length}', what: '巻尺で測った値．ツールバーの「基線長」で変える．基板の設定とは別のもの．', src: 'ツールバーの基線長' },
+  'heading.diff': { title: '基線長の差{in:length}', what: '計算で出たアンテナの間隔から，巻尺で測った値を引いた差．目安を超えたら，方位も疑う．', guide: '±{length:diag.len} {unit:length}まで{mark:diag.len}', src: '`UNIHEADINGA`，ツールバーの基線長' },
   'heading.rel': { title: '相対方位 [°]', what: '「0にする」を押したときの方位からの差．時計回りが正．回した角度と，方位の変わり方を比べるときに使う．', src: '`UNIHEADINGA`' },
   'heading.zero': { title: '0にする', what: '今の方位を，「相対」の0にする．基板の設定は変わらない．', change: '切断してつなぐか，ログの位置を移すと消える．線が抜けて，自動で戻ったときは残る．' },
 
@@ -319,15 +319,15 @@ const HELP = {
   'sky.plot': { title: '衛星配置の印', what: '青い塗りは主と副の両方，青い枠は主だけ，朱の枠は副だけで受けている衛星．内側の円は，仰角（見上げる角度）が30°と60°の所．' },
 
   'nav.pane': { title: '測位', what: '主アンテナの位置と時刻，受信の状態．3秒届かない値は「—」になる．' },
-  'nav.utc': { title: '時刻（UTC）', what: '世界共通の時刻．日本の時計とは違う．', src: '`GPGGA`' },
+  'nav.utc': { title: '時刻（{name:time}）', what: '{tell:clock}', src: '`GPGGA`' },
   'nav.fix': { title: '解の種類', what: `位置をどう求めたか．${QUALITY}`, src: '`GPGGA`' },
-  'nav.lat': { title: '緯度 [°]', what: '主アンテナの緯度．北緯が正，南緯が負．', src: '`GPGGA`' },
-  'nav.lon': { title: '経度 [°]', what: '主アンテナの経度．東経が正，西経が負．', src: '`GPGGA`' },
-  'nav.alt': { title: '標高 [m]', what: '平均海面からの，主アンテナの高さ．', src: '`GPGGA`' },
-  'nav.sigma': { title: '水平 σ [m]', what: '受信機が見積もった，水平方向の位置のばらつき．本当の誤差とは限らない．', src: '`GPGST`' },
+  'nav.lat': { title: '緯度{in:lat}', what: '主アンテナの緯度．北緯が正，南緯が負．', src: '`GPGGA`' },
+  'nav.lon': { title: '経度{in:lat}', what: '主アンテナの経度．東経が正，西経が負．', src: '`GPGGA`' },
+  'nav.alt': { title: '{name:height} [m]', what: '{tell:zero}からの，主アンテナの高さ．', src: '`GPGGA`' },
+  'nav.sigma': { title: '水平 σ{in:length}', what: '受信機が見積もった，水平方向の位置のばらつき．本当の誤差とは限らない．', src: '`GPGST`' },
   'nav.used': { title: '使用衛星 [機]', what: '位置の計算に使った衛星の数．受けている数より少ないことがある．', src: '`GPGGA`' },
   'nav.hdop': { title: 'HDOP', what: '衛星の並びの偏りで，水平の位置がどれだけ狂いやすいか．小さいほどよい．', src: '`GPGGA`' },
-  'nav.speed': { title: '対地速度 [m/s]', what: '地面に対する速さ．空気に対する速さ（対気速度）とは違う．', src: '`GPRMC`' },
+  'nav.speed': { title: '対地速度{in:speed}', what: '地面に対する速さ．空気に対する速さ（対気速度）とは違う．', src: '`GPRMC`' },
   'nav.age': { title: '補正の古さ [s]', what: '解に使っている補正データの古さ．補正データを使っていない間は「—」．', src: '`GPGGA`' },
   'nav.agcMain': { title: '主の増幅度', what: '主アンテナの電波を増幅する量．左から，L1，L2，L5の帯域（電波の周波数）．実機では確かめていない．', guide: AGC, src: '`AGCA`' },
   'nav.agcSub': { title: '副の増幅度', what: '副アンテナの電波を増幅する量．左から，L1，L2，L5の帯域（電波の周波数）．実機では確かめていない．', guide: AGC, src: '`AGCA`' },
@@ -375,18 +375,18 @@ const HELP = {
   'rtcm.num': { title: '番号', what: 'データの種類を表す番号．「メッセージ」の枠で同じ番号を選ぶと，「メッセージの中身」（`Ctrl+4`）に詳しく出る．' },
   'rtcm.title': { title: '内容', what: '番号の意味．MSMは，衛星ごとの観測値．「—」は，このツールが知らない番号．' },
   'rtcm.period': { title: '周期 [s]', what: '届く間隔の平均．2回届くまでと，止まったものは「—」．止まったものは，灰色になる．' },
-  'rtcm.last': { title: '最後に届いた時刻 [UTC]', what: 'PCの時計を，UTC（世界共通の時刻．日本の時計とは違う）で表したもの．' },
+  'rtcm.last': { title: '最後に届いた時刻 [{name:time}]', what: 'PCの時計を，{tell:pc}で表したもの．' },
   'rtcm.bad': { title: 'CRCエラー [回]', what: '番号ごとの，検査が合わなかった回数．番号まで化けたものは，見出しの合計にだけ入る．' },
 
   /* ---- 解析 ---- */
   'scatter.pane': { title: '位置の散らばり', what: '位置が，平均からどれだけずれたか．新しい3600点まで．「統計を消去」で，数え直す．', src: '`GPGGA`' },
   'scatter.plot': { title: '散らばりの図', what: '中心が平均の位置，上が北で，点の形は解の種類．左上が円の間隔，右上が外側の円の半径．黒い実線は50%，破線は95%の点が入る円．' },
-  'scatter.r50': { title: '50% [m]', what: '点の50%が入る円の半径．平均からのずれで，本当の位置からの誤差ではない．' },
-  'scatter.r95': { title: '95% [m]', what: '点の95%が入る円の半径．平均からのずれで，本当の位置からの誤差ではない．' },
+  'scatter.r50': { title: '50%{in:length}', what: '点の50%が入る円の半径．平均からのずれで，本当の位置からの誤差ではない．' },
+  'scatter.r95': { title: '95%{in:length}', what: '点の95%が入る円の半径．平均からのずれで，本当の位置からの誤差ではない．' },
   'scatter.count': { title: '点数', what: '図と計算に使っている位置の数．測位できたときだけ数える．' },
-  'scatter.lat': { title: '平均緯度 [°]', what: '図の中心の緯度．' },
-  'scatter.lon': { title: '平均経度 [°]', what: '図の中心の経度．' },
-  'scatter.alt': { title: '平均標高 [m]', what: '図に使った点の，標高（平均海面からの高さ）の平均．' },
+  'scatter.lat': { title: '平均緯度{in:lat}', what: '図の中心の緯度．' },
+  'scatter.lon': { title: '平均経度{in:lat}', what: '図の中心の経度．' },
+  'scatter.alt': { title: '平均{name:height} [m]', what: '図に使った点の，{name:height}（{tell:level}からの高さ）の平均．' },
 
   'static.pane': { title: '静止試験', what: '動かさずに置いた間の，値のばらつきを測る．枠を閉じても続き，切断か，ログの終わりで止まる．デモ，ログ，基板の間で替えるか，別のログを開くと，結果は消える．', src: '`UNIHEADINGA`，`GPGGA`' },
   'static.start': { title: '開始', what: '測り始める．前の結果は消える．' },
@@ -402,12 +402,12 @@ const HELP = {
   'static.miss': { title: '欠落 [回]', what: '届くはずだったのに，なかった回数．解のなかった回と，線が抜けていた間も入る．途中で出力の周期を変えると，正しく数えられない．' },
   'static.hdg': { title: '方位 [°]', what: '主から副へ向かう向き．0°をまたいでも，正しく平均する．', src: '`UNIHEADINGA`' },
   'static.pitch': { title: 'ピッチ [°]', what: '主から見た，副の上下の傾き．正負の向きは，実機で確かめていない．', src: '`UNIHEADINGA`' },
-  'static.len': { title: '基線長 [m]', what: '計算で出た，2本のアンテナの間隔．平均を，巻尺の値と比べる．', src: '`UNIHEADINGA`' },
-  'static.e': { title: '東西 [m]', what: '平均の位置からの，東西のずれ．', src: '`GPGGA`' },
-  'static.n': { title: '南北 [m]', what: '平均の位置からの，南北のずれ．', src: '`GPGGA`' },
-  'static.u': { title: '高さ [m]', what: '標高（平均海面からの高さ）の，平均とばらつき．', src: '`GPGGA`' },
-  'static.lat': { title: '平均緯度 [°]', what: '測った間の，緯度の平均．', src: '`GPGGA`' },
-  'static.lon': { title: '平均経度 [°]', what: '測った間の，経度の平均．', src: '`GPGGA`' },
+  'static.len': { title: '基線長{in:length}', what: '計算で出た，2本のアンテナの間隔．平均を，巻尺の値と比べる．', src: '`UNIHEADINGA`' },
+  'static.e': { title: '東西{in:length}', what: '平均の位置からの，東西のずれ．', src: '`GPGGA`' },
+  'static.n': { title: '南北{in:length}', what: '平均の位置からの，南北のずれ．', src: '`GPGGA`' },
+  'static.u': { title: '高さ [m]', what: '{name:height}（{tell:level}からの高さ）の，平均とばらつき．', src: '`GPGGA`' },
+  'static.lat': { title: '平均緯度{in:lat}', what: '測った間の，緯度の平均．', src: '`GPGGA`' },
+  'static.lon': { title: '平均経度{in:lat}', what: '測った間の，経度の平均．', src: '`GPGGA`' },
   'static.quality': { title: '解の種類', what: '測っている間の，位置の解の種類．途中で変わると「混在」になり，東西，南北，高さのσは，その変わり目の飛びも含む．', src: '`GPGGA`' },
 
   'twopoint.pane': { title: '2点の差', what: '主アンテナを2か所に順に置き，点Aから見た点Bの距離と方位を出す．枠を閉じても続き，切断か，ログの終わりで止まる．デモ，ログ，基板の間で替えるか，別のログを開くと，結果は消える．', src: '`GPGGA`' },
@@ -422,22 +422,22 @@ const HELP = {
   'twopoint.unit': { title: '単位', what: '点Aと点Bの値の単位．' },
   'twopoint.count': { title: '点数', what: '平均に使った位置の数．測位できたときだけ数える．' },
   'twopoint.quality': { title: '解の種類', what: '測っている間の解の種類．途中で変わると「混在」．2点で種類が違うと，差が当てにならない．', src: '`GPGGA`' },
-  'twopoint.lat': { title: '緯度 [°]', what: '測った間の，緯度の平均．' },
-  'twopoint.lon': { title: '経度 [°]', what: '測った間の，経度の平均．' },
-  'twopoint.alt': { title: '標高 [m]', what: '測った間の，標高（平均海面からの高さ）の平均．' },
-  'twopoint.se': { title: '東西 σ [m]', what: '測った間の，東西のばらつきの幅．' },
-  'twopoint.sn': { title: '南北 σ [m]', what: '測った間の，南北のばらつきの幅．' },
-  'twopoint.su': { title: '高さ σ [m]', what: '測った間の，標高のばらつきの幅．' },
+  'twopoint.lat': { title: '緯度{in:lat}', what: '測った間の，緯度の平均．' },
+  'twopoint.lon': { title: '経度{in:lat}', what: '測った間の，経度の平均．' },
+  'twopoint.alt': { title: '{name:height} [m]', what: '測った間の，{name:height}（{tell:level}からの高さ）の平均．' },
+  'twopoint.se': { title: '東西 σ{in:length}', what: '測った間の，東西のばらつきの幅．' },
+  'twopoint.sn': { title: '南北 σ{in:length}', what: '測った間の，南北のばらつきの幅．' },
+  'twopoint.su': { title: '高さ σ [m]', what: '測った間の，{name:height}のばらつきの幅．' },
   'twopoint.diffItem': { title: '項目', what: '2点の平均の位置から計算した差．' },
   'twopoint.diff': { title: 'Aから見たB', what: '点Aを基準にした，点Bの位置．点Bを測っている間も，たまった分で計算する．' },
   'twopoint.diffUnit': { title: '単位', what: '2点の差の単位．' },
-  'twopoint.e': { title: '東西 [m]', what: '点Bが，点Aの東にあれば正，西にあれば負．' },
-  'twopoint.n': { title: '南北 [m]', what: '点Bが，点Aの北にあれば正，南にあれば負．' },
-  'twopoint.u': { title: '高さ [m]', what: '点Bの標高から，点Aの標高を引いたもの．' },
-  'twopoint.h': { title: '水平距離 [m]', what: '楕円体（地球の形を表す，高さ0の面）の上の距離．地面で測った長さより短い．楕円体から140 mの高さで，1 kmあたり約2 cm．' },
-  'twopoint.d': { title: '距離 [m]', what: '水平距離と高さの差から計算した，斜めの距離．' },
+  'twopoint.e': { title: '東西{in:length}', what: '点Bが，点Aの東にあれば正，西にあれば負．' },
+  'twopoint.n': { title: '南北{in:length}', what: '点Bが，点Aの北にあれば正，南にあれば負．' },
+  'twopoint.u': { title: '高さ [m]', what: '点Bの{name:height}から，点Aの{name:height}を引いたもの．' },
+  'twopoint.h': { title: '水平距離{in:length}', what: '楕円体（地球の形を表す，高さ0の面）の上の距離．地面で測った長さより短い．楕円体から140 mの高さで，1 kmあたり約2 cm．' },
+  'twopoint.d': { title: '距離{in:length}', what: '水平距離と高さの差から計算した，斜めの距離．' },
   'twopoint.az': { title: '方位 [°]', what: '点Aから点Bへ向かう向き．真北が0°，時計回り．アンテナ2本の方位とは別のもの．' },
-  'twopoint.sh': { title: '水平 σ [m]', what: '2点の水平のばらつきを合わせたもの．差がどのくらい揺れるかを表す．' },
+  'twopoint.sh': { title: '水平 σ{in:length}', what: '2点の水平のばらつきを合わせたもの．差がどのくらい揺れるかを表す．' },
 
   /* ---- 設定，中身，使い方 ---- */
   'config.pane': { title: '設定', what: '基板の設定を読み，変えて，保存する．はじめに「読む」を押す．変えた行は黄色になり，下に，送る命令がそのまま出る．' },
@@ -504,9 +504,26 @@ for (const x of PREFS.ITEMS) HELP[`prefs.${x.id}`] = { title: `${x.name}${x.unit
 
 /* ---- 印を，今の値に替える ---- */
 const any = (ids) => ids.split(',').some((id) => PREFS.changed(id));
+/* 選び方で文ごと替わる所．はじめの値では，どれも前からの文と同じ */
+const is = (id, v) => PREFS.get(id) === v, same = (a, b) => is(a, PREFS.get(b));
+const TELL = {
+  zero: () => (is('fmt.height', 'ell') ? '楕円体（地球の形を表す，高さ0の面）' : '平均海面'),
+  level: () => (is('fmt.height', 'ell') ? '楕円体' : '平均海面'),
+  west: () => (is('fmt.heading', '180') ? '西回りは負．' : ''),
+  clock: () => (is('fmt.time', 'jst') ? '日本の時計の時刻．UTCに9時間を足したもの．' : '世界共通の時刻．日本の時計とは違う．'),
+  pc: () => (is('fmt.time', 'jst') ? '日本時間' : 'UTC（世界共通の時刻．日本の時計とは違う）'),
+  csv: () => UNITS.forCsv(() => (UNITS.name('time') === 'UTC' ? 'UTC（日本時間の9時間前）' : '日本時間（UTCの9時間後）')),
+  cn: () => (same('diag.cnMain', 'diag.cnSub') ? PREFS.text('diag.cnMain') : `主${PREFS.text('diag.cnMain')}，副${PREFS.text('diag.cnSub')}`),
+  sub: () => (same('diag.cnMain', 'diag.cnSub') && same('diag.satMain', 'diag.satSub') ? '境目は主アンテナと同じ' : `境目は${PREFS.text('diag.satSub')}機，${PREFS.text('diag.cnSub')} dB-Hz`),
+  fix: () => (is('diag.fixLevel', 'any') ? '' : `環境設定の「要る解の種類」が「${PREFS.text('diag.fixLevel')}」なので，届かなければ「注意」になる．`),
+  int: () => (PREFS.get('diag.headingInt') ? '環境設定で，方位の解が整数解でないときも「注意」にしている．' : ''),
+  intGuide: () => (PREFS.get('diag.headingInt') ? '，整数解' : ''),
+  use: () => (['Main', 'Fix', 'Sub', 'Heading', 'Corr'].every((k) => PREFS.get(`diag.use${k}`)) ? '' : '「対象外」は，環境設定で外した項目．'),
+};
 const MARKS = {
   length: (id) => { const s = UNITS.length(PREFS.get(id) / 100, 4); return s.includes('.') ? s.replace(/\.?0+$/, '') : s; },
   unit: (kind) => UNITS.unit(kind), name: (kind) => UNITS.name(kind), key: (id) => PREFS.label(`key.${id}`),
+  in: (kind) => (UNITS.unit(kind) ? ` [${UNITS.unit(kind)}]` : ''), csv: (kind) => UNITS.forCsv(() => UNITS.name(kind)), tell: (k) => TELL[k](),
   mark: (ids) => (any(ids) ? '（環境設定）' : '（仮）'), first: (ids) => (any(ids) ? 'の初期値' : ''),
 };
 const filled = (s) => s.replace(/\{(?:(\w+):)?([\w.,]+)\}/g, (whole, kind, arg) => (kind ? MARKS[kind](arg) : arg.includes('.') ? PREFS.text(arg) : whole)); // 点のない {date} などは，利用者が書く字

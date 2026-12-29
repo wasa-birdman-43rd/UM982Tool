@@ -40,11 +40,13 @@ SELFTEST_LIMIT = 60  # 秒
 
 DEBUG_PORT = 'UM_CENTER_DEBUG_PORT'
 # 最小化したときと，ほかの窓に隠れたときも，画面のタイマーを間引かせない（ふつうは1秒に1回，5分後は1分に1回になる）．
+# --autoplay-policy は，窓を1回も押していなくても，診断の知らせの音を鳴らすため．
 # --disable-features は1つにまとめる．2つ書くと，片方だけが効くことがある．ElasticOverscroll は，pywebviewが切っているもの．
 BROWSER = (
     '--disable-background-timer-throttling'
     ' --disable-renderer-backgrounding'
     ' --disable-backgrounding-occluded-windows'
+    ' --autoplay-policy=no-user-gesture-required'
     ' --disable-features=ElasticOverscroll,CalculateNativeWinOcclusion'
 )
 

@@ -2,22 +2,29 @@
 (function () {
 'use strict';
 const { el, text } = APP;
-/* least は，縦の目盛りの最小の幅．細かいゆらぎを大きく見せないため．floor は，負にならない値の下の端 */
+/* 点は，mと°のまま描く．字にするところだけ，環境設定の単位と桁に従う（kind，units.js）．
+   least は，縦の目盛りの最小の幅．細かいゆらぎを大きく見せないため．floor は，負にならない値の下の端．digits は，目盛りの字の桁の上限．
+   some は，値とσの桁の，環境設定の番号 */
+const angle = { kind: 'heading', unit: '°', digits: 1, least: 1, some: 'fmt.angleDigits' }, sigma = { kind: 'sigma', unit: '°', digits: 2, least: 0.1, floor: 0 };
+const length = { kind: 'length', digits: 3, least: 0.01, floor: 0, some: 'fmt.lengthDigits' };
 const BANDS = {
-  hdg: { title: '方位', unit: '°', digits: 1, least: 1, wrap: 360, spread: (v) => STATS.circSd(v) },
-  pitch: { title: 'ピッチ', unit: '°', digits: 1, least: 1, spread: (v) => STATS.sd(v) },
-  hs: { title: '方位のσ', unit: '°', digits: 2, least: 0.1, floor: 0 },
-  ps: { title: 'ピッチのσ', unit: '°', digits: 2, least: 0.1, floor: 0 },
-  len: { title: '基線長', unit: 'm', digits: 3, least: 0.01, floor: 0, spread: (v) => STATS.sd(v) },
-  alt: { title: '標高', unit: 'm', digits: 2, least: 0.05, spread: (v) => STATS.sd(v) },
-  sh: { title: '水平 σ', unit: 'm', digits: 3, least: 0.01, floor: 0 },
+  hdg: { title: '方位', ...angle, wrap: 360, spread: (v) => STATS.circSd(v) },
+  pitch: { title: 'ピッチ', ...angle, kind: 'pitch', spread: (v) => STATS.sd(v) },
+  hs: { title: '方位のσ', ...sigma },
+  ps: { title: 'ピッチのσ', ...sigma },
+  len: { title: '基線長', ...length, spread: (v) => STATS.sd(v) },
+  alt: { get title() { return UNITS.name('height'); }, kind: 'height', digits: 2, least: 0.05, some: 'fmt.heightDigits', spread: (v) => STATS.sd(v) },
+  sh: { title: '水平 σ', ...length },
   q: { title: '解の種類', unit: '', digits: 0, names: [[0, 'なし'], [6, '推測'], [8, '模擬'], [7, '手入力'], [1, '単独'], [3, 'PPS'], [2, 'DGNSS'], [5, 'Float'], [4, 'Fix']], show: (v) => UM.QUAL[v] },
   age: { title: '補正の古さ', unit: 's', digits: 1, least: 1, floor: 0 },
-  cn: { title: '受信強度', unit: 'dB-Hz', digits: 0, least: 5, floor: 0, keys: [['cm', 'main', '主'], ['cs', 'sub', '副']] },
+  cn: { title: '受信強度', kind: 'cn', unit: 'dB-Hz', digits: 0, least: 5, floor: 0, keys: [['cm', 'main', '主'], ['cs', 'sub', '副']] },
 };
 const SPANS = [[30, '30 s'], [60, '60 s'], [120, '2 min'], [300, '5 min'], [600, '10 min']];
-const keysOf = (id) => BANDS[id].keys || [[id, 'main', '']];
-const show = (id, v) => (v == null ? '—' : BANDS[id].show ? BANDS[id].show(v) : `${(BANDS[id].wrap ? APP.deg : APP.num)(v, BANDS[id].digits)} ${BANDS[id].unit}`);
+const keysOf = (id) => BANDS[id].keys || [[id === 'alt' ? UNITS.heightKey() : id, 'main', '']];
+const show = (id, v) => { const b = BANDS[id]; return v == null ? '—' : b.show ? b.show(v) : `${b.kind ? UNITS[b.kind](v) : APP.num(v, b.digits)} ${b.unit || UNITS.unit(b.kind)}`; };
+/* 目盛りの字．角度は0〜360に直してから．σは，値より1桁細かく．方位のσは角度の差なので，±180にしない */
+const label = (b) => (v, d) => (b.kind ? UNITS[b.kind](b.wrap ? ((v % b.wrap) + b.wrap) % b.wrap : v, d) : null);
+const spreadOf = (b, v) => { const s = b.spread(v), d = PREFS.get(b.some) + 1; return b.kind === 'length' ? UNITS.length(s, d) : APP.num(s, d); };
 let body, canvas, cursor, span, labels = [], shape = '', plot = null, seen = null, sigmaAt = -Infinity;
 
 const chosen = () => { const a = APP.view.bands.filter((id) => BANDS[id]); return a.length ? a : ['hdg']; };
@@ -33,6 +40,8 @@ function menu(e) {
 }
 /* 段の高さで決まる，右の欄の形．題，値，σの3行．低ければ題と値の2行，もっと低ければ1行 */
 const TALL = 57, SHORT = 35;
+/* 右の欄の幅．低い段では，主と副の受信強度が1行に並ぶので，小数を付けたときは広げる */
+const side = (ids, height) => (height < SHORT ? 152 : 92) + (height < TALL && ids.includes('cn') && PREFS.get('fmt.cnDigits') ? 28 : 0);
 /* 右の欄．段の数か大きさが変わったときだけ作り直す */
 function build(ids, top, height) {
   const key = `${ids}|${top}|${height}`;
@@ -45,6 +54,7 @@ function build(ids, top, height) {
     const node = el('div', { class: `band${height < SHORT ? ' flat' : height < TALL ? ' low' : ''}`, 'data-help': `series.${id}` }, el('div', null, BANDS[id].title), values, sigma);
     node.style.top = `${top[i] + 1}px`;
     node.style.height = `${Math.floor(height) - 1}px`;
+    node.style.width = `${side(ids, height) - 1}px`;
     body.append(node);
     return { id, node, values, sigma };
   });
@@ -73,17 +83,18 @@ APP.pane({
     });
     canvas.addEventListener('pointerleave', () => { cursor.hidden = true; });
     APP.tip(canvas, look);
+    APP.on('prefs', () => { shape = ''; }); // 右の欄の題とσを作り直す
   },
   draw(rx, t) {
     const ids = chosen(), ms = APP.view.span * 1000, height = (body.clientHeight - PLOT.AXIS) / ids.length;
     text(span, (SPANS.find(([s]) => s === APP.view.span) || [0, `${APP.view.span} s`])[1]);
-    const bands = ids.map((id) => ({ ...BANDS[id], id, lines: keysOf(id).map(([key, color]) => {
+    const bands = ids.map((id) => ({ ...BANDS[id], id, label: BANDS[id].kind && label(BANDS[id]), lines: keysOf(id).map(([key, color]) => {
       const raw = PLOT.window(rx.series(key), t - ms, t);
       // 0°と360°をまたいでも線が続くように，段差のない列にして描く
       const flat = BANDS[id].wrap ? STATS.unwrap(raw.map((p) => p[1])) : null;
       return { raw, color: PLOT.COLOR[color], points: flat ? raw.map((p, i) => [p[0], flat[i]]) : raw };
     }) }));
-    plot = PLOT.bands(canvas, bands, { t, span: ms, right: height < SHORT ? 152 : 92 });
+    plot = PLOT.bands(canvas, bands, { t, span: ms, right: side(ids, height) });
     if (!plot) return;
     seen = { rx, t, bands };
     build(ids, plot.top, plot.height);
@@ -92,8 +103,7 @@ APP.pane({
     labels.forEach(({ id, values, sigma }, i) => {
       bands[i].lines.forEach((l, k) => { const p = l.raw[l.raw.length - 1]; const s = show(id, p && t - p[0] < UM.STALE ? p[1] : null); text(values[k], k + 1 < values.length && plot.height < TALL ? s.split(' ')[0] : s); }); // 2つを1行に並べるときは，単位は後ろの1つだけ
       if (!sigma || !slow) return;
-      const s = BANDS[id].spread(bands[i].lines[0].raw.filter((p) => p[0] >= t - ms).map((p) => p[1]));
-      text(sigma, `σ ${s == null ? '—' : s.toFixed(BANDS[id].digits + 1)}`);
+      text(sigma, `σ ${spreadOf(BANDS[id], bands[i].lines[0].raw.filter((p) => p[0] >= t - ms).map((p) => p[1]))}`);
     });
   },
 });

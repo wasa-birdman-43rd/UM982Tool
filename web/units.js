@@ -6,13 +6,12 @@
 const PREFS = typeof module !== 'undefined' ? require('./prefs.js') : root.PREFS;
 const DAY = 86400e3, JST = 9 * 3600e3;
 
-/* 環境設定の「単位と書式」の値．表にまだない項目は，ここの値で動く（表に足したら，ここからは消す） */
-const BASE = { 'fmt.time': 'utc', 'fmt.latlon': 'deg', 'fmt.latlonDigits': 8, 'fmt.height': 'msl', 'fmt.heightDigits': 2, 'fmt.heading': '360', 'fmt.angleDigits': 1, 'fmt.speed': 'ms', 'fmt.speedDigits': 2, 'fmt.length': 'm', 'fmt.lengthDigits': 3 };
 let still = 0; // 1以上の間は，時刻，単位，高さ，方位を，はじめの形で書く（fixed）
 const KINDS = new Set(['fmt.time', 'fmt.latlon', 'fmt.height', 'fmt.heading', 'fmt.speed', 'fmt.length']);
-const first = (id) => PREFS.item(id)?.init ?? BASE[id], read = (id) => (PREFS.item(id) ? PREFS.get(id) : BASE[id]);
-const opt = (id) => (still && KINDS.has(id) ? first(id) : read(id));
+const opt = (id) => (still && KINDS.has(id) ? PREFS.item(id).init : PREFS.get(id));
 function fixed(fn) { still++; try { return fn(); } finally { still--; } }
+/* CSVを作る間．「UTCとm」を選んでいれば，はじめの形にする */
+const forCsv = (fn) => (PREFS.get('fmt.csv') === 'fixed' ? fixed(fn) : fn());
 
 const LENGTH = { m: [0, 'm'], cm: [2, 'cm'], mm: [3, 'mm'] }, SPEED = { ms: [1, 'm/s'], kmh: [3.6, 'km/h'], kt: [3600 / 1852, 'kt'] };
 
@@ -34,13 +33,19 @@ function move(s, k) {
   return `${sign}${(a + b.slice(0, k)).replace(/^0+(?=\d)/, '')}${rest && `.${rest}`}`;
 }
 /* digitsは，mで書くときの小数の桁 */
-const length = none((v, digits = opt('fmt.lengthDigits')) => { const [k] = LENGTH[opt('fmt.length')], s = v.toFixed(Math.max(digits, k)); return k && /^-?[\d.]+$/.test(s) ? move(s, k) : s; });
-const speed = none((v, digits = opt('fmt.speedDigits')) => (v * SPEED[opt('fmt.speed')][0]).toFixed(digits));
+const meters = (v, digits) => { const [k] = LENGTH[opt('fmt.length')], s = v.toFixed(Math.max(digits, k)); return k && /^-?[\d.]+$/.test(s) ? move(s, k) : s; };
+const perSecond = (v, digits) => (v * SPEED[opt('fmt.speed')][0]).toFixed(digits);
+const length = none((v, digits = opt('fmt.lengthDigits')) => meters(v, digits)), speed = none((v, digits = opt('fmt.speedDigits')) => perSecond(v, digits));
 const height = none((v, digits = opt('fmt.heightDigits')) => v.toFixed(digits)); // いつもm
+const pitch = none((v, digits = opt('fmt.angleDigits')) => v.toFixed(digits)), sigma = none((v, digits = opt('fmt.sigmaDigits')) => v.toFixed(digits)); // 角度と，そのσ
+const cn = none((v, digits = opt('fmt.cnDigits')) => v.toFixed(digits)); // 受信強度の平均
+const signed = (s) => (parseFloat(s) > 0 ? `+${s}` : s); // 差の字に符号を付ける．0には付けない
+/* 高さの基準で選ぶ欄の名前．rxとSTATSは，標高（alt）と楕円体高（ell）の両方を持つ */
+const heightKey = () => (opt('fmt.height') === 'ell' ? 'ell' : 'alt');
 
 /* 緯度と経度．度分と度分秒は，一番細かい桁の整数に丸めてから分ける（60.0000″ と書かない）．南と西は負．
    digitsは度の小数の桁．分はその2つ下，秒は4つ下まで */
-const angle = none((v, digits = opt('fmt.latlonDigits')) => {
+const latlon = none((v, digits = opt('fmt.latlonDigits')) => {
   const form = opt('fmt.latlon');
   if (form === 'deg') return v.toFixed(digits);
   const d = Math.max(0, digits - (form === 'dm' ? 2 : 4)), one = 10 ** d, per = (form === 'dm' ? 60 : 3600) * one, n = Math.round(Math.abs(v) * per), sign = v < 0 && n ? '-' : '';
@@ -81,12 +86,19 @@ function column(kind, label) {
   return label;
 }
 
+/* CSVの1つの値．画面と違い，値がなければ空で，−0.00は直さない */
+function value(kind, v, digits) {
+  if (v == null) return '';
+  if (kind === 'length') return meters(v, digits);
+  if (kind === 'speed') return perSecond(v, digits);
+  return kind === 'heading' ? heading(v, digits) : v.toFixed(digits);
+}
 /* CSVの1つの欄．sepは区切り */
 const cell = (v, digits, sep = ',') => {
   const s = v == null ? '' : typeof v === 'number' && digits != null ? v.toFixed(digits) : String(v);
   return /["\r\n]/.test(s) || s.includes(sep) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 
-const api = { length, speed, height, heading, lat: angle, lon: angle, time, shift, date, unit, name, column, fixed, turn, plain, clock, hms, cell };
+const api = { length, speed, height, heading, lat: latlon, lon: latlon, pitch, sigma, cn, signed, heightKey, time, shift, date, unit, name, column, fixed, forCsv, turn, plain, clock, hms, cell, value };
 if (typeof module !== 'undefined') module.exports = api; else root.UNITS = api;
 })(this);

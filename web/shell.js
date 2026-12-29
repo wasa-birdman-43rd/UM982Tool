@@ -31,7 +31,6 @@
      APP.call(名前, …引数)  Pythonの関数．例外も {ok:false,error} にする
      APP.order(題, 命令)  APP.run で送り，結果をステータスバーに出す
      APP.num(値, 小数の桁)  nullなら —
-     APP.deg(値, 小数の桁)  方位．丸めて360になるときは0
      APP.limit(項目, 範囲)  入れた値が範囲外だと知らせる．範囲が空なら，その知らせを消す
      APP.recEnd        最後の記録の終わり．{time:'時:分:秒' PCの時刻, byHand 利用者が止めたか}．記録中と，まだ記録していないときは null
      APP.unsay(頭)     その字で始まる知らせが出ていれば，消す
@@ -84,7 +83,6 @@ const APP = {
 const DAY = 86400e3;
 APP.clock = (t) => UNITS.time((((Date.now() - (APP.tc - t)) % DAY) + DAY) % DAY);
 APP.num = (v, digits) => (v == null ? '—' : UNITS.plain(v.toFixed(digits)));
-APP.deg = (v, digits) => (v == null ? '—' : UNITS.plain(UNITS.turn(v, digits)));
 const $ = (id) => document.getElementById(id);
 /* 長さの読み替え．枠の中の長さ（CSSの px）で返す．画面を拡大しているときも，ここの2つと PLOT.fit だけで合わせる */
 APP.rect = (node) => { // nodeを渡さなければ，窓
@@ -998,6 +996,19 @@ APP.sourceName = () => {
 };
 APP.fakeMark = (...from) => (fakeText() ? '' : from.find(isFake) || '');
 function judge(rx, t, link, corr) { return UM.diagnose(rx, { now: t, state: link.state, since: link.since, ended: link.ended, base: APP.base, corr: link.kind === 'serial' ? { ...corr, gga: APP.corrConfig ? APP.corrConfig.gga : 0 } : null }); }
+/* 診断の知らせ．一時停止中でも，最小化していても，今の値で見る */
+const watch = new ALARM.Watch();
+let blinking = false;
+APP.on('reset', () => watch.clear());
+function alarm(now) {
+  const [sound, flash, hold, repeat] = ['sound', 'flash', 'hold', 'repeat'].map((k) => PREFS.get(`diag.${k}`));
+  blinking = false;
+  if (sound === 'off' && flash === 'off') { watch.clear(); return; }
+  const it = watch.step(judge(APP.rx, APP.t, APP.link, APP.corr), now, { sound, flash, hold, repeat });
+  blinking = it.on && now % 2000 >= 1000; // 1秒おき
+  if (it.sound) ALARM.beep(PREFS.get('diag.volume')).then((ok) => { if (!ok) APP.say('知らせの音　鳴らせない'); });
+  if (it.flash && APP.api) call('flash');
+}
 function drawStatus() {
   const { rx, link } = APP, set = (id, s, cls = '') => { const c = cells[id]; APP.text(c, s); c.hidden = !s; if (c.className !== cls) c.className = cls; };
   const place = link.kind === 'demo' ? 'デモ' : link.kind === 'log' ? link.name : [link.port, link.baud].filter(Boolean).join(' ');
@@ -1007,7 +1018,7 @@ function drawStatus() {
   set('lines', `${rx.lines} 行　エラー ${rx.bad}${link.dropped ? `　取りこぼし ${link.dropped}` : ''}`);
   set('last', `最終受信 ${rx.last == null ? '—' : `${Math.max(0, (APP.t - rx.last) / 1000).toFixed(1)} s`}`);
   const rows = judge(rx, APP.t, link, APP.corr), hit = rows.find((r) => r.st === 'bad') || rows.find((r) => r.st === 'warn');
-  set('diag', hit ? hit.note : '', hit ? (hit.st === 'bad' ? 'bad' : 'x') : '');
+  set('diag', hit ? hit.note : '', hit ? (hit.st === 'bad' ? 'bad' : 'x') + (blinking ? ' flip' : '') : '');
   set('paused', isLog() ? (link.ended ? '再生終了' : playing() ? '' : '一時停止') : APP.frozen ? '一時停止' : '');
   const { rec, recEnd: over } = APP;
   set('rec', rec.on ? `記録 ${size(rec.bytes)}` : over ? `記録終了 ${over.time}` : '', !rec.on && over && !over.byHand ? 'x' : '');
@@ -1186,6 +1197,7 @@ function frame() {
   if (!APP.src || APP.link.state === 'opening') APP.t += passed;
   if (!APP.poller) APP.tc = APP.t;
   if (canSend() && (!APP.rx.ver || (APP.rec.on && bare !== null)) && receiving() && asked < 10 && now - askedAt >= 3000) { asked++; hello(); }
+  alarm(now);
   if (document.hidden) return;
   drawTools();
   drawStatus();

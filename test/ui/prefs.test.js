@@ -236,11 +236,11 @@ test('効かない項目は灰色と理由．効く時の注意', async () => {
 
 test('検索と「変えた項目だけ」：全部の分類から，名前，説明，単位，分類の名前で', async () => {
   const find = p.locator('#prefs-find'), only = p.locator('#prefs .top input[type=checkbox]'), count = () => p.locator('#prefs .count').textContent(), all = await ev(() => PREFS.ITEMS.length);
-  await find.fill('基線長');
+  await find.fill('基線長の差の上限');
   A.deepEqual([await shown(), await count()], [['diag.len'], `1 / ${all}`]);
   A.equal(await p.locator('#prefs tr.g').textContent(), '診断，しきい値');
   await find.fill('ＣＭ'); // 全角と大文字
-  A.deepEqual(await shown(), ['diag.len']);
+  A.deepEqual(await shown(), ['fmt.length', 'fmt.lengthDigits', 'fmt.testLengthDigits', 'diag.len']);
   await find.fill('試験 キー');
   A.deepEqual(await shown(), ['zz.key', 'zz.key2']);
   await find.fill('大きいと遅い');
@@ -251,7 +251,7 @@ test('検索と「変えた項目だけ」：全部の分類から，名前，�
   await ev(() => { PREFS.set('diag.len', 4); PREFS.set('zz.number', 5); });
   await only.check();
   A.deepEqual(await shown(), ['diag.len', 'zz.number']);
-  A.deepEqual(await p.locator('#prefs nav em').evaluateAll((a) => a.map((n) => n.textContent)), ['1', '1']);
+  A.deepEqual(await p.locator('#prefs nav em').evaluateAll((a) => a.map((n) => n.textContent)), ['', '1', '1']);
   await row('zz.number').getByText('戻す').click();
   A.deepEqual(await shown(), ['diag.len']);
   await group('診断'); // 分類を押すと，2つとも解ける

@@ -2,10 +2,12 @@
 'use strict';
 const A = require('node:assert/strict');
 const fs = require('node:fs');
+const path = require('node:path');
 const { suite, scene, Ui } = require('./_kit.js');
 
+const show = async (ui) => { await ui.press('Control+Comma'); await ui.page.locator('#prefs nav').getByText('診断').click(); };
 const put = async (ui, id, value) => {
-  if (!(await ui.page.locator('#prefs').count())) await ui.press('Control+Comma');
+  if (!(await ui.page.locator('#prefs').count())) await show(ui);
   const box = ui.page.locator(`#prefs tr[data-id="${id}"] input`);
   await box.fill(String(value));
   await box.press('Enter');
@@ -13,6 +15,8 @@ const put = async (ui, id, value) => {
 const back = (ui, id) => ui.page.locator(`#prefs tr[data-id="${id}"] .b button`).click();
 const value = (ui, id) => ui.page.locator(`#prefs tr[data-id="${id}"] input`).inputValue();
 const kept = (ui) => ui.settings()?.prefs;
+/* 「単位と書式」の，はじめと違う値 */
+const OTHER = { time: 'jst', latlon: 'dms', latlonDigits: 6, height: 'ell', heightDigits: 1, heading: '180', angleDigits: 3, sigmaDigits: 3, testAngleDigits: 2, speed: 'kt', speedDigits: 1, length: 'mm', lengthDigits: 4, testLengthDigits: 5, cnDigits: 1 };
 /* 書いた字のままの設定ファイルで，起動し直す */
 const from = async (ui, text) => { ui.keepSettings({}); fs.writeFileSync(ui.settingsFile, text); await ui.restart(); };
 
@@ -32,8 +36,32 @@ suite(() => {
     await ui.until('保存', () => kept(ui), { 'diag.len': 4 });
     A.equal(board.commands().length, sent);
     await ui.restart();
-    await ui.press('Control+Comma');
+    await show(ui);
     A.deepEqual([await value(ui, 'diag.len'), await value(ui, 'diag.sigma')], ['4', '1.0']);
+  });
+
+  scene('単位と時刻を全部変えて記録しても，ログは基板が出したバイト列のまま．CSVは，今の単位になる', async (ui) => {
+    const board = await ui.board({ first: ui.BASIC });
+    await ui.page.evaluate((set) => { for (const [k, v] of Object.entries(set)) { const r = PREFS.set(`fmt.${k}`, v); if (!r.ok) throw new Error(k + r.why); } }, OTHER);
+    await ui.connect(board);
+    await ui.until('診断', ui.states, (s) => s[0] === '正常' && s[4] === '正常');
+    await ui.press('F3');
+    await ui.until('記録', async () => (await ui.status()).rec, (s) => /^記録 /.test(s));
+    const nav = await ui.until('位置', () => ui.table('#nav'), (x) => x.楕円体高 && x.楕円体高[0] !== '—');
+    A.match(nav.日本時間[0], /^\d\d:\d\d:\d\d\.\d\d$/);
+    A.match(nav.緯度[0], /^\d+°\d\d′[\d.]+″$/);
+    await ui.until('たまる', () => fs.readdirSync(ui.logs).reduce((n, f) => n + fs.statSync(path.join(ui.logs, f)).size, 0), (n) => n > 20000);
+    await ui.type('UNLOG');
+    await ui.until('止まる', async () => board.commands().then((c) => c.at(-1)), 'UNLOG');
+    await ui.press('F3');
+    await ui.until('記録の終わり', async () => (await ui.status()).rec, (s) => /^記録終了 /.test(s));
+    const name = fs.readdirSync(ui.logs).find((f) => f.endsWith('.log')), file = fs.readFileSync(path.join(ui.logs, name), 'latin1'), said = await board.said();
+    A.ok(file.length > 20000 && said.includes(file), '基板が出した文字列と違う');
+    A.deepEqual(kept(ui), Object.fromEntries(Object.entries(OTHER).map(([k, v]) => [`fmt.${k}`, v])));
+    await ui.menu('ファイル', 'CSVで書き出す');
+    await ui.until('CSV', async () => (await ui.saved()).length, 1);
+    const head = fs.readFileSync((await ui.saved())[0], 'utf8').split('\r\n')[0];
+    for (const s of ['日本時間', '楕円体高 [m]', '対地速度 [kt]', '方位 [°，±180]', '基線長 [mm]', '日付（日本時間）']) A.ok(head.includes(s), s);
   });
 
   scene('2つ起動して，別々の項目を変えると，どちらも残る．同じ項目は，あとの方．戻すと，その項目だけが消える', async (one) => {
@@ -58,7 +86,7 @@ suite(() => {
     await ui.connect(board); // 描画と通信が進む
     await ui.until('診断', ui.states, (s) => s[0] === '正常');
     A.deepEqual([await ui.page.evaluate(() => APP.set.hints), await ui.page.locator('#base').inputValue()], [false, '']);
-    await ui.press('Control+Comma');
+    await show(ui);
     A.deepEqual(await Promise.all(['diag.sigma', 'diag.bad', 'diag.len'].map((id) => value(ui, id))), ['1.0', '2', '4']);
     await put(ui, 'diag.age', 20);
     const text = () => fs.readFileSync(ui.settingsFile, 'utf8');

@@ -13,8 +13,8 @@
 | こと | 決まり |
 |---|---|
 | 画面のJS | 通常の`<script>`．1ファイルが大域の名前を1つ出し，Nodeでは`module.exports`で同じものを出す |
-| 名前 | `prefs.js`→`PREFS`，`units.js`→`UNITS`，`core.js`→`UM`，`rtcm.js`→`RTCM`，`stats.js`→`STATS`，`help.js`→`HELP`，`plot.js`→`PLOT`，`source.js`→`SRC`，`shell.js`→`APP`．`prefwin.js`は`APP.prefs`を足す |
-| 読む順 | prefs，units，core，rtcm，stats，help，plot，source，shell，prefwin，`panes/*.js`，最後に`APP.boot()` |
+| 名前 | `prefs.js`→`PREFS`，`units.js`→`UNITS`，`core.js`→`UM`，`rtcm.js`→`RTCM`，`stats.js`→`STATS`，`help.js`→`HELP`，`plot.js`→`PLOT`，`source.js`→`SRC`，`alarm.js`→`ALARM`，`shell.js`→`APP`．`prefwin.js`は`APP.prefs`を足す |
+| 読む順 | prefs，units，core，rtcm，stats，help，plot，source，alarm，shell，prefwin，`panes/*.js`，最後に`APP.boot()` |
 | 時刻`t` | 受信元の時計のms（数値）．単調に進む．壁時計ではない．画面に時刻を出すときは`rx.utc(t)`で直す |
 | 古い | 値は，最後の更新から3000 ms**以上**（`UM.STALE`）．衛星は4000 ms以上．画面では`—` |
 | 止まった | メッセージとRTCMの周期の表示．最後に届いてから，3000 msと「平均の周期の2.5倍」の**長い方**以上．10秒おきの1005が，値と`—`を繰り返さないため．止まったあとの周期は，数え直す |
@@ -39,7 +39,8 @@
 | `note(kind, text, t)` | `raw`に1行足す．送った命令は`note('tx', cmd, t)` |
 | `lines`，`bad`，`bytes` | 行数，エラーの行数，バイト数の累計 |
 | `last` | 最後に正しい行が届いた`t`．まだなければ`null` |
-| `badRate()` | 直近300行のうち，エラーの行の割合（0〜1） |
+| `badRate()` | 新しい行（環境設定の`diag.badLines`．はじめは300行）のうち，エラーの行の割合（0〜1） |
+| `ell`，`positions(key)` | 今の`gga`の楕円体高（標高＋ジオイド高．どちらかがなければ`null`）／`pos`の高さを，`'alt'`（標高）か`'ell'`（楕円体高）で選んだもの．どちらでも欄の名前は`alt`．両方をいつもためる |
 | `fresh(x, t)` | `x.t`が新しければ`x`，古ければ`null`．**値を出すときは必ずこれを通す** |
 | `gga` | `{t,utc,lat,lon,q,n,hdop,alt,age,stn}`．`utc`は`'055234.00'`の形．南緯と西経は負．`q=0`なら`lat,lon,hdop,alt`は`null`．解の種類の欄が0〜8の外なら`q=0`（測位なし）．`n`は，欄が空なら`null` |
 | `rmc` | `{t,kt,ms,crs,date}`．`ms`は対地速度[m/s]．有効の欄が`A`でなければ`kt,ms,crs`は`null` |
@@ -83,7 +84,7 @@
 | `baseDiff(hdg, base)` | 基線長の差`{diff,over}`．`diff`は**受信機の計算値−ツールバーの値**[m]で，0.1 mmに丸めてある．`over`は3 cmを超えたか．解がないとき，`base`が`null`のときは`null`．方位の枠の黄色もこれで決める |
 | `lineTime(line)` | その日のUTCでのms（0以上86400000未満）．GGA，RMC，GSTと，Unicoreのヘッダ（うるう秒を引く）．時刻がない，`UNKNOWN`，検査が合わない行は`null` |
 | `hms(ms)` | `utc()`の値を`'14:18:49.3'`の形にする．一番近い0.1秒に丸め，`23:59:59.9`を超えない．`null`なら`'—'` |
-| `csv(rows)` | CSVの文字列．先頭にBOM，改行はCRLF，1行目は列名と単位．値がなければ空欄．最後の列は日付（UTC）で，RMCの日付から前後の行へ広げる．RMCがないか，前からと後ろからで違えば空欄 |
+| `csv(rows)` | CSVの文字列．先頭にBOM，改行はCRLF，1行目は列名と単位．値がなければ空欄．最後の列は日付（UTC）で，RMCの日付から前後の行へ広げる．RMCがないか，前からと後ろからで違えば空欄．時刻，単位，高さ，方位の範囲は環境設定に従い，列名に単位が入る．「UTCとm」なら，いつもはじめの形．日本時間の日付は，行ごとに決まる．緯度と経度は，いつも度の小数．列の数と並びは変わらない |
 | `SETTINGS` | `[{key,group,label,unit,type,options,min,max,step}]`．`type`は`select`（`options`は`[[値,表示],…]`），`number`，`read`（読むだけ） |
 | `values(cfg)` | `{項目:値}`にしたもの |
 | `commands(now, next)` | `{list:[命令],need:[項目]}`．どちらも`{項目:値}`．変えた分だけ．信号の組は先頭（保存していないほかの設定が消えるため）．`need`は，1つの命令に並ぶ相手の値が分からず，命令を作れない項目 |
@@ -93,7 +94,7 @@
 | `importConfig(text)` | `{values,ignored:[読まなかった行]}`．値を返すだけで，何も送らない |
 | `OUTPUTS`，`BASIC`，`READ` | `[[命令名,説明,既定の周期s],…]`，「基本の出力を始める」で送る命令，「今の設定を読む」で送る命令 |
 | `fieldNames(name, f)` | 中身の列の名前．`f`と同じ長さ．分からない欄は「14番目」の形 |
-| `QUAL`，`SYS`，`ST`，`TH`，`COLUMNS`，`STALE` | 解の種類の名前，衛星系の順と名前，状態の名前，しきい値（仮），CSVの列，3000 |
+| `QUAL`，`SYS`，`ST`，`TH`，`COLUMNS`，`STALE` | 解の種類の名前，衛星系の順と名前，状態の名前，しきい値（読むたびに環境設定の今の値），CSVの列，3000 |
 | `nmea(b)`，`uni(b)`，`reply(text)` | 検査の値を付けた行を作る（試験と擬似データ用） |
 
 項目（`key`）：`OUT.GPGGA`のような`OUT.命令名`（周期[s]，0は出さない），`HEADING.LENGTH`と`HEADING.TOL`（cm．許容差は0.1から．0は基板が断るはず），`HEADING.OFFSET`と`HEADING.PITCH`（°），`MODE`（`'ROVER SURVEY'`），`SIGNALGROUP`（`'3 6'`），`COM1`〜`COM3`（読むだけ）．
@@ -155,8 +156,8 @@
 | `scatter(pos)` | `{n,lat,lon,alt,pts:[{t,e,n,u,q}],r50,r95}`．中心は平均位置．`r50`，`r95`は中心からの水平距離[m]の50%と95%．0点なら`null` |
 | `avgPos(pos)` | `{lat,lon,alt,n,se,sn,su,q}`．東西，南北，高さのσ[m]．`q`は全部同じならその値，混ざっていれば`null`．0点なら`null` |
 | `twoPoint(a, b)` | `a`，`b`は`avgPos`の結果．`{e,n,u,h,d,az,sh}`．aから見たb．`h`水平距離，`d`距離（`h`と`u`の2乗和の平方根．`u`が`null`なら`null`），`az`方位（`h`が0なら`null`），`sh`は2点の水平σの2乗和の平方根 |
-| `new Static()` | `start(t)`，`add(rx)`，`stop(t)`，`result(t)` |
-| `staticCsv(result, source)` | `UM.csv`と同じ形（BOM，CRLF，列名と単位の行のあとに値）．`source`があれば，1行目に`受信元,名前`を足す．名前は`APP.sourceName()`．終わりの行は`解（0なし 1単独 2DGNSS 4Fix 5Float）`で，平均の列に`q`．混ざっていれば「混在」，1点もなければ空欄 |
+| `new Static()` | `start(t)`，`add(rx)`，`stop(t)`，`result(t, 'alt')`．2つ目は高さの基準（`'ell'`なら楕円体高） |
+| `staticCsv(result, source)` | `UM.csv`と同じ形（BOM，CRLF，列名と単位の行のあとに値．単位は環境設定に従う）．`result`は，`UNITS.forCsv`の中で，`UNITS.heightKey()`の高さで作ったものを渡す．`source`があれば，1行目に`受信元,名前`を足す．名前は`APP.sourceName()`．終わりの行は`解（0なし 1単独 2DGNSS 4Fix 5Float）`で，平均の列に`q`．混ざっていれば「混在」，1点もなければ空欄 |
 | `twoPointCsv(result, source, {a,b})` | 同じ．`a`と`b`（`avgPos`の結果）があれば，1行あけて，点ごとの点数，解，緯度，経度，標高，σを足す．解は`UM.csv`と同じ数字で，混ざっていれば「混在」 |
 
 - `add`は，`rx.feed()`が名前を返すたびに呼ぶ．`rx.gga`と`rx.hdg`のうち，前に見たものと別のオブジェクトになっているものだけを取り込む（1行に2つの文があると，`feed`は後ろの名前しか返さないため，名前では見分けない）．`start`の前と`stop`のあと，`t`が`start`より前の値は無視する．届いた時刻は`rx.gga.t`と`rx.hdg.t`，受信機の時刻は，その場で呼んだ`rx.utc(t)`（行が届いた直後なら，その行に書かれた時刻になる）．
@@ -262,7 +263,7 @@
 | 名前 | 中身 |
 |---|---|
 | `APP.el(tag, 属性, …中身)`，`APP.svg(…)` | 要素を作る |
-| `APP.num(値, 桁)`，`APP.deg(値, 桁)` | 小数の文字．`null`なら`—`．`deg`は方位で，丸めて360になるなら0にする |
+| `APP.num(値, 桁)` | 小数の文字．`null`なら`—`．単位や範囲を替えられる値は，`UNITS`（第15節）で字にする |
 | `APP.clock(t)` | `APP.tc`の時計の`t`を，PCの時計の時刻の文字にする．UTCか日本時間かは`UNITS.time`と同じ |
 | `APP.rect(要素)`，`APP.at(出来事)` | 要素の場所（なければ窓），カーソルの場所`{x,y}`．枠の中の長さ[px]．画面を拡大しても合うように，`getBoundingClientRect`，`innerWidth`，`clientX`を直接使わない |
 | `APP.stamp()` | ファイル名に使う日時`20261229_123456` |
@@ -650,14 +651,16 @@ config = {kind:'ntrip', host, port, mount, user, password, gga}      ggaは送�
 
 | 名前 | 中身 |
 |---|---|
-| `length(m,桁)`，`speed(ms,桁)`，`height(m,桁)`，`heading(deg,桁)`，`lat(deg)`，`lon(deg)` | 今の単位の字．桁を省くと環境設定の値．`length`の桁は，mで書くときの桁．cmとmmは，その字の小数点を動かす．mmでは3桁より粗くしない |
+| `length(m,桁)`，`speed(ms,桁)`，`height(m,桁)`，`heading(deg,桁)`，`pitch(deg,桁)`，`sigma(deg,桁)`，`cn(dBHz,桁)`，`lat(deg)`，`lon(deg)` | 今の単位の字．桁を省くと環境設定の値．`length`の桁は，mで書くときの桁．cmとmmは，その字の小数点を動かす．mmでは3桁より粗くしない |
 | `time(ms,桁)`，`shift('hhmmss.ss')`，`date(日の0時,ms)` | 時刻（その日のUTCのms），届いた時刻の字，日付．日本時間は＋9時間 |
 | `unit(種類)`，`name(種類)`，`column(種類,はじめの列名)` | 単位の字，「標高」「UTC」などの名前，CSVの列名．種類は`length speed height heading lat lon time date` |
+| `signed(s)`，`heightKey()` | 正の数の字に`+`を付ける．0には付けない／今の高さの基準の欄の名前（`'alt'`か`'ell'`） |
+| `value(種類,v,桁)`，`forCsv(fn)` | CSVの1つの値．値がなければ空で，`-0.00`は直さない／「CSVの時刻と単位」が「UTCとm」なら`fixed(fn)`，そうでなければ`fn()` |
 | `fixed(fn)` | `fn`の間だけ，はじめの形（UTC，m，0〜360など）で動かす |
 | `turn(deg,桁)`，`hms(ms)`，`plain(s)`，`cell(v,桁,区切り)` | 0以上360未満の字，いつもUTCの時刻，`-0.00`を`0.00`に，CSVの1つの欄 |
 
 - 時刻を出すところには，いつも「UTC」か「日本時間」を添える．
-- 環境設定の`fmt.*`が表にまだない間は，`units.js`の`BASE`の値で動く．表に足したら，`BASE`から消す．
+- いつも同じ単位のもの：高さはm，ツールバーの基線長と，診断の基線長の差はcm，基準局までの距離はkm，衛星の方位角は0〜360°，RTCMの基準局の座標はm．
 
 ## 16. 環境設定の窓と，項目の足し方
 
@@ -679,8 +682,25 @@ config = {kind:'ntrip', host, port, mount, user, password, gga}      ggaは送�
 | `{key:名前}` | `key.名前`のキーの字 |
 | `{mark:番号,…}` | 初期値なら「（仮）」，1つでも変えていれば「（環境設定）」 |
 | `{first:番号,…}` | 変えているときだけ「の初期値」 |
+| `{in:種類}` | 題の後ろの単位．「 [m]」の形で，単位がなければ（度分など）空 |
+| `{csv:種類}` | CSVでの`UNITS.name`（「CSVの時刻と単位」に従う） |
+| `{tell:名前}` | 文ごと替わる所．`help.js`の`TELL`に，選び方ごとの文を書く |
 
 6. `node tools/manual.js`で`docs/MANUAL.md`を作り直す．いつも初期値で作る．
 
 - `test/prefs.test.js`は，項目のある分類の試験が1つずつあること，初期値の表に欠けと余りがないこと，表の決まり（番号，`part`ごとに15行まで，初期値が検査を通る）を見る．
 - 窓の部品は，`test/prefs/_types.js`の試験用の行で確かめる（`test/ui/prefs.test.js`）．**表に，効かない項目を置かない．**
+
+## 17. alarm.js（`ALARM`）　診断の知らせ
+
+いつ知らせるかと，音．画面に触らない．悪いかどうかは`UM.diagnose`の結果だけで決め，ここに規則を足さない．
+
+| 名前 | 中身 |
+|---|---|
+| `new Watch()` | `step(rows, now, {sound,flash,hold,repeat})`→`{sound,flash,on}`．行ごとに，悪い状態が`hold`秒続いたら1回だけ真．注意から異常に変わったら，もう1回．`on`は，点滅を続けるか．`clear()`で数え直す |
+| `beep(volume)` | 短い音を2つ．鳴らせなければ偽．頼んでから1秒より遅れるときは，鳴らさない |
+
+- `shell.js`の`frame()`が，`document.hidden`で戻る前に呼ぶ．最小化していても，表示の一時停止中でも，今の値で見る．受信元の時計ではなく，`performance.now()`で測る．
+- 音と点滅がどちらも「なし」なら，何も数えない．受信元が替わったとき（`APP.on('reset')`）は数え直す．
+- 点滅は，`api.flash()`（出来事ごとに1回）と，ステータスバーの`#s-diag`の反転（1秒おき）．
+- 窓を1回も押していなくても鳴るように，`app/main.py`がWebView2に`--autoplay-policy=no-user-gesture-required`を渡す．

@@ -38,7 +38,32 @@ const look = [];
 const lookRules = [];
 
 /* ==== 単位と書式 ==== */
-const fmt = [];
+const digits = (id, part, name, init, min, max, help) => ({ id, group: 'fmt', part, name, type: 'number', init, min, max, step: 1, unit: '桁', help });
+const fmt = [
+  { id: 'fmt.time', group: 'fmt', part: '時刻と位置', name: '時刻', type: 'choice', init: 'utc', choices: [['utc', 'UTC'], ['jst', '日本時間']],
+    help: { what: '画面とCSVの時刻．日本時間は，UTCに9時間を足したもの．届いた文字列と，記録したログは，UTCのまま．', change: 'CSVの日付の列も，日本の日付になる' } },
+  { id: 'fmt.latlon', group: 'fmt', part: '時刻と位置', name: '緯度経度の形', type: 'choice', init: 'deg', choices: [['deg', '度'], ['dm', '度分'], ['dms', '度分秒']],
+    help: { what: '画面の緯度と経度の書き方．南緯と西経は，どの形でも負の数．CSVは，計算に使えるように，いつも度の小数．' } },
+  digits('fmt.latlonDigits', '時刻と位置', '緯度経度の細かさ', 8, 4, 9, { what: '度の小数の桁の数．4桁で約11 m，8桁で約1 mm．度分では2桁，度分秒では4桁少なくなる．' }),
+  { id: 'fmt.height', group: 'fmt', part: '時刻と位置', name: '高さの基準', type: 'choice', init: 'msl', choices: [['msl', '標高'], ['ell', '楕円体高']],
+    help: { what: '標高は平均海面からの高さ．楕円体高は，標高に受信機のジオイド高を足したもので，実機で確かめていない．ジオイド高が届かなければ「—」になる．' } },
+  digits('fmt.heightDigits', '時刻と位置', '高さの桁', 2, 0, 4, { what: '測位，時系列，位置の散らばりの，高さの小数の桁の数．高さの単位は，いつもm．' }),
+  { id: 'fmt.heading', group: 'fmt', part: '角度', name: '方位の範囲', type: 'choice', init: '360', choices: [['360', '0〜360°'], ['180', '±180°']],
+    help: { what: '方位の書き方．±180°では，北から東回りが正，西回りが負．衛星の方位角は，いつも0〜360°．' } },
+  digits('fmt.angleDigits', '角度', '方位とピッチの桁', 1, 0, 3, { what: '方位の枠，時系列，診断の，方位とピッチの小数の桁の数．CSVの桁は変わらない．' }),
+  digits('fmt.sigmaDigits', '角度', '角度のσの桁', 2, 1, 4, { what: '方位の枠，時系列，診断に出る，受信機が見積もったσの小数の桁の数．受信機の値は小数4桁．' }),
+  digits('fmt.testAngleDigits', '角度', '静止試験と2点の差の角度の桁', 3, 1, 4, { what: '静止試験と2点の差の枠に出る，角度の小数の桁の数．CSVの桁は変わらない．' }),
+  { id: 'fmt.speed', group: 'fmt', part: '速度と長さ', name: '速度の単位', type: 'choice', init: 'ms', choices: [['ms', 'm/s'], ['kmh', 'km/h'], ['kt', 'kt']],
+    help: { what: '対地速度の単位．画面とCSVに効く．ktは1時間に1852 m進む速さ．' } },
+  digits('fmt.speedDigits', '速度と長さ', '速度の桁', 2, 0, 3, { what: '測位の枠の，対地速度の小数の桁の数．CSVの桁は変わらない．' }),
+  { id: 'fmt.length', group: 'fmt', part: '速度と長さ', name: '長さの単位', type: 'choice', init: 'm', choices: [['m', 'm'], ['cm', 'cm'], ['mm', 'mm']],
+    help: { what: '画面とCSVの，基線長，水平σ，東西と南北などの単位．高さはいつもm，診断の基線長の差はいつもcm．' } },
+  digits('fmt.lengthDigits', '速度と長さ', '長さの桁（mのとき）', 3, 2, 4, { what: '測位，方位，時系列，位置の散らばりの，長さの小数の桁の数．cmでは2桁，mmでは3桁少なくなる．' }),
+  digits('fmt.testLengthDigits', '速度と長さ', '静止試験と2点の差の長さの桁（mのとき）', 4, 3, 5, { what: '静止試験と2点の差の枠に出る，長さと高さの小数の桁の数．長さは，cmでは2桁，mmでは3桁少なくなる．' }),
+  digits('fmt.cnDigits', 'そのほか', '平均受信強度の桁', 0, 0, 1, { what: '診断と時系列の，平均の受信強度の小数の桁の数．衛星ごとの値は，受信機が整数で出す．' }),
+  { id: 'fmt.csv', group: 'fmt', part: 'そのほか', name: 'CSVの時刻と単位', type: 'choice', init: 'same', choices: [['same', '画面と同じ'], ['fixed', 'UTCとm']],
+    help: { what: '「画面と同じ」は，この分類で選んだ時刻，単位，高さ，方位の範囲．「UTCとm」は，いつもUTC，m，m/s，標高，0〜360°．' } },
+];
 const fmtRules = [];
 
 /* ==== グラフ ==== */
@@ -46,15 +71,36 @@ const graph = [];
 const graphRules = [];
 
 /* ==== 診断 ==== */
+const limit = (id, name, unit, init, min, max, step, help, more) => ({ id, group: 'diag', part: 'しきい値', name, type: 'number', init, min, max, step, unit, help, ...more });
+const use = (id, name, what) => ({ id, group: 'diag', part: '見る項目', name: `${name}を診断する`, type: 'onoff', init: true, help: { what } });
+const ALARM = [['off', 'なし'], ['bad', '異常'], ['warn', '異常と注意']], SOUND = { id: 'diag.sound', is: ['bad', 'warn'] }, FLASH = { id: 'diag.flash', is: ['bad', 'warn'] };
 const diag = [
-  { id: 'diag.bad', group: 'diag', part: 'しきい値', name: '読めない行の割合の上限', type: 'number', init: 2, min: 0.5, max: 50, step: 0.5, unit: '%',
-    help: { what: '新しい300行のうち，読めない行がこれを超えたら，通信を「注意」にする．', change: '大きくすると，化けた行が増えても気づきにくい' } },
-  { id: 'diag.sigma', group: 'diag', part: 'しきい値', name: '方位のσの上限', type: 'number', init: 1, min: 0.05, max: 30, step: 0.05, digits: 1, unit: '°',
-    help: { what: '方位のσ（受信機が見積もったばらつき）がこれを超えたら，方位を「注意」にする．', change: '小さくすると，よい受信でも「注意」が出やすい' } },
-  { id: 'diag.len', group: 'diag', part: 'しきい値', name: '基線長の差の上限', type: 'number', init: 3, min: 0.1, max: 100, step: 0.1, unit: 'cm',
-    help: { what: '計算で出たアンテナの間隔と，巻尺の値の差がこれを超えたら，方位を「注意」にする．方位の枠の「差」も黄色になる．', change: '大きくすると，間違った方位に気づきにくい' } },
-  { id: 'diag.age', group: 'diag', part: 'しきい値', name: '解に使う補正の古さの上限', type: 'number', init: 15, min: 1, max: 600, step: 1, unit: 's',
-    help: { what: '解に使われている補正データの古さがこれを超えたら，補正データを「注意」にする．', change: '大きくすると，補正データが止まったことに気づくのが遅れる' } },
+  limit('diag.silent', '受信なしとみなす時間', 's', 3, 1, 30, 0.5, { what: '正しい行がこれだけ届かなければ，通信を「異常」（受信なし）にする．値が「—」になる時間（3秒，衛星は4秒）は変わらない．', change: '短くすると，1 Hzの基板で「受信なし」が出たり消えたりする' }),
+  limit('diag.bad', '読めない行の割合の上限', '%', 2, 0.5, 50, 0.5, { what: '新しい{diag.badLines}行のうち，読めない行がこれを超えたら，通信を「注意」にする．', change: '大きくすると，化けた行が増えても気づきにくい' }),
+  limit('diag.badLines', '割合を数える行数', '行', 300, 100, 3000, 100, { what: '読めない行の割合を，新しい何行で数えるか．', change: '大きくすると割合の揺れは小さくなるが，通信が直っても「注意」が長く残る' }),
+  limit('diag.cnMain', '主 平均受信強度の下限', 'dB-Hz', 35, 0, 60, 1, { what: '主アンテナの受信強度の平均がこれより小さければ，主アンテナを「注意」にする．0では見ない．' }),
+  limit('diag.cnSub', '副 平均受信強度の下限', 'dB-Hz', 35, 0, 60, 1, { what: '副アンテナの受信強度の平均がこれより小さければ，副アンテナを「注意」にする．0では見ない．' }),
+  limit('diag.satMain', '主 衛星数の下限', '機', 10, 0, 60, 1, { what: '主アンテナで受けている衛星がこれより少なければ，主アンテナを「注意」にする．1機もなければ，この値によらず「異常」．' }),
+  limit('diag.satSub', '副 衛星数の下限', '機', 10, 0, 60, 1, { what: '副アンテナで受けている衛星がこれより少なければ，副アンテナを「注意」にする．1機もなければ，この値によらず「異常」．' }),
+  limit('diag.sigma', '方位のσの上限', '°', 1, 0.05, 30, 0.05, { what: '方位のσ（受信機が見積もったばらつき）がこれを超えたら，方位を「注意」にする．', change: '小さくすると，よい受信でも「注意」が出やすい' }, { digits: 1 }),
+  limit('diag.len', '基線長の差の上限', 'cm', 3, 0.1, 100, 0.1, { what: '計算で出たアンテナの間隔と，巻尺の値の差がこれを超えたら，方位を「注意」にする．方位の枠の「差」も黄色になる．', change: '大きくすると，間違った方位に気づきにくい' }),
+  limit('diag.age', '解に使う補正の古さの上限', 's', 15, 1, 600, 1, { what: '解に使われている補正データの古さがこれを超えたら，補正データを「注意」にする．', change: '大きくすると，補正データが止まったことに気づくのが遅れる' }),
+  use('diag.useMain', '主アンテナ', '切ると，診断の「主アンテナ」の行が「対象外」になり，知らせも出ない．'),
+  use('diag.useFix', '測位', '切ると，診断の「測位」の行が「対象外」になり，知らせも出ない．'),
+  use('diag.useSub', '副アンテナ', '切ると，診断の「副アンテナ」の行が「対象外」になり，知らせも出ない．主アンテナだけをつないで試すときに使う．'),
+  use('diag.useHeading', '方位', '切ると，診断の「方位」の行が「対象外」になり，知らせも出ない．主アンテナだけをつないで試すときに使う．'),
+  use('diag.useCorr', '補正データ', '切ると，診断の「補正データ」の行が「対象外」になり，知らせも出ない．'),
+  { id: 'diag.fixLevel', group: 'diag', part: '見る項目', name: '要る解の種類', type: 'choice', init: 'any', choices: [['any', '測位していればよい'], ['dgnss', 'DGNSS以上'], ['float', 'RTK Float以上'], ['fix', 'RTK Fix']],
+    help: { what: '解の種類がこれに届かなければ，測位を「注意」にする．', change: '上げると，解が落ちたときに気づける' } },
+  { id: 'diag.headingInt', group: 'diag', part: '見る項目', name: '方位の整数解を求める', type: 'onoff', init: false,
+    help: { what: '入れると，方位の解の種類が整数解（名前の終わりが`_INT`）でなければ，方位を「注意」にする．', change: '受信の弱い所では，「注意」が出やすい' } },
+  { id: 'diag.sound', group: 'diag', part: '知らせ', name: '音で知らせる', type: 'choice', init: 'off', choices: ALARM,
+    help: { what: '診断の行が新しく悪くなったら，短い音を2つ鳴らす．最小化していても，表示の一時停止中でも鳴る．' } },
+  { id: 'diag.volume', group: 'diag', part: '知らせ', name: '音の大きさ', type: 'number', init: 50, min: 5, max: 100, step: 5, unit: '%', help: { what: '知らせの音の大きさ．PCの音量にも従う．' }, with: [SOUND] },
+  { id: 'diag.repeat', group: 'diag', part: '知らせ', name: '音の繰り返し', type: 'number', init: 0, min: 0, max: 60, step: 1, unit: 's', help: { what: '悪い状態が続く間，この間隔で音を鳴らす．0は，悪くなったときの1回だけ．' }, with: [SOUND] },
+  { id: 'diag.flash', group: 'diag', part: '知らせ', name: '窓の点滅', type: 'choice', init: 'off', choices: ALARM,
+    help: { what: '診断の行が新しく悪くなったら，タスクバーのボタンを点滅させる．悪い間は，ステータスバーの診断の知らせも1秒おきに反転する．' } },
+  { id: 'diag.hold', group: 'diag', part: '知らせ', name: '知らせるまでの時間', type: 'number', init: 2, min: 0, max: 30, step: 0.5, unit: 's', help: { what: '悪い状態がこれだけ続いたら，音と点滅で知らせる．一瞬の途切れで知らせないため．' }, with: [SOUND, FLASH] },
 ];
 const diagRules = [];
 
