@@ -1092,6 +1092,30 @@ class ProcessTest(unittest.TestCase):
         process.wait(20)
 
 
+    def test_stacks_after_the_guard_is_replaced(self):
+        """窓が閉じたあとは，見張りがEndingのものに替わっている．それでも，頼んだ時刻に，1回だけ書く．"""
+        place = tempfile.TemporaryDirectory()
+        self.addCleanup(place.cleanup)
+        out = Path(place.name, 'stacks.txt')
+        script = (
+            'import faulthandler, sys, threading, time\n'
+            'from pathlib import Path\n'
+            'from app import main\n'
+            'place = sys.argv[1]\n'
+            'threading.Thread(target=main.stacks_on_request, args=(place,), daemon=True).start()\n'
+            "ask = Path(f'{place}.ask')\n"
+            "for cancel in (False, True):\n"
+            "    ask.write_text('0.3')\n"
+            '    while ask.exists():\n'
+            '        time.sleep(0.01)\n'
+            '    if cancel:\n'
+            '        faulthandler.cancel_dump_traceback_later()\n'
+            '    time.sleep(1.2)\n'
+        )
+        subprocess.run([sys.executable, '-c', script, str(out)], cwd=Path(__file__).parents[1], check=True, timeout=60)
+        self.assertEqual(re.findall(r'^Timeout \((.*?)\)', out.read_text(encoding='utf-8'), re.M), ['0:00:00.300000', 'Python'])
+
+
 def hold():
     """Pythonの全部のスレッドを止めたまま，戻らない．"""
     if os.name == 'nt':

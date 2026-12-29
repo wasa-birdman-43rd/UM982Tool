@@ -513,15 +513,24 @@ def stacks_on_request(place):
     """試験用．「place.ask」というファイルに秒数が書かれたら，それを消し，その秒数のあとに，全部のスレッドの場所を place に書く．
 
     書くのはfaulthandlerの見張りで，GILが要らない．Pythonが止まってからでは頼めないので，試験の台は，窓を閉じる前に頼んでおく．
+    見張りは1つしかなく，窓が閉じるとEndingのものに替わる．そのあとは，ここのスレッドが書く．
     """
-    ask, out = Path(f'{place}.ask'), open(place, 'w', encoding='utf-8')
+    ask, out, due = Path(f'{place}.ask'), open(place, 'w', encoding='utf-8'), None
     while True:
         time.sleep(0.1)
+        if due and time.monotonic() > due:
+            due = None
+            if os.path.getsize(place) == before:
+                out.write('Timeout (Python)\n')
+                out.flush()
+                faulthandler.dump_traceback(out)
         try:
             seconds = float(ask.read_text())
         except (OSError, ValueError):
             continue
+        before = os.path.getsize(place)
         faulthandler.dump_traceback_later(seconds, file=out)
+        due = time.monotonic() + seconds + 0.2
         ask.unlink(missing_ok=True)
 
 

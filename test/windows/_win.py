@@ -23,7 +23,7 @@ class Processes:
 
     def __init__(self):
         self._runs = []  # 追っているもの．[{pid: 作られた時刻}, …]．番号は使い回されるので，時刻と組で見分ける
-        self._strangers = set()  # 親の番号は合うが，その番号を使い回した別のものの子．[(pid, 作られた時刻)]
+        self._strangers = set()  # 親の番号は合うが，その番号を使い回した別のものの子．[(何番目に追ったか, pid, 作られた時刻)]．前に追ったものの番号を，次のものが使い回すので，分けて覚える
         self._names = {}  # 追っているものの名前．{(pid, 作られた時刻): 名前}．終わったあとに，何だったかを書くため
         self._missed = []  # _keep が一覧を読めなかった訳
         self._lock = threading.Lock()
@@ -41,7 +41,7 @@ class Processes:
     def _look(self):
         """子孫を足す．返すのは，今あるもの全部 {pid: (親, 名前)}．"""
         now = self._snapshot()
-        for run in self._runs:
+        for number, run in enumerate(self._runs):
             more = True
             while more:
                 more = {}
@@ -49,12 +49,12 @@ class Processes:
                     if pid in run or parent not in run:
                         continue
                     born, holder = self._born(pid), self._born(parent) if parent in now else None
-                    if born is None or (pid, born) in self._strangers:
+                    if born is None or (number, pid, born) in self._strangers:
                         continue
                     if born >= run[parent] and holder in (None, run[parent]):
                         more[pid] = born
                     else:
-                        self._strangers.add((pid, born))
+                        self._strangers.add((number, pid, born))
                 run.update(more)
             for pid, born in run.items():
                 if pid in now:

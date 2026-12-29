@@ -335,7 +335,7 @@ function bench(Kind, folder, { limit = 90000, atOnce = 3 } = {}) {
         explain(error, await ui.leave(base, error));
       }
       clearTimeout(timer);
-      try { await ui.close(); } catch (error) { failed ||= error; }
+      try { await ui.close(); } catch (error) { if (failed) explain(failed, `片付けでも失敗：${error.message}`); else failed = error; }
       if (failed) throw failed;
     });
   }
