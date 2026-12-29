@@ -188,12 +188,23 @@ def monitor_area(box):
         return None
 
 
+def smallest(room):
+    """窓の最小の大きさ．小さい画面では，その画面に合わせる．"""
+    return tuple(int(min(pair)) for pair in zip(MIN_SIZE, room[2:]))
+
+
 def inside(box, near):
     """前の窓の場所を，今ある画面に収めたもの．分からなければNone．near(場所) は，その近くの画面の場所．
 
     題の左と右の端が見えていて，下にはみ出していなければ，動かさない（2つの画面にまたがる窓も，そのまま）．
     """
-    x, y, width, height = box
+    room = near(box)
+    if room is None:
+        return None
+    left, top, wide, high = room
+    x, y = box[:2]
+    # Windowsは，最小の大きさより小さい窓を，開くときに広げる．広がったあとの大きさで見ないと，画面の外へ出て，次に開いたときに動く
+    width, height = (max(size, least) for size, least in zip(box[2:], smallest(room)))
 
     def seen(part):
         room = near(part)
@@ -203,11 +214,7 @@ def inside(box, near):
         return part[0] >= left - EDGE and part[0] + part[2] <= left + wide + EDGE and y >= top - EDGE and y + height <= top + high + EDGE
 
     if seen((x, y, 100, 30)) and seen((x + width - 150, y, 150, 30)):  # 右の端には，×がある
-        return box
-    room = near(box)
-    if room is None:
-        return None
-    left, top, wide, high = room
+        return x, y, width, height
     width, height = min(width, wide), min(height, high)
     return min(max(x, left), left + wide - width), min(max(y, top), top + high - height), width, height
 
@@ -229,10 +236,9 @@ def placement(area, settings={}, near=monitor_area):
     box = last and inside(last[0], near)
     result = usual(area)
     if box:
-        room = near(box) or box  # 小さい画面では，最小の大きさも，その画面に合わせる
         result = {
             **dict(zip(('x', 'y', 'width', 'height'), box)),
-            'min_size': tuple(int(min(pair)) for pair in zip(MIN_SIZE, room[2:])),
+            'min_size': smallest(near(box) or box),
             'maximized': last[1],
         }
     if chosen.get('window.max') is True:

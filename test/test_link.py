@@ -191,7 +191,7 @@ class LinkPrefsTest(LinkCase):
 
     def attempts(self, values, times=3):
         """切れたあとに，待った長さと，開こうとした印の並び．待つ所は，本当には待たない．"""
-        log, real = [], link_module._open_port
+        log = []
 
         class Event(threading.Event):
             def wait(self, timeout=None):
@@ -202,15 +202,15 @@ class LinkPrefsTest(LinkCase):
 
         def opening(name, baud):
             log.append('開く')
-            return real(name, baud)
+            raise serial.SerialException('x')  # 本当につなぐと，Windowsでは断られるまでに2秒かかり，その間は閉じても終わらない
 
         self.set('threading', types.SimpleNamespace(**{**vars(threading), 'Event': Event}))
         board, link = self.connect()
         link.configure(values)
-        self.set('_open_port', opening)
-        board.close()
-        self.wait(lambda: log.count('開く') >= times)
-        link.close()
+        with mock.patch.object(link_module, '_open_port', opening):
+            board.close()
+            self.wait(lambda: log.count('開く') >= times)
+            link.close()
         return ' '.join(map(str, log)).split('開く')[:times]
 
     def test_retry_gap(self):
@@ -222,16 +222,20 @@ class LinkPrefsTest(LinkCase):
     def test_retry_gap_in_seconds(self):
         """本当の時計で．0.5秒より早くは開かず，初期値の1秒より早い．"""
         self.set('RETRY', REAL['RETRY'])
-        times, real = [], link_module._open_port
+        times = []
+
+        def opening(name, baud):
+            times.append(time.monotonic())
+            raise serial.SerialException('x')
+
         board, link = self.connect()
         link.configure({'link.retryGap': 0.5})
-        self.set('_open_port', lambda name, baud: times.append(time.monotonic()) or real(name, baud))
+        self.set('_open_port', opening)
         board.close()
         self.wait(lambda: len(times) >= 4)
         gaps = [b - a for a, b in zip(times, times[1:])]
-        self.assertGreaterEqual(min(gaps), 0.49)
-        if not WINDOWS:  # Windowsでは，閉じた口につなぐのに2秒かかる
-            self.assertLess(min(gaps), 0.9)
+        self.assertGreaterEqual(min(gaps), 0.47 if WINDOWS else 0.49)  # Windowsの時計の刻みは，約16 ms
+        self.assertLess(min(gaps), 0.9)
 
     def test_retry(self):
         """切にすると，切れたまま待つ．開かず，closedにもならない．入に戻すと，つなぎ直す．"""

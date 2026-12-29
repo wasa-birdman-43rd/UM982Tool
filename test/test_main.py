@@ -331,6 +331,11 @@ class WindowPrefsTest(MainCase):
                 self.assertEqual(self.place(window, *monitors), expected)
         small = main.placement(MAIN, {'prefs': {'window.restore': True}, 'window': LAST}, screens((0, 0, 911, 485)))
         self.assertEqual((small['width'], small['height'], small['min_size']), (911, 485, (911, 485)))
+        # 最小の大きさより小さい値が残っていても，Windowsが広げたあとの大きさで，画面に収める．広げる前で見ると，開くたびに動く
+        room = (0, 0, 1024, 720)
+        for window, expected in (((40, 30, 900, 640), (0, 30, 1024, 640)), ((0, 130, 1024, 500), (0, 120, 1024, 600)), ((0, 30, 1022, 640), (0, 30, 1024, 640))):
+            self.assertEqual(self.place(dict(zip('xywh', window)), room)[:4], expected)
+        self.assertEqual(self.place({**LAST, 'w': 900, 'h': 500})[:4], (100, 50, 1024, 600))
 
     def test_max(self):
         self.assertEqual(self.place(maximize=True), (100, 50, 1200, 700, True))  # 両方なら最大化．元に戻すと，前の大きさ

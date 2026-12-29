@@ -172,12 +172,23 @@ class RecordPlaceTest(ApiCase):
         self.assertGreater(len(data), 1_000_000)
         self.send(data)
         self.api.prefs({'rec.folder': str(self.chosen), 'rec.split': 1})
-        kept = self.chosen.rename(self.folder / '前の記録')
-        self.chosen.write_text('')
+        # 保存先が消えた代わりに，そこにファイルを作れなくする（Windowsでは，書いているファイルのあるフォルダの名前は変えられない）
+        real, refused = link_module._new_log, []
+
+        def new_log(path):
+            if path.parent == self.chosen:
+                refused.append(path)
+                raise FileNotFoundError(errno.ENOENT, 'x', str(path))
+            return real(path)
+
+        patch = mock.patch.object(link_module, '_new_log', new_log)
+        patch.start()
+        self.addCleanup(patch.stop)
         self.send(b'$1\r\n$2\r\n')
         second = Path(self.api.record(False)['path'])
         self.assertEqual(second.parent, self.usual)
-        self.assertEqual((kept / first.name).read_bytes() + second.read_bytes(), data + b'$1\r\n$2\r\n')
+        self.assertTrue(refused)
+        self.assertEqual(first.read_bytes() + second.read_bytes(), data + b'$1\r\n$2\r\n')
 
     def test_first_values_are_the_same_as_the_screen(self):
         """表（web/prefs.js）の初期値と，値を渡さないときのPythonの動きが同じ．"""
