@@ -140,6 +140,156 @@ class NumbersTest(unittest.TestCase):
         self.assertLess(link_module.WRITE_WAIT + link_module.WAIT, link_module.CLOSE_WAIT)
 
 
+# ---- 環境設定 ----
+
+
+class LinkPrefsTest(LinkCase):
+    """環境設定の値で，本当に動きが変わるか．値の番号と初期値は web/prefs.js．"""
+
+    def tried(self, values):
+        """自動判定で，開いた速度と，試した速度の並び．返事をしない基板で見る．時計は，読むたびに0.3秒進める．"""
+        tried, now = [], [0.0]
+
+        class Port:
+            timeout, in_waiting = 0, 0
+
+            def __setattr__(self, name, value):
+                if name == 'baudrate':
+                    tried.append(value)
+                super().__setattr__(name, value)
+
+            def write(self, data):
+                now[0] += 0.1
+
+            reset_input_buffer = close = lambda self: None
+
+        def opening(name, baud):
+            port = Port()
+            port.baudrate = baud
+            return port
+
+        def read(port):
+            now[0] += 0.3
+            return b''
+
+        self.set('_open_port', opening)
+        self.set('_read', read)
+        self.set('_read_now', lambda port: b'')
+        self.set('time', types.SimpleNamespace(monotonic=lambda: now[0], perf_counter=time.perf_counter, sleep=time.sleep))
+        link = self.link()
+        link.configure(values)
+        self.assertFalse(link.open('COM3', 'auto')['ok'])
+        return tried
+
+    def test_bauds(self):
+        self.assertEqual(self.tried({'link.bauds': [57600, 921600, 9600]}), [57600, 921600, 9600])
+        self.assertEqual(self.tried({'link.bauds': [460800]}), [460800])
+        self.assertEqual(self.tried({}), [115200, 460800, 230400, 921600, 57600, 38400, 19200, 9600])
+
+    def attempts(self, values, times=3):
+        """切れたあとに，待った長さと，開こうとした印の並び．待つ所は，本当には待たない．"""
+        log, real = [], link_module._open_port
+
+        class Event(threading.Event):
+            def wait(self, timeout=None):
+                if threading.current_thread().name != 'link':
+                    return super().wait(timeout)
+                log.append(timeout)
+                return super().wait(0.001)
+
+        def opening(name, baud):
+            log.append('開く')
+            return real(name, baud)
+
+        self.set('threading', types.SimpleNamespace(**{**vars(threading), 'Event': Event}))
+        board, link = self.connect()
+        link.configure(values)
+        self.set('_open_port', opening)
+        board.close()
+        self.wait(lambda: log.count('開く') >= times)
+        link.close()
+        return ' '.join(map(str, log)).split('開く')[:times]
+
+    def test_retry_gap(self):
+        self.set('RETRY', REAL['RETRY'])
+        self.assertEqual(self.attempts({'link.retryGap': 2.5}), ['1.0 1.0 0.5 ', ' 1.0 1.0 0.5 ', ' 1.0 1.0 0.5 '])
+        self.assertEqual(self.attempts({'link.retryGap': 0.5}), ['0.5 ', ' 0.5 ', ' 0.5 '])
+        self.assertEqual(self.attempts({}), ['1.0 ', ' 1.0 ', ' 1.0 '])
+
+    def test_retry_gap_in_seconds(self):
+        """本当の時計で．0.5秒より早くは開かず，初期値の1秒より早い．"""
+        self.set('RETRY', REAL['RETRY'])
+        times, real = [], link_module._open_port
+        board, link = self.connect()
+        link.configure({'link.retryGap': 0.5})
+        self.set('_open_port', lambda name, baud: times.append(time.monotonic()) or real(name, baud))
+        board.close()
+        self.wait(lambda: len(times) >= 4)
+        gaps = [b - a for a, b in zip(times, times[1:])]
+        self.assertGreaterEqual(min(gaps), 0.49)
+        if not WINDOWS:  # Windowsでは，閉じた口につなぐのに2秒かかる
+            self.assertLess(min(gaps), 0.9)
+
+    def test_retry(self):
+        """切にすると，切れたまま待つ．開かず，closedにもならない．入に戻すと，つなぎ直す．"""
+        self.set('LOOK', 0.02)
+        board, link = self.connect()
+        link.configure({'link.retry': False})
+        board.close()
+        state = self.state(link, 'lost')[2]
+        self.assertEqual(state['error'], f'{board.url}が切れました')  # 「再接続待ち」とは書かない
+        board = Board(board.port)
+        self.addCleanup(board.close)
+        time.sleep(0.6)  # 入のときは，0.1秒ごとに試す
+        state = link.poll()
+        self.assertEqual((state['state'], state['opens'], self.tries), ('lost', 1, 0))
+        self.assertEqual(link.write(b'x'), {'ok': False, 'error': state['error']})
+        link.configure({})
+        self.assertEqual(link.poll()['error'], f'{board.url}が切れました．再接続待ち')
+        board.accept()
+        self.assertEqual(self.state(link, 'open')[2]['opens'], 2)
+
+    def test_close_while_waiting(self):
+        """切れたまま待っている間も，すぐに閉じられ，つなぎ直せる．"""
+        board, link = self.connect()
+        link.configure({'link.retry': False})
+        board.close()
+        self.state(link, 'lost')
+        started = time.monotonic()
+        self.assertEqual(link.close(), OK)
+        self.assertLess(time.monotonic() - started, 0.5)
+        self.assertEqual(link.poll()['state'], 'closed')
+
+    def test_strange_values(self):
+        """使えない値は，初期値とみなす．落ちない．"""
+        link = self.link()
+        for value in (None, 'x', 3, True, {}, [], [1], ['115200'], [115200.5], [None, [], {}], float('nan')):
+            link.configure({'link.bauds': value})
+            self.assertEqual(link.bauds(), BAUDS, value)
+        link.configure({'link.bauds': [9600, 1, 9600, True, 57600]})
+        self.assertEqual(link.bauds(), (9600, 57600))
+        for value in (None, 'x', True, {}, [], 0, 0.4, -1, 10.5, float('nan'), float('inf')):
+            link.configure({'link.retryGap': value, 'link.retry': value})
+            self.assertEqual((link.retry_gap(), link.retries()), (link_module.RETRY, True), value)
+
+    def test_status(self):
+        """窓を閉じるときに聞く状態．行を取り出さず，読む側が記録の錠を持っていても待たない．"""
+        link = self.link()
+        self.assertEqual(link.status(), {'state': 'closed', 'port': None, 'path': ''})
+        board, link = self.connect()
+        self.assertEqual(link.status(), {'state': 'open', 'port': board.url, 'path': ''})
+        with tempfile.TemporaryDirectory() as folder:
+            path = link.record(True, folder)['path']
+            board.send('$1\r\n')
+            self.arrived(link, '$1')
+            with link._session._file_lock:
+                self.assertEqual(link.status(), {'state': 'open', 'port': board.url, 'path': path})
+            self.assertEqual(link.poll()['lines'], ['$1'])
+            link.record(False)
+            self.assertEqual(link.status()['path'], '')
+            link.close()
+
+
 # ---- 行に分ける ----
 
 

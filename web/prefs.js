@@ -26,11 +26,46 @@ const GROUPS = [['start', '起動と接続'], ['out', '基本の出力'], ['look
    why は，合わない理由（文字か，(get, 番号) => 文字）．mend は，合わない組を読んだときに使う値 {番号:値}．なければ全部を初期値にする */
 
 /* ==== 起動と接続 ==== */
-const start = [];
+const startOn = (id, part, name, help, more) => ({ id, group: 'start', part, name, type: 'onoff', init: false, help, ...more });
+const startRetry = [{ id: 'link.retry', is: [true] }];
+const start = [
+  startOn('start.connect', '起動', '前回のポートへ自動で接続', { what: 'ツールを開いたとき，前にツールバーで選んだポートにつなぐ．そのポートがなければ，つながない．' }, { restart: true, needs: 'app' }),
+  startOn('start.wait', '起動', '前回のポートを待って接続', { what: 'ツールを開いたときに前回のポートがなければ，現れるまで1秒ごとに探してつなぐ．つながらなかったときも，やり直す．', change: '接続のボタンを押すか，ポートを選ぶか，ログを開くとやめる' }, { restart: true, needs: 'app', with: [{ id: 'start.connect', is: [true] }] }),
+  { id: 'start.layout', group: 'start', part: '起動', name: '起動時の配置', type: 'choice', init: 'last', choices: [['last', '前回'], ['std', '標準'], ['head', '方位'], ['corr', '補正'], ['conf', '設定']], restart: true, needs: 'app',
+    help: { what: 'ツールを開いたときに出す，枠の配置．「前回」は，前に使っていた配置．' } },
+  startOn('window.restore', '起動', '窓の大きさと位置の復元', { what: '閉じたときの窓の大きさと位置で開く．画面を外していて見えない所になるときは，見える所に戻す．', change: '入れてから閉じたときの大きさと位置を，次に開くときに使う' }, { restart: true, needs: 'app' }),
+  startOn('window.max', '起動', '最大化で起動', { what: 'いつも，窓を画面いっぱいにして開く．' }, { restart: true, needs: 'app' }),
+  startOn('start.basic', '接続したとき', '接続したら基本の出力を始める', { what: 'つないで，基板の版が分かったら，「基本の出力」で選んだ出力を1回だけ頼む．基板に前からあった周期は，この値になる．保存はしない．', change: '「再起動」や「初期化」のあとでは送らない' }, { needs: 'app', when: '次の接続' }),
+  startOn('start.again', '接続したとき', '再接続でも基本の出力を始める', { what: '線が抜けて，自動でつなぎ直したときも，基本の出力を頼む．その間に基板が起動し直して，出力が消えていても，また始まる．' }, { needs: 'app', when: '次の再接続', with: [{ id: 'start.basic', is: [true] }] }),
+  startOn('start.record', '接続したとき', '接続したら記録を始める', { what: 'つないだら，自動で記録を始める．止めるときは，記録のボタンを押す．' }, { needs: 'app', when: '次の接続' }),
+  { id: 'link.bauds', group: 'start', part: '通信', name: '自動判定で試す速度と順番', type: 'order', init: [115200, 460800, 230400, 921600, 57600, 38400, 19200, 9600], least: 1, unit: 'bps', needs: 'app', py: true, when: '次の自動判定',
+    choices: [9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600].map((v) => [v, String(v)]),
+    help: { what: '通信速度が「自動」のとき，上から順に試す．1つに約1秒かかる．', change: '外した速度の基板には，つながらない' } },
+  startOn('link.retry', '通信', '切れたときの再接続', { what: '線が抜けたとき，自動でつなぎ直す．切ると，切れたまま待つので，切断してから，もう一度つなぐ．' }, { init: true, needs: 'app', py: true }),
+  { id: 'link.retryGap', group: 'start', part: '通信', name: '再接続の間隔', type: 'number', init: 1, min: 0.5, max: 10, step: 0.5, unit: 's', needs: 'app', py: true, with: startRetry,
+    help: { what: '線が抜けたとき，つなぎ直しを試す間隔．長くすると，挿し直してから戻るまでが遅くなる．' } },
+  startOn('link.ask', '通信', '記録中の切断の確認', { what: '記録している間に切断するか，ログを開くとき，先に確認を出す．切断すると，記録も終わるため．' }, { needs: 'app' }),
+  { id: 'link.play', group: 'start', part: '通信', name: 'ログを開いたときの倍率', type: 'choice', init: 1, choices: [[1, '1'], [2, '2'], [5, '5'], [10, '10']], unit: '倍', when: '次に開くログ',
+    help: { what: 'ログを開いたとき，はじめに使う再生の速さ．1倍が，記録したときの速さ．' } },
+  { id: 'quit.ask', group: 'start', part: '通信', name: '終了の確認', type: 'choice', init: 'off', choices: [['off', 'なし'], ['rec', '記録中'], ['open', '接続中と記録中']], needs: 'app', py: true,
+    help: { what: '窓を閉じるときに，確認を出す場面．「記録中」は，記録している間だけ．Windowsを終了するときは，出さない．' } },
+];
 const startRules = [];
 
 /* ==== 基本の出力 ==== */
-const out = [];
+/* 値は1秒あたりの回数．0は頼まない．命令にするのは core.js の UM.basic() */
+const outTimes = [[0, '頼まない'], [0.5, '0.5'], [1, '1'], [2, '2'], [5, '5'], [10, '10'], [20, '20']];
+const outRate = (id, name, init, cmd, what, more) => ({ id, group: 'out', part: '1秒あたりの回数', name, type: 'choice', init, choices: outTimes, unit: 'Hz', when: '次に始めるとき', help: { what: `\`${cmd}\`．${what}「頼まない」でも，出ている出力は止まらない．` }, ...more });
+const out = [
+  outRate('out.gga', '位置', 5, 'GPGGA', '位置，解の種類，補正の古さ．'),
+  outRate('out.rmc', '速度，日付', 1, 'GPRMC', '対地速度と日付．'),
+  outRate('out.gst', '位置のσ', 1, 'GPGST', '受信機が見積もった，位置のばらつき．'),
+  outRate('out.heading', '方位，ピッチ', 10, 'UNIHEADINGA', '20 Hzは，「信号の組」によっては出ない．'),
+  outRate('out.gsv', '衛星（主）', 1, 'GPGSV', '主の衛星で，量が多い．'),
+  outRate('out.gsvh', '衛星（副）', 1, 'GPGSVH', '副の衛星で，量が多い．'),
+  outRate('out.agc', '増幅度', 1, 'AGCA', '電波を増幅する量．'),
+  outRate('out.jam', '妨害電波', 1, 'FREQJAMSTATUSA', '1 Hzだけ選べる．', { choices: outTimes.filter(([v]) => v === 0 || v === 1) }),
+];
 const outRules = [];
 
 /* ==== 見た目 ==== */

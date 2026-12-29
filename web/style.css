@@ -181,6 +181,7 @@ td{user-select:text}
 #prefs .chip{width:19px;height:19px;border:1px solid var(--rim);flex:none}
 #prefs .list .btn{height:19px;padding:0 8px;line-height:16px;flex:none}
 #prefs .why{display:block;color:var(--sub);white-space:normal;line-height:15px;padding-top:1px}
+#prefs .foot td{color:var(--sub);height:23px;white-space:normal}
 #prefs .O .n{color:var(--off)}
 #prefs .more>td{padding:4px 6px 6px 24px}
 #prefs .items>div{display:flex;align-items:center;gap:4px;height:22px}

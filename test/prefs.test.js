@@ -10,6 +10,11 @@ const read = (name) => fs.readFileSync(path.join(__dirname, name), 'utf8');
 
 /* ---- 初期値．環境設定を足す前と同じ動きになる値．手で書く．分類を足した人が，その分類の区切りに足す ---- */
 const INIT = {
+  /* 起動と接続 */
+  'start.connect': false, 'start.wait': false, 'start.layout': 'last', 'window.restore': false, 'window.max': false, 'start.basic': false, 'start.again': false, 'start.record': false,
+  'link.bauds': [115200, 460800, 230400, 921600, 57600, 38400, 19200, 9600], 'link.retry': true, 'link.retryGap': 1, 'link.ask': false, 'link.play': 1, 'quit.ask': 'off',
+  /* 基本の出力 */
+  'out.gga': 5, 'out.rmc': 1, 'out.gst': 1, 'out.heading': 10, 'out.gsv': 1, 'out.gsvh': 1, 'out.agc': 1, 'out.jam': 1,
   /* 見た目 */
   'look.theme': 'std', 'look.main': null, 'look.sub': null, 'look.text': 12, 'look.row': 19, 'look.font': 'std', 'look.mono': 'std',
   'look.toolbar': ['record', 'log', 'pause', 'layout', 'base'], 'look.status': ['model', 'lines', 'last', 'diag'],

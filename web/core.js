@@ -180,6 +180,16 @@ const HZ = [[0, '出さない'], [1, '1 Hz'], [0.2, '5 Hz'], [0.1, '10 Hz'], [0.
 const OUTPUTS = [['GPGGA', '位置', 0.2], ['GPRMC', '速度，日付', 1], ['GPGST', '位置のσ', 1], ['UNIHEADINGA', '方位，ピッチ', 0.1],
   ['GPGSV', '衛星（主）', 1], ['GPGSVH', '衛星（副）', 1], ['AGCA', '増幅度', 1], ['FREQJAMSTATUSA', '妨害電波', 1]];
 const BASIC = OUTPUTS.map(([name, , period]) => `${name} ${period}`); // 「基本の出力を始める」で送る
+/* 環境設定の「基本の出力」の番号と，1回に出る長さ[バイト]．擬似UM982の行から数えた目安．衛星の2つは，受けている数で変わる */
+const ASK = { GPGGA: ['gga', 85], GPRMC: ['rmc', 47], GPGST: ['gst', 57], UNIHEADINGA: ['heading', 152], GPGSV: ['gsv', 603], GPGSVH: ['gsvh', 613], AGCA: ['agc', 79], FREQJAMSTATUSA: ['jam', 85] };
+const hertz = (name) => PREFS.get(`out.${ASK[name][0]}`); // 0は，頼まない
+/* 「基本の出力を始める」で送る命令．環境設定の値から．「頼まない」ものは入れず，止める命令も送らない */
+const basic = () => OUTPUTS.filter(([name]) => hertz(name)).map(([name]) => `${name} ${1 / hertz(name)}`);
+/* その出力の量の目安[バイト/秒]と，一番細かい間隔[秒]（何も頼まなければ null） */
+const flow = () => {
+  const most = Math.max(...OUTPUTS.map(([name]) => hertz(name)));
+  return { bytes: OUTPUTS.reduce((sum, [name]) => sum + hertz(name) * ASK[name][1], 0), gap: most ? 1 / most : null };
+};
 const READ = ['VERSIONA', 'MODE', 'CONFIG', 'UNILOGLIST']; // 「今の設定を読む」で送る
 const SETTINGS = [
   ...OUTPUTS.map(([name, label]) => ({ key: 'OUT.' + name, group: '出力', label, unit: '', type: 'select', options: name === 'FREQJAMSTATUSA' ? HZ.slice(0, 2) : HZ })),
@@ -867,7 +877,7 @@ class Demo {
   }
 }
 
-const api = { Rx, Demo, diagnose, baseDiff, lineTime, hms, csv, SETTINGS, OUTPUTS, BASIC, READ, values, commands, valid, danger, exportConfig, importConfig,
+const api = { Rx, Demo, diagnose, baseDiff, lineTime, hms, csv, SETTINGS, OUTPUTS, BASIC, basic, flow, READ, values, commands, valid, danger, exportConfig, importConfig,
   fieldNames, FIELDS, COLUMNS, QUAL, reach, SYS, ST, TH, STALE, SAT_STALE, SCENARIOS, nmea, uni, reply, nmeaSum, crc32 };
 if (typeof module !== 'undefined') module.exports = api; else root.UM = api;
 })(this);

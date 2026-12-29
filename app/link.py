@@ -29,6 +29,7 @@ SPLIT = 90_000_000  # 記録がこれを超えたら，次の行から新しい�
 WAIT = 0.1  # 1回の読み取り．close()は，これだけ待たされることがある
 WRITE_WAIT = 1.0  # 1かたまりの送信．相手や変換ICが詰まっても，止まったままにしない
 RETRY = 1.0  # 開き直す間隔
+LOOK = 1.0  # 開き直しを待つ間に，環境設定の値を見直す間隔．切ってある間も，これで見る
 ASK = 0.5  # 自動判定で，正しい行がこれだけ来なければ，こちらから聞く
 TRY = 1.1  # 自動判定で，1つの速度にかける長さ．最後の読み取りの分を足して1.2秒まで
 AUTO_LIMIT = 11  # 自動判定の全体．やめるときのLEAVEを足して12秒まで
@@ -199,7 +200,8 @@ class _Session:
         self._link = link
         self._name = name
         self._baud = baud  # 整数か'auto'．判定が終わったら整数
-        self._trying = BAUDS[0] if baud == 'auto' else baud
+        self._bauds = link.bauds()  # 自動判定の間は，はじめに写したものを使う
+        self._trying = self._bauds[0] if baud == 'auto' else baud
         self._ident = ''
         self._twins = set()  # つないでいる間に見えていた，同じidの別のポート
 
@@ -304,7 +306,7 @@ class _Session:
     def _judge(self, port):
         """合う速度を探す．なければNone．切れたら例外が出る．"""
         port.write_timeout = TRY - ASK  # 送れないポートでも，1つの速度にかける長さを超えない
-        for baud in BAUDS:
+        for baud in self._bauds:
             self._trying = baud
             if port.baudrate != baud:
                 try:
@@ -384,7 +386,7 @@ class _Session:
                 pass  # 抜けたあとは，閉じるのも失敗することがある
 
     def _again(self):
-        """1秒ごとに開き直す．やめる合図が来たらNone．"""
+        """間を置いて開き直す（初期値は1秒）．やめる合図が来たらNone．"""
         if self._stop.is_set():
             return None
         known = None  # 隣の基板．まだ分からなければNone
@@ -394,7 +396,7 @@ class _Session:
                 if not isinstance(ports, _Unlisted):
                     # つないだあとに挿した隣かもしれないので，途切れたときに見えているものも入れる．追うのは，あとから現れたものだけ
                     known = self._twins | self._same(ports)
-            if self._stop.wait(RETRY):
+            if not self._rest():
                 return None
             name = self._name if known is None else self._find(known)
             if name is None:
@@ -405,6 +407,18 @@ class _Session:
                 continue
             self._name = name
             return port
+
+    def _rest(self):
+        """次に開き直すまで待つ．やめる合図が来たら偽．再接続が切の間は，戻らない．待つ間に変わった値にも従う．"""
+        waited = 0
+        while True:
+            on, gap = self._link.retries(), self._link.retry_gap()
+            if on and waited >= gap:
+                return True
+            step = min(gap - waited, LOOK) if on else LOOK
+            if self._stop.wait(step):
+                return False
+            waited = waited + step if on else 0
 
     def _same(self, ports):
         """同じidの，別の名前のポート．"""
@@ -430,9 +444,9 @@ class _Session:
                 _, t, line = self._queue.popleft()
                 lines.append(line)
                 times.append(t)
-            state, error = self._state, self._error
+            state, error = self._state, self._reason()
             if conn is not self._conn:  # 開き直す前の行が残っていた
-                state, error = 'lost', self._lost(conn[1])
+                state, error = 'lost', self._lost(conn[1]) + ('．再接続待ち' if self._link.retries() else '')
             number, port, baud = conn or (opens, self._name, self._trying)
             self._told = now
             return {
@@ -441,12 +455,20 @@ class _Session:
             }
 
     def _lost(self, name):
-        return f'{name}が切れました．再接続待ち'
+        return f'{name}が切れました'
+
+    def _reason(self):
+        """今の状態の理由．_lockの中で呼ぶ．再接続を切ってあれば，待っていると書かない．"""
+        return self._error + ('．再接続待ち' if self._state == 'lost' and self._link.retries() else '')
+
+    def status(self):
+        rec = self._rec
+        return {'state': self._state, 'port': self._name, 'path': rec['path'] if rec['on'] else ''}
 
     def _refusal(self):
         """送れない，記録できないときの理由．openなら''．"""
         with self._lock:
-            return '' if self._state == 'open' and not self._stop.is_set() else self._error or NOT_OPEN
+            return '' if self._state == 'open' and not self._stop.is_set() else self._reason() or NOT_OPEN
 
     def write(self, data):
         with self._tx:
@@ -539,6 +561,36 @@ class Link:
         self._session = None
         self._lock = threading.Lock()  # 上の2つ
         self._turn = threading.Lock()  # 前のポートを閉じ終わるまで，次を開かない
+        self._values = {}  # 環境設定の，初期値と違う値 {番号: 値}
+
+    def configure(self, values):
+        """環境設定の値の全部．入っていないものは初期値．今の接続にも，次に使うときから効く．
+
+        値の検査は画面（web/prefs.js）がする．ここは，おかしな値を初期値とみなすだけ．
+        """
+        self._values = dict(values)
+
+    def bauds(self):
+        """自動判定で試す速度の並び．"""
+        given, good = self._values.get('link.bauds'), []
+        for baud in given if isinstance(given, (list, tuple)) else ():
+            if type(baud) is int and baud in BAUDS and baud not in good:
+                good.append(baud)
+        return tuple(good) or BAUDS
+
+    def retries(self):
+        """切れたら，自分で開き直すか．"""
+        return self._values.get('link.retry') is not False
+
+    def retry_gap(self):
+        """開き直す間隔[秒]．"""
+        gap = self._values.get('link.retryGap')
+        return gap if type(gap) in (int, float) and 0.5 <= gap <= 10 else RETRY
+
+    def status(self):
+        """今の状態 {state, port, path}．pathは記録中のファイルで，記録していなければ ''．行を取り出さず，待たないので，窓を閉じるときに使える．"""
+        session = self._session
+        return session.status() if session else {'state': 'closed', 'port': None, 'path': ''}
 
     def ports(self):
         """[{device, name, id}]．idは 'VID:PID:シリアル番号'（なければ ''）．開き直すときも，ここから探す．"""

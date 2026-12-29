@@ -203,6 +203,32 @@ class LoadTest(StoreCase):
         self.assertEqual(Store(self.folder).load(), {'error': '前回の設定を読めません．壊れたファイル'})
 
 
+class PeekTest(StoreCase):
+    def test_peek(self):
+        """窓を作る前に見るだけ．壊れたファイルを移さず，そのあとの load() と save() を変えない．"""
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            file = folder / 'settings.json'
+            self.assertEqual((Store(folder).peek(), list(folder.iterdir())), ({}, []))
+            file.write_text('{"a": 1, "b": 1e999}', encoding='utf-8')
+            self.assertEqual(Store(folder).peek(), {'a': 1, 'b': None})
+            for text in ('{"a": 1', '[]', '', '\0' * 100):
+                file.write_text(text, encoding='utf-8')
+                kept = Store(folder)
+                self.assertEqual(kept.peek(), {}, text)
+                self.assertEqual(file.read_text(encoding='utf-8'), text)
+            self.assertRegex(kept.load()['error'], '壊れたファイル')
+            self.assertTrue((folder / 'settings.broken.json').exists())
+
+    def test_peek_refused(self):
+        """読めなくても，例外を出さず，save() を止めない．"""
+        with tempfile.TemporaryDirectory() as name, mock.patch.object(store, 'PAUSE', 0):
+            kept = Store(name)
+            with mock.patch.object(Path, 'read_bytes', side_effect=PermissionError(13, '')):
+                self.assertEqual(kept.peek(), {})
+            self.assertEqual(kept.save({'a': 1}), OK)
+
+
 class SaveTest(StoreCase):
     def refused(self, result, word):
         self.assertIs(result['ok'], False)
