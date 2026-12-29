@@ -470,10 +470,10 @@ class Ending:
             self._end = time.monotonic() + self.WAIT
             self._thread = threading.Thread(target=self._close, name='ending', daemon=True)
             self._thread.start()
-            self._guard = threading.Timer(self.GIVE_UP, os._exit, (0,))
+            self._guard = threading.Timer(self.GIVE_UP, os._exit, (1,))  # 1：ふつうに終われなかった印
             self._guard.daemon = True
             self._guard.start()
-            # 終了コードは1になる．exeには標準エラーがないので，捨てる先を渡す
+            # これも，終了コードは1になる．exeには標準エラーがないので，捨てる先を渡す
             faulthandler.dump_traceback_later(self.LOCKED, exit=True, file=os.open(os.devnull, os.O_WRONLY))
 
     def _close(self):

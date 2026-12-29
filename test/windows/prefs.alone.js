@@ -25,6 +25,7 @@ suite(() => {
   scene('Ctrl+,で開き，Escで閉じる．変えた値はすぐ効き，閉じて起動し直しても残る．戻せば消える．基板へは何も送らない', async (exe) => {
     const board = await exe.board({ first: exe.BASIC }), look = () => exe.page.evaluate(() => [document.documentElement.dataset.theme || '標準', PREFS.get('fmt.length')]);
     await exe.connect(board);
+    await exe.until('版の答え', () => exe.page.evaluate(() => !!APP.rx.ver), true); // つなぐと，ツールが版を1回聞く．それが届いてから数える
     const before = (await board.commands()).length;
     await key(exe, 'Ctrl+,', 'Control+Comma');
     await exe.until('Ctrl+,で開く', shown(exe), true);

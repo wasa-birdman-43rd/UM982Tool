@@ -91,7 +91,6 @@ const FOLDER = 'artifacts/windows', FILE = path.basename(process.argv[1] || 'exe
 const ATTACH = 60000, LEAVE = 15000; // 画面につながるまでと，閉じ終わるまでに待つ長さ[ms]
 const SILENT = 'exeが書かない';
 const SLOW = 5000; // 閉じるのにこれより長くかかったら，そのとき全部のスレッドがどこにいたかを残す[ms]．ふだんは3〜4秒
-const GUARD = 10000; // app/main.py の見張り（Ending.GIVE_UP）が，固まったexeを終わらせるまでの長さ[ms]
 const within = (place, folder) => { const r = path.relative(fs.realpathSync.native(folder), fs.realpathSync.native(place)); return !r.startsWith('..') && !path.isAbsolute(r); };
 const later = (ms) => new Promise((done) => setTimeout(done, ms, null).unref()); // 競争の片方に使う．待っている間に用が済んだら，プロセスを引き止めない
 /* 失敗の文に足すものを読む．読めないとき，5秒で返らないとき（画面が固まった）は，そう書く */
@@ -290,7 +289,7 @@ class Exe extends Ui {
     if (WINDOWS) answer = await this.win('close'); else await Promise.race([this.page.evaluate(() => { APP.api.quit(); }).catch(() => {}), later(5000)]); // 返事の前に窓が閉じることも，返事がないこともある．終わったかは，下で見る
     this.before = { '×の前の返事ms': answer, スレッドの場所を頼めた: armed, ...this.before };
     const over = await this.ended(), ms = Date.now() - began;
-    if (over !== '終了コード 0' || ms >= GUARD) throw new Error(`閉じたが，ふつうに終わっていない．exeの中の見張りが止めた見込み　${ms} ms　${over}\nスレッドの場所（${SLOW / 1000}秒たったとき）：\n  ${this.where()}`);
+    if (over !== '終了コード 0') throw new Error(`閉じたが，ふつうに終わっていない．exeの中の見張りが止めたか，途中で落ちた　${ms} ms　${over}\nスレッドの場所（${SLOW / 1000}秒たったとき）：\n  ${this.where()}`);
     if (ms >= SLOW + 500) this.note('閉じるのが遅い', `${ms} ms　${SLOW / 1000}秒たったときのスレッドの場所：${this.where()}`);
     if (answer === null || answer > 100) this.note('閉じる前に，窓が返事をするまでのms', `${answer ?? '500を超えた'}（閉じ終わるまで ${ms}）`); // 長く固まっていても，15秒で閉じれば合格になるため，長さも残す
     return ms;

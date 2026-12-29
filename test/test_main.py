@@ -1066,7 +1066,7 @@ class ProcessTest(unittest.TestCase):
     def test_window_never_returns(self):
         """WebView2の後始末が戻らないとき．それでも必ず終わる．"""
         process = self.start('never')
-        self.assertTrue(0.5 < self.ended(process) < 2)
+        self.assertTrue(0.5 < self.ended(process, 1) < 2)  # 見張りが終わらせた印
 
     def test_python_never_runs_again(self):
         """後始末の中の部品が，Pythonを止めたまま戻らないとき．スレッドの見張りは動けないが，それでも終わる．"""
