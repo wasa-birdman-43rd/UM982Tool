@@ -34,6 +34,7 @@
      APP.deg(値, 小数の桁)  方位．丸めて360になるときは0
      APP.limit(項目, 範囲)  入れた値が範囲外だと知らせる．範囲が空なら，その知らせを消す
      APP.recEnd        最後の記録の終わり．{time:'時:分:秒' PCの時刻, byHand 利用者が止めたか}．記録中と，まだ記録していないときは null
+     APP.unsay(頭)     その字で始まる知らせが出ていれば，消す
      APP.clock(t)      補正データの時計の t を，PCの時計の時刻（UTC）の文字にする
      APP.rich(文)      バッククォートの中を等幅にした要素の並び
      APP.folds(文)     「最後に|届いた時刻」のように，折り返してよいところに | を入れた文を，要素の並びにする
@@ -73,7 +74,7 @@ const LEAST = { ...WIDE, level: 240, series: 240, console: 240, rtcm: 240, field
 const GROW = { diag: 0, nav: 0, console: 0, level: 0.25 }; // 余りを受け取る割合
 const GAP = 4, PAD = 4, HARD = 44, NARROW = 120; // HARDとNARROWは，仕切り線で縮められる限度．高さと幅
 
-const events = {}, panes = new Map(), settings = { version: 1, port: null, baud: 'auto', base: null, hints: true, layout: 'std', layouts: {}, corr: {} };
+const events = {}, panes = new Map(), settings = { version: 1, port: null, baud: 'auto', base: null, hints: true, layout: 'std', layouts: {}, corr: {}, prefs: {} };
 const APP = {
   rx: null, t: 0, mon: null, tc: 0, src: null, api: null, poller: null,
   link: { kind: null, name: '', state: 'closed', opens: 0, port: null, baud: null, since: null, error: '', dropped: 0, ended: false },
@@ -81,7 +82,7 @@ const APP = {
   corrAt: CLOSED, view: null, diag: [], pick: 'UNIHEADINGA', manualAt: '', corrConfig: null, unsent: () => 0,
 };
 const DAY = 86400e3;
-APP.clock = (t) => UNITS.hms((((Date.now() - (APP.tc - t)) % DAY) + DAY) % DAY);
+APP.clock = (t) => UNITS.time((((Date.now() - (APP.tc - t)) % DAY) + DAY) % DAY);
 APP.num = (v, digits) => (v == null ? '—' : UNITS.plain(v.toFixed(digits)));
 APP.deg = (v, digits) => (v == null ? '—' : UNITS.plain(UNITS.turn(v, digits)));
 const $ = (id) => document.getElementById(id);
@@ -159,8 +160,28 @@ function load(saved) {
   if (s.layouts && typeof s.layouts === 'object') for (const id of Object.keys(LAYOUTS)) if (sound(s.layouts[id])) settings.layouts[id] = s.layouts[id];
   if (s.corr && typeof s.corr === 'object') settings.corr = { ...settings.corr, ...s.corr };
   APP.base = settings.base;
+  const { bad, unknown } = PREFS.load(s.prefs);
+  settings.prefs = PREFS.saved();
+  HELP.fill();
   told = copy();
+  const lost = [bad.length && `使えない値 ${bad.length}　${APP.prefs.some(bad)}`, unknown && `新しい版の項目 ${unknown}`].filter(Boolean);
+  if (lost.length) APP.say(`環境設定　${lost.join('　')}`);
   if (typeof s.error === 'string' && s.error) APP.say(s.error); // 前の設定を読めなかった
+}
+/* 環境設定が変わったときの流れは，ここだけ．保存，Pythonへ，ヘルプの文，枠への知らせ，描き直しの順．基板へは何も送らない */
+PREFS.on((ids) => {
+  settings.prefs = PREFS.saved();
+  APP.save();
+  if (ids.some((id) => PREFS.item(id).py)) tellPython();
+  HELP.fill();
+  emit('prefs', ids);
+  APP.redraw();
+});
+let telling = Promise.resolve();
+/* 前の返事を待ってから，今の値の全部を渡す */
+function tellPython() {
+  telling = telling.then(async () => { if (!APP.api) return; const r = await call('prefs', PREFS.forPython()); if (!r.ok) APP.say(`環境設定　${r.error}`); });
+  return telling;
 }
 /* 保存してあった配置が使える形か */
 function sound(v) {
@@ -204,7 +225,7 @@ APP.openFile = async (kind) => {
 };
 const isFake = (from) => /^偽データ$|擬似UM982$/.test(from); // fakeText() と APP.sourceName() の形
 APP.saveCsv = (kind, text, ...from) => APP.saveFile(`um982_${kind}${stamp()}${(from.length ? from : [fakeText()]).some(isFake) ? '_sim' : ''}.csv`, text); // 偽の値は，名前でも分かるように
-const stamp = () => { const d = new Date(), p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`; };
+const stamp = APP.stamp = () => { const d = new Date(), p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`; };
 
 /* ---- 受信元 ---- */
 let session = 0; // 利用者がつなぐか切るたびに増える
@@ -523,6 +544,7 @@ const ACTS = {
     const lack = UM.SETTINGS.filter((s) => s.type !== 'read').length - Object.keys(UM.importConfig(text).values).length; // 基板から読めていない項目は，ファイルに入らない
     if (r.ok) APP.say(`保存　${r.path}${lack ? `　—の項目 ${lack}` : ''}`);
   } },
+  prefs: { label: '環境設定', key: 'Ctrl+,', run: (id) => APP.prefs.open(id) },
   quit: { label: '終了', can: () => !!APP.api, run: async () => { await APP.save(); call('quit'); } },
 
   layout: { check: (id) => settings.layout === id, run: (id) => { if (LAYOUTS[id]) { settings.layout = id; useLayout(); APP.save(); } } },
@@ -596,7 +618,7 @@ const item = (name, arg, text, help) => {
   return { label: text || label(a), key: a.key, help: help || `menu.${name}`, off: !APP.can(name, arg), check: a.check && a.check(arg), run: () => APP.act(name, arg) };
 };
 const MENUS = [
-  ['ファイル', 'F', 'file', () => [item('logOpen'), item('record'), item('csv'), null, item('configOpen'), item('configSave'), null, item('quit')]],
+  ['ファイル', 'F', 'file', () => [item('logOpen'), item('record'), item('csv'), null, item('configOpen'), item('configSave'), null, item('prefs'), null, item('quit')]],
   ['表示', 'V', 'view', () => [...Object.keys(LAYOUTS).map((id, i) => ({ ...item('layout', id, LAYOUTS[id].name, 'menu.layout'), key: `Ctrl+${i + 1}` })), null, item('layoutReset'), item('maximize')]],
   ['受信機', 'R', 'device', () => [item('connect'), null, item('basic'), item('read'), item('store'), item('reset'), item('factory'),
     ...(APP.link.kind === 'demo' ? [null, ...Object.entries(SCENES).map(([k, s]) => item('scene', k, `デモ：${s}`))] : [])]],
@@ -955,7 +977,7 @@ const cells = {};
 let said = '', saidAt = 0, saidLink = false;
 APP.say = (text, link = false) => { said = String(text || ''); saidAt = performance.now(); saidLink = link; }; // linkは，つながったら消す知らせ
 APP.limit = (name, range) => { const head = `${name}　範囲外`; if (range) APP.say(`${head}　${range}`); else unsay(head); };
-const unsay = (head) => { if (said.startsWith(head)) APP.say(''); }; // もう違う知らせを，6秒を待たずに消す
+const unsay = APP.unsay = (head) => { if (said.startsWith(head)) APP.say(''); }; // もう違う知らせを，6秒を待たずに消す
 function buildStatus() {
   for (const id of ['port', 'model', 'lines', 'last', 'diag', 'paused', 'rec', 'say', 'fake']) $('sb').append(cells[id] = el('span', { id: id === 'fake' ? 'fake' : `s-${id}`, 'data-help': `status.${id}` }));
 }
@@ -1129,17 +1151,18 @@ function onKey(e) {
   if (e.isComposing) return;
   if (pop && popKey(e)) return stop();
   if (barKey(e)) return stop();
+  if (APP.prefs.key(e)) return stop(); // キー入力待ち
   if (e.key === 'Alt') return e.preventDefault();
   if (KEYS[e.key] && !e.ctrlKey && !e.altKey && !e.shiftKey) { stop(); if (!e.repeat) { const at = helpAt(); closePop(); unhint(); KEYS[e.key](at); } return; } // 選んでいる項目は，一覧を閉じる前に見る
   if (e.altKey && !e.ctrlKey) { const i = MENUS.findIndex(([, k]) => e.code === `Key${k}`); if (i >= 0) { stop(); openMenu(i); } return; }
   if (e.ctrlKey && !e.altKey && !e.shiftKey) {
     const id = Object.keys(LAYOUTS)[+(/^(?:Digit|Numpad)([1-4])$/.exec(e.code) || [])[1] - 1];
-    if (id) { stop(); closePop(); APP.act('layout', id); } else if (e.code === 'KeyL') { stop(); closePop(); APP.act('console'); }
+    if (id) { stop(); closePop(); APP.act('layout', id); } else if (e.code === 'KeyL') { stop(); closePop(); APP.act('console'); } else if (e.code === 'Comma') { stop(); closePop(); APP.act('prefs'); }
     return;
   }
-  if (e.key === 'Escape') { if (tip.node && tip.node.isConnected) unhint(); else if (maxed === 'manual') closeManual(); return; }
-  // Spaceは，文字の入力中のほかは，いつも一時停止（docs/UI.md）．ボタンはEnterで押す
-  if (e.key === ' ' && !typing(e.target)) { stop(); if (!e.repeat) press('pause'); }
+  if (e.key === 'Escape') { if (tip.node && tip.node.isConnected) unhint(); else if (APP.prefs.close()) stop(); else if (maxed === 'manual') closeManual(); return; }
+  // Spaceは，文字の入力中と，環境設定の窓の中のほかは，いつも一時停止（docs/UI.md）．ボタンはEnterで押す
+  if (e.key === ' ' && !typing(e.target) && !APP.prefs.has(e.target)) { stop(); if (!e.repeat) press('pause'); }
 }
 let altOnly = false;
 function onKeyUp(e) {
@@ -1216,6 +1239,7 @@ APP.boot = async ({ source, api } = {}) => {
     load(await call('load'));
     loaded = true;
     emit('load');
+    if (Object.keys(PREFS.forPython()).length) await tellPython(); // 全部が初期値なら呼ばない．受信を始める前に済ませる
     const list = await call('ports');
     ports = Array.isArray(list) ? list : [];
     port = findPort(settings.port);

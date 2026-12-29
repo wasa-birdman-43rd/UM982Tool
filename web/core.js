@@ -3,7 +3,7 @@
 (function (root) {
 'use strict';
 
-const UNITS = typeof module !== 'undefined' ? require('./units.js') : root.UNITS;
+const node = typeof module !== 'undefined', PREFS = node ? require('./prefs.js') : root.PREFS, UNITS = node ? require('./units.js') : root.UNITS;
 const STALE = 3000; // ms．これ以上更新がない値は古い
 const SAT_STALE = 4000; // ms．衛星だけ
 const MAXLINE = 16384; // 文字．これを超える行は読まない（観測値の行は数千文字になる）
@@ -622,7 +622,9 @@ function csv(rows) {
 }
 
 /* ---- 診断．しきい値は仮（docs/SPEC.md） ---- */
-const TH = { cn: 35, sat: 10, hs: 1.0, len: 0.03, bad: 0.02, age: 15 };
+/* 単位は，比べる値と同じ（m，割合）．環境設定で変わるので，写しておかずに，使うときに読む */
+const TH = { cn: 35, sat: 10,
+  get hs() { return PREFS.get('diag.sigma'); }, get len() { return Math.round(PREFS.get('diag.len') * 100) / 1e4; }, get bad() { return PREFS.get('diag.bad') / 100; }, get age() { return PREFS.get('diag.age'); } };
 const TITLES = { link: '通信', main: '主アンテナ', fix: '測位', sub: '副アンテナ', heading: '方位', corr: '補正データ' };
 
 /* 基線長の差[m]．受信機の計算値 − ツールバーの値．0.1 mmに丸めてから比べる（小数の誤差で境目がずれるため） */

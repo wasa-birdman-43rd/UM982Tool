@@ -45,7 +45,7 @@ test('画面の「使い方」と，章と項目の文，並び，名前が同�
       menus: [...document.querySelectorAll('#menu > *')].map((n) => n.textContent),
     }));
     const chapters = list.filter((s) => !s.rows.length), panes = list.filter((s) => s.rows.length);
-    A.deepEqual([chapters.length, panes.length, panes.reduce((n, s) => n + s.rows.length - 1, 0)], [13, 19, Object.values(HELP).filter((h) => !h.text).length]); // 13章．枠は，ツールバー，メニュー，ステータスバーと16枠
+    A.deepEqual([chapters.length, panes.length, panes.reduce((n, s) => n + s.rows.length - 1, 0)], [13, 20, Object.values(HELP).filter((h) => !h.text).length]); // 13章．枠は，ツールバー，メニュー，ステータスバーと16枠と，環境設定
     A.deepEqual(ALL.slice(2, ITEMS).map(({ title, text }) => ({ title, text })), chapters.map(({ title, text }) => ({ title, text })));
     /* 画面の列（目安，変えると，元）の，空でないものだけが，その名前を付けて，順に並ぶ */
     const want = panes.map(({ title, rows: [names, ...rows] }) => ({ title, rows: rows.map((r) => [r[0], r[1], ...[2, 3, 4].filter((i) => r[i]).map((i) => `${names[i]}：${r[i]}`)]) }));
@@ -113,7 +113,7 @@ test('GitHubで崩れない形', () => {
 test('道具：1文字の違いに気づく，作り直せば合う，記号は字のまま出る', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'manual-')), at = (name) => path.join(dir, name), run = (...args) => spawnSync(process.execPath, [at('tools/manual.js'), ...args], { encoding: 'utf8' });
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  for (const name of ['tools/manual.js', 'web/help.js', 'web/index.html', 'web/panes', 'docs/MANUAL.md']) fs.cpSync(path.join(ROOT, name), at(name), { recursive: true });
+  for (const name of ['tools/manual.js', 'web/help.js', 'web/prefs.js', 'web/units.js', 'web/index.html', 'web/panes', 'docs/MANUAL.md']) fs.cpSync(path.join(ROOT, name), at(name), { recursive: true });
   const swap = (name, a, b) => { const s = fs.readFileSync(at(name), 'utf8'); A.equal(s.split(a).length, 2, a); fs.writeFileSync(at(name), s.replace(a, () => b)); };
   const check = (code, re) => { const r = run('--check'); A.deepEqual([r.status, r.stderr], [code, '']); A.match(r.stdout, re); };
   check(0, /一致/);

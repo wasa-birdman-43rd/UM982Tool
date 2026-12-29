@@ -85,7 +85,7 @@ test('画面を動かして番号を集める：付ける範囲の全部に番�
   A.deepEqual(await count('#tb > span'), ['tool.layout', 'tool.base', 'tool.base'], '字は，隣の欄と同じ番号'); // 「配置」「基線長」「cm」
   own(await count('#sb > span'), 9, 'ステータスバー');
   own(await count('#menu > *'), 7, 'メニューの見出し');
-  const rows = { file: 6, view: 6, device: 6, corr: 3, analysis: 3, window: 15, help: 3 };
+  const rows = { file: 7, view: 6, device: 6, corr: 3, analysis: 3, window: 15, help: 3 };
   for (const [i, [id, n]] of Object.entries(rows).entries()) { await p.locator('#menu span').nth(i).click(); all(await menu(), n, `メニュー ${id}`); }
   for (const id of LAYOUTS) { await ev((l) => APP.act('layout', l), id); await drawn(); await ev(() => grab()); }
   for (const id of PANES) {
@@ -110,6 +110,14 @@ test('画面を動かして番号を集める：付ける範囲の全部に番�
     await drawn();
     A.deepEqual(await count('.band'), half.map((x) => `series.${x}`));
   }
+  // 環境設定の窓．分類を全部開いて，部品と行の番号を集める
+  await p.keyboard.press('Control+Comma');
+  for (const n of await p.locator('#prefs nav button').all()) {
+    await n.click();
+    await ev(() => grab());
+    A.deepEqual(await ev(() => [...document.querySelectorAll('#prefs :is(th, td, button, input)')].filter((x) => !numOf(x)).map((x) => x.outerHTML.slice(0, 80))), []);
+  }
+  await p.keyboard.press('Escape');
   A.deepEqual(await count('#dial circle[fill="#0050b4"], #dial path[fill="#d04000"]').then((a) => a.sort()), ['heading.main', 'heading.sub']);
   A.deepEqual(await count('#diag tr:has(td)'), ['link', 'main', 'fix', 'sub', 'heading', 'corr'].map((x) => `diag.${x}`));
   own(await count('#config tr:has(td):not(.g)'), UM.SETTINGS.length, '設定の項目');
@@ -225,7 +233,7 @@ test('番号と文が，過不足なく合う', () => {
   const files = ['web/shell.js', ...fs.readdirSync(path.join(__dirname, '../web/panes')).map((f) => `web/panes/${f}`)], re = new RegExp(`['"\`]((?:tool|menu|status|${PANES.join('|')})\\.[a-zA-Z]\\w*)['"\`]`, 'g');
   const written = files.flatMap((f) => [...read(f).matchAll(re)].map((m) => m[1]));
   A.ok(new Set(written).size > 50 && written.includes('message.rtcmRow'), '読み取れていない');
-  A.deepEqual(written.filter((id) => !seen.has(id)), [], '集められていない番号');
+  A.deepEqual(written.filter((id) => !seen.has(id) && !seen.has(`prefs.${id}`)), [], '集められていない番号');
 });
 
 /* ---- 文の形 ---- */

@@ -12,6 +12,7 @@ from app.api import Api  # noqa: E402
 NAMES = {
     'ports', 'open', 'close', 'write', 'poll', 'record',
     'corr_open', 'corr_close', 'corr_list', 'load', 'save', 'save_file', 'open_file', 'info', 'quit',
+    'prefs', 'flash',
 }  # fmt: skip
 OK = {'ok': True, 'error': ''}
 
@@ -75,6 +76,7 @@ class FakeStore:
 class FakeWindow:
     path = ''
     closed = 0
+    flashed = 0
 
     def save(self, name):
         return self.path
@@ -84,6 +86,9 @@ class FakeWindow:
 
     def quit(self):
         self.closed += 1
+
+    def flash(self):
+        self.flashed += 1
 
 
 class Broken:
@@ -103,6 +108,17 @@ class ApiTest(unittest.TestCase):
 
     def test_info(self):
         self.assertEqual(self.api.info(), {'version': __version__})
+
+    def test_prefs(self):
+        self.assertEqual(self.api.prefs({'link.gap': 2}), OK)
+        self.assertEqual(self.api.prefs({}), OK)
+        for bad in (None, [], 'x', 3):
+            result = self.api.prefs(bad)
+            self.assertEqual((result['ok'], bool(result['error'])), (False, True))
+
+    def test_flash(self):
+        self.assertEqual(self.api.flash(), OK)
+        self.assertEqual(self.window.flashed, 1)
 
     def test_quit(self):
         self.assertEqual(self.api.quit(), OK)
@@ -144,7 +160,7 @@ class ApiTest(unittest.TestCase):
         api = Api(Broken(), Broken(), Broken(), Broken())
         for name, args in {
             'open': ('COM3', 115200), 'close': (), 'write': ('A',), 'poll': (), 'record': (True,), 'corr_open': ({},),
-            'corr_close': (), 'corr_list': ({},), 'save': ({},), 'save_file': ('a', ''), 'open_file': ('log',), 'quit': (),
+            'corr_close': (), 'corr_list': ({},), 'save': ({},), 'save_file': ('a', ''), 'open_file': ('log',), 'quit': (), 'flash': (),
         }.items():  # fmt: skip
             with self.subTest(name=name):
                 result = getattr(api, name)(*args)

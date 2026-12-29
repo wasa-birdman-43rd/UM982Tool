@@ -36,13 +36,14 @@ def _safe(**empty):
 
 
 class Api:
-    """windowは，窓の操作．save(name) と open(kind) はファイルの場所を返し（やめたら ''），quit() は窓を閉じる"""
+    """windowは，窓の操作．save(name) と open(kind) はファイルの場所を返し（やめたら ''），quit() は窓を閉じ，flash() はボタンを点滅させる"""
 
     def __init__(self, link, corr, store, window=None):
         self._link = link
         self._corr = corr
         self._store = store
         self._window = window
+        self._values = {}  # 環境設定の，初期値と違う値 {番号: 値}
 
     def info(self):
         return {'version': __version__}
@@ -110,6 +111,23 @@ class Api:
             return self._store.load()
         except Exception:
             return {}
+
+    @_safe()
+    def prefs(self, values):
+        """環境設定のうち，Pythonの側で使う項目の値．初期値と違うものの全部が，変わるたびに届く．入っていないものは初期値．
+
+        値の検査は画面（web/prefs.js）がする．ここと，渡した先は，おかしな値で落ちないことだけを受け持つ．
+        """
+        if not isinstance(values, dict):
+            return {'ok': False, 'error': '値の形が不正'}
+        self._values = dict(values)
+        return {'ok': True, 'error': ''}
+
+    @_safe()
+    def flash(self):
+        """タスクバーのボタンを点滅させる．窓を前に出すと止まる．"""
+        self._window.flash()
+        return {'ok': True, 'error': ''}
 
     @_safe()
     def save(self, settings, before=None):

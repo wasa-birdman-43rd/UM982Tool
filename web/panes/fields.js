@@ -11,7 +11,7 @@ const split = (s) => { if (/^\d+番目$/.test(s)) return ['—', '']; const m = 
 function rtcm(num) {
   const r = APP.mon.list(APP.tc).find((x) => String(x.num) === num), s = APP.mon.station, out = [];
   if (!r) return null;
-  out.push(['内容', r.title || '—', ''], ['回数', String(r.n), '回'], ['周期', r.rate ? APP.num(r.period, 1) : '—', 's'], ['最後に届いた時刻', APP.clock(r.last), ''], ['CRCエラー', String(r.bad), '回']);
+  out.push(['内容', r.title || '—', ''], ['回数', String(r.n), '回'], ['周期', r.rate ? APP.num(r.period, 1) : '—', 's'], ['最後に届いた時刻', APP.clock(r.last), UNITS.name('time')], ['CRCエラー', String(r.bad), '回']);
   if (s && /^100[56]$/.test(num)) out.push(['基準局ID', String(s.id), ''], ['緯度', APP.num(s.lat, 8), '°'], ['経度', APP.num(s.lon, 8), '°'], ['楕円体高', APP.num(s.h, 3), 'm'], ['X', APP.num(s.x, 4), 'm'], ['Y', APP.num(s.y, 4), 'm'], ['Z', APP.num(s.z, 4), 'm']);
   return { rows: out, age: (APP.tc - r.last) / 1000 };
 }

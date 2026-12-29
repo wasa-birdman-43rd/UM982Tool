@@ -3,6 +3,7 @@
 import ctypes
 import errno
 import json
+import math
 import os
 import re
 import sys
@@ -123,7 +124,7 @@ def _user(value):
     return '' if isinstance(value, str) and ':' in value else _clean(value)
 
 
-PARTS = ('layouts', 'corr')  # 中の欄ごとに比べるもの．ほか（portなど）は，ひとまとまり
+PARTS = ('layouts', 'corr', 'prefs')  # 中の欄ごとに比べるもの．ほか（portなど）は，ひとまとまり
 NONE = object()
 
 
@@ -139,6 +140,15 @@ def _add(before, now, file, top=True):
         if value is not NONE:
             result[key] = value
     return result
+
+
+def _finite(value):
+    """無限大とNaNを None に替えた写し．`1e999` や `NaN` と書いたファイルも，Pythonは読めてしまう．そのまま渡すと，画面のJSON.parseが例外になり，起動が止まる．"""
+    if isinstance(value, dict):
+        return {k: _finite(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_finite(v) for v in value]
+    return None if isinstance(value, float) and not math.isfinite(value) else value
 
 
 def _patient(work, errors=PermissionError):
@@ -187,7 +197,7 @@ class Store:
                 return {'error': f'前回の設定を読めません．{self._unread}．ツールの再起動'}
             settings = _parse(data)
             if settings is not None:
-                return settings
+                return _finite(settings)  # ファイルの字は，その欄を変えるまで，そのまま残る
             try:
                 _patient(lambda: os.replace(self._file, self._folder / 'settings.broken.json'))
             except OSError:

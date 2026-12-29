@@ -3,9 +3,8 @@
 'use strict';
 const { el, text } = APP;
 const fix = (v, n) => (v == null ? null : v.toFixed(n)), three = (a) => (a && a.some((v) => v != null) ? a.map((v) => v ?? '—').join(' / ') : null);
-const clock = (s) => (/^\d{6}/.test(s || '') ? s.replace(/^(..)(..)(.*)$/, '$1:$2:$3') : null);
 const ROWS = [ // 番号，項目，単位，元の値，表示
-  ['utc', 'UTC', '', 'gga', (g) => clock(g.utc)],
+  ['utc', 'UTC', '', 'gga', (g) => UNITS.shift(g.utc)],
   ['fix', '解', '', 'gga', (g) => UM.QUAL[g.q]],
   ['lat', '緯度', '°', 'gga', (g) => fix(g.lat, 8)],
   ['lon', '経度', '°', 'gga', (g) => fix(g.lon, 8)],

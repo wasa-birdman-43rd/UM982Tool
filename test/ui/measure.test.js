@@ -149,7 +149,7 @@ test('位置の散らばり：計算は毎秒1回まで．表，点のヒント�
   await p.locator('#tip').waitFor();
   const tip = await p.locator('#tip tr').evaluateAll((a) => a.map((r) => [...r.children].map((c) => c.textContent)));
   A.deepEqual(tip, [['東西', '1.000 m'], ['南北', '0.000 m'], ['解', 'RTK Float']]);
-  A.equal(await p.locator('#tip b').textContent(), await ev(() => UM.hms(APP.rx.utc(APP.rx.pos[1].t))));
+  A.equal(await p.locator('#tip b').textContent(), await ev(() => `${UM.hms(APP.rx.utc(APP.rx.pos[1].t))} UTC`));
 });
 test('位置の散らばり：目盛りの数字は，円とも点とも重ならない．1点だけなら50%と95%は—', async () => {
   const words = () => ev(async () => { // 散らばりの図に書いた文字の場所．{文字:[左,上,右,下]}

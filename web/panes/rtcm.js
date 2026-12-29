@@ -2,7 +2,7 @@
 (function () {
 'use strict';
 const { el, text } = APP;
-const COLS = [['num', '番号', 'r', 52], ['title', '内容', '', null], ['period', '周期 [s]', 'r', 64], ['last', '最後に|届いた時刻', 'r', 116], ['bad', 'CRC|エラー [回]', 'r', 96]]; // | は，狭い枠で見出しを折り返すところ
+const COLS = [['num', '番号', 'r', 52], ['title', '内容', '', null], ['period', '周期 [s]', 'r', 64], ['last', `最後に|届いた時刻 [${UNITS.name('time')}]`, 'r', 148], ['bad', 'CRC|エラー [回]', 'r', 96]]; // | は，狭い枠で見出しを折り返すところ
 const rows = new Map();
 let table, totals;
 

@@ -325,6 +325,23 @@ class DialogTest(MainCase):
         ])  # fmt: skip
 
 
+class FlashTest(MainCase):
+    def test_flash(self):
+        """タスクバーのボタンだけを，窓が前に出るまで．"""
+        ops, user32, seen = main.WindowOps(None), mock.Mock(), []
+        ops.window = mock.Mock()
+        ops.window.native.Handle.ToInt64.return_value = 0x1234
+        user32.FlashWindowEx.side_effect = lambda info: seen.append([getattr(info._obj, name) for name, _ in info._obj._fields_])
+        load = self.patch(ctypes, 'WinDLL', return_value=user32, create=True)
+        self.patch(sys, 'platform', 'linux')
+        ops.flash()
+        self.assertFalse(load.called)  # Windowsのほかでは何もしない
+        sys.platform = 'win32'
+        ops.flash()
+        size = 32 if ctypes.sizeof(ctypes.c_void_p) == 8 else 20  # 4，詰め4，8，4×3，詰め4
+        self.assertEqual(seen, [[size, 0x1234, 0x0E, 0, 0]])
+
+
 class BrowserTest(MainCase):
     """WebView2の起動引数．"""
 

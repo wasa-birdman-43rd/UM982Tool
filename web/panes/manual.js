@@ -2,7 +2,7 @@
 (function () {
 'use strict';
 const { el, rich } = APP;
-const FRONT = [['tool', 'ツールバー'], ['menu', 'メニュー'], ['status', 'ステータスバー']];
+const FRONT = [['tool', 'ツールバー'], ['menu', 'メニュー'], ['status', 'ステータスバー'], ['prefs', '環境設定']];
 let body, index, pages, count = -1, places = new Map(), shown = null;
 
 const chapter = (id) => HELP[id] && Array.isArray(HELP[id].text);
@@ -42,6 +42,7 @@ APP.pane({
     index = el('nav', { 'aria-label': '目次' });
     pages = el('div', { id: 'pages', tabindex: 0 });
     body.append(index, pages);
+    APP.on('prefs', () => { count = -1; if (!body.closest('.p').hidden) build(); }); // 文の中の値とキーが替わる
     APP.on('layout', () => {
       if (body.closest('.p').hidden) { shown = null; return; }
       if (count !== Object.keys(HELP).length) build();

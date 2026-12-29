@@ -65,7 +65,7 @@ APP.pane({
     APP.tip(canvas, (x, y) => {
       let best = null, d = 8;
       for (const m of marks) { const q = Math.hypot(m[0] - x, m[1] - y); if (q <= d) { d = q; best = m[2]; } }
-      return best && seen ? { title: UM.hms(seen.utc(best.t)), rows: [['東西', `${num(best.e, 3)} m`], ['南北', `${num(best.n, 3)} m`], ['解', UM.QUAL[best.q] || '—']] } : { help: 'scatter.plot' };
+      return best && seen ? { title: `${UNITS.time(seen.utc(best.t))} ${UNITS.name('time')}`, rows: [['東西', `${num(best.e, 3)} m`], ['南北', `${num(best.n, 3)} m`], ['解', UM.QUAL[best.q] || '—']] } : { help: 'scatter.plot' };
     });
     APP.on('reset', () => { at = -Infinity; });
   },

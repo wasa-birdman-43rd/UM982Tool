@@ -13,8 +13,8 @@
 | こと | 決まり |
 |---|---|
 | 画面のJS | 通常の`<script>`．1ファイルが大域の名前を1つ出し，Nodeでは`module.exports`で同じものを出す |
-| 名前 | `core.js`→`UM`，`rtcm.js`→`RTCM`，`stats.js`→`STATS`，`help.js`→`HELP`，`plot.js`→`PLOT`，`source.js`→`SRC`，`shell.js`→`APP` |
-| 読む順 | core，rtcm，stats，help，plot，source，shell，`panes/*.js`，最後に`APP.boot()` |
+| 名前 | `prefs.js`→`PREFS`，`units.js`→`UNITS`，`core.js`→`UM`，`rtcm.js`→`RTCM`，`stats.js`→`STATS`，`help.js`→`HELP`，`plot.js`→`PLOT`，`source.js`→`SRC`，`shell.js`→`APP`．`prefwin.js`は`APP.prefs`を足す |
+| 読む順 | prefs，units，core，rtcm，stats，help，plot，source，shell，prefwin，`panes/*.js`，最後に`APP.boot()` |
 | 時刻`t` | 受信元の時計のms（数値）．単調に進む．壁時計ではない．画面に時刻を出すときは`rx.utc(t)`で直す |
 | 古い | 値は，最後の更新から3000 ms**以上**（`UM.STALE`）．衛星は4000 ms以上．画面では`—` |
 | 止まった | メッセージとRTCMの周期の表示．最後に届いてから，3000 msと「平均の周期の2.5倍」の**長い方**以上．10秒おきの1005が，値と`—`を繰り返さないため．止まったあとの周期は，数え直す |
@@ -26,7 +26,7 @@
 
 ## 2. core.js（`UM`）　担当A
 
-### `new UM.Rx({maxRows})`
+### `new UM.Rx({maxRows, maxRaw, maxPos})`
 
 `feed(line, t)`は届いた行ごとに呼ぶ．ふつうは1秒に200行まで．×10の再生と，最小化から戻ったときは，まとめて2万行まで来る．描画の側は毎秒10回，読むだけ．返された配列やオブジェクトを書き換えない．
 
@@ -53,9 +53,9 @@
 | `msgs` | `{名前:{kind,n,t,f,last}}`．`kind`は`'nmea'`か`'uni'`．`f`は最後の中身，`t`は届いた時刻の配列（12個か2秒ぶんの多い方．60個まで），`last`は最後に届いた時刻．命令への返事は入れない．プロトタイプのないオブジェクトなので，`Object.keys`で数える |
 | `rate(name, t)` | 周期[Hz]．止まっていれば0（第1節の「止まった」）．GSVは何行に分かれても，信号IDごとの組があっても，1周期を1回と数える |
 | `utc(t)` | 受信元の時刻`t`を，その日のUTCのms（0以上86400000未満）に直す．時刻の決まった行がまだなければ`null`．`series`，`pos`の`t`にも使える |
-| `raw` | `[{seq,kind,text,t}]`．`kind`は`''`受信，`'rs'`返事，`'er'`読めない，`'tx'`送信．2000件まで．1件は先頭の16384文字まで．`seq`は増え続け，`reset()`でも戻らない |
+| `raw` | `[{seq,kind,text,t}]`．`kind`は`''`受信，`'rs'`返事，`'er'`読めない，`'tx'`送信．2000件まで．1件は先頭の16384文字まで．`seq`は増え続け，`reset()`でも戻らない．件数は`maxRaw` |
 | `series(key)` | `[[t, 値か null],…]`．600秒ぶん．`null`は線を切る印で，3000 ms以上あいたときも入る |
-| `pos` | `[{t,lat,lon,alt,q}]`．測位できたときだけ．3600点まで |
+| `pos` | `[{t,lat,lon,alt,q}]`．測位できたときだけ．3600点まで（`maxPos`） |
 | `rows` | CSV用．同じUTCの値を1行にまとめる．ただし，900 ms以上離れて届いた行は，同じ時刻でも別の行（うるう秒の1秒は，次の日の0秒と同じ時刻になる）．並びは届いた順．列は`UM.COLUMNS`．`maxRows`（既定72000）を超えたら古い方から捨てる |
 | `cfg` | `{項目:{value,t,raw}}`．**基板から読めたものだけ．** 項目は`UM.SETTINGS`の`key` |
 | `port` | つないでいる基板側のポート（`'COM1'`）．分からなければ`null` |
@@ -255,6 +255,7 @@
 | `corr` | `'state'`，`'list'`，`'setup'`，`'lack'` | 補正データの状態が変わった，一覧を取る，設定の欄へ移る，足りない欄へ移る |
 | `config` | `{values,ignored}` | 設定ファイルを読んだ．中身は`UM.importConfig`の結果 |
 | `load` | | 保存した設定を読み終えた |
+| `prefs` | 番号の配列 | 環境設定の値が変わった（第14節）．名前と単位の字，大きさや色の控えを持つ枠は，ここで捨てる．このあと1回描き直す |
 
 枠を作るときに使う補助
 
@@ -262,11 +263,14 @@
 |---|---|
 | `APP.el(tag, 属性, …中身)`，`APP.svg(…)` | 要素を作る |
 | `APP.num(値, 桁)`，`APP.deg(値, 桁)` | 小数の文字．`null`なら`—`．`deg`は方位で，丸めて360になるなら0にする |
-| `APP.clock(t)` | `APP.tc`の時計の`t`を，PCの時計の時刻（UTC）の文字にする |
+| `APP.clock(t)` | `APP.tc`の時計の`t`を，PCの時計の時刻の文字にする．UTCか日本時間かは`UNITS.time`と同じ |
+| `APP.rect(要素)`，`APP.at(出来事)` | 要素の場所（なければ窓），カーソルの場所`{x,y}`．枠の中の長さ[px]．画面を拡大しても合うように，`getBoundingClientRect`，`innerWidth`，`clientX`を直接使わない |
+| `APP.stamp()` | ファイル名に使う日時`20261229_123456` |
 | `APP.rich(文)` | バッククォートの中を等幅にした要素の並び |
 | `APP.folds(文)` | 文の`\|`の所だけで折り返せる要素の並び（`\|`は出ない）．狭い枠の見出しに使う |
 | `APP.popup(項目, 場所)` | 選ぶ一覧．項目は`{label,key,help,check,off,run}`か`null`（区切り） |
 | `APP.limit(項目, 範囲)` | 入れた値が範囲外だと知らせる．範囲が空なら，その知らせを消す |
+| `APP.unsay(頭)` | その字で始まる知らせが出ていれば，消す |
 | `APP.titles()` | 枠の`[id, 題]`の並び |
 | `APP.call(名前, …引数)` | 第7節の関数を呼ぶ．例外も`{ok:false,error}`にする |
 | `APP.order(題, 命令)` | `APP.run`で送り，結果をステータスバーに出す |
@@ -422,7 +426,7 @@
 
 公開するのは次の関数だけ．JSからは`Promise`で返る．例外は外へ出さず`{ok:false,error}`にする．
 
-`Api(link, corr, store, window)`．`window`は窓の操作：`save(name)`→ファイルの場所か`''`，`open(kind)`→ファイルの場所か`''`，`quit()`．試験では，どれも偽物を渡す．
+`Api(link, corr, store, window)`．`window`は窓の操作：`save(name)`→ファイルの場所か`''`，`open(kind)`→ファイルの場所か`''`，`quit()`，`flash()`．試験では，どれも偽物を渡す．
 
 | 関数 | 返すもの |
 |---|---|
@@ -435,12 +439,14 @@
 | `record(on)` | `{ok,path,bytes,error}` |
 | `corr_open(config)`，`corr_close()`，`corr_list(config)` | `{ok,error}`，`{ok,error}`，`{ok,error,list}` |
 | `load()`，`save(settings, before)` | 設定（なければ`{}`，読めなければ`{error}`．第10節），`{ok,error}` |
+| `prefs(values)` | `{ok,error}`．環境設定のうち，Pythonで使う項目（`py`）の，初期値と違う値の全部`{番号:値}`．変わるたびに呼ぶ．**入っていない番号は初期値に戻す．** 全部が初期値なら，起動のときは呼ばない．起動では，返事を待ってから`poll()`を始める．受けた値は`Api._values`．検査は画面の側でするが，渡した先は，おかしな値でも落ちないこと |
+| `flash()` | `{ok,error}`．タスクバーのボタンを，窓が前に出るまで点滅させる．Windowsのほかでは何もしない |
 | `save_file(name, text)` | `{ok,path,text,error}`．保存先を選ぶ窓を出し，UTF-8で書く．やめたら`ok:false`，`error:''` |
 | `open_file(kind)` | 同じ．`kind`は`log`（latin-1で読む），`config`（UTF-8），`rtcm`（読まずに`path`だけ返す）．`log`と`config`は100 MBまで．文字でないデータが多く，画面へ渡す文が5億文字を超えるものも断る（WebView2が受け取れないため） |
 
 **pywebviewは，呼び出しごとに別のスレッドで動かす．** 続けて呼んだものが，呼んだ順に動くとは限らない．
 
-- JSは，同じ組（`open`と`close`，`corr_open`と`corr_close`，`save`，`write`，`poll`）を，前の`Promise`が終わってから呼ぶ．例外は，判定中の`open`をやめる`close`だけ．
+- JSは，同じ組（`open`と`close`，`corr_open`と`corr_close`，`save`，`write`，`poll`，`prefs`）を，前の`Promise`が終わってから呼ぶ．例外は，判定中の`open`をやめる`close`だけ．
 - Python側の部品（`Link`，`Corr`，`Store`）は，どの関数を同時に呼ばれてもよいように，中で錠をかける．
 - 窓が閉じたら，`corr.close()`，`link.close()`のあと`os._exit`で終わる．返事を待つスレッドが残ると，プロセスとCOMポートが残るため．
 - 最小化で画面のタイマーが間引かれると，50 msごとに取れなくなる．WebView2の起動引数で止める．引数は，環境変数でなく，窓を作るときのAPIで渡す．線は，隠してから6分の`poll()`の間隔の99%が250 ms以下，最大が1000 ms未満（`test/windows/hidden.alone.js`）．測った値は[PROGRESS.md](PROGRESS.md)の段階4．
@@ -522,13 +528,15 @@ config = {kind:'ntrip', host, port, mount, user, password, gga}      ggaは送�
 
 ## 10. store.py（`Store`）　結合の担当
 
-`Store(folder)`の`load()`は設定の`dict`，`save(settings, before=None)`は`{ok,error}`．`before`は，その画面が前に読んだか書いた設定で，渡すと，そこから変わった欄だけを今のファイルに重ねる（2つ起動していて，もう片方が変えた設定を消さないため）．`layouts`と`corr`は中の欄ごと，ほかはひとまとまりで比べる．同じ欄は，あとの方が残る．今のファイルがないか壊れていれば，全部を書く．読めなければ，書かずに理由を返す．名前に`pass`か`pw`を含む欄は，どの深さでも保存しない．`host`の欄は，文字，数字，`.`，`-`，`_`だけ（前の`http://`と`ntrip://`は可）でなければ，空にして保存する．`user`の欄に`:`があれば，空にして保存する（`名前:パスワード@アドレス`や`名前:パスワード`と書く人がいるため．どちらも，つながらない形なので，失うものはない）．別の名前で書いてから置き換える．壊れたファイルは`settings.broken.json`に移し，`{error}`だけを返す．読めないとき（ほかのソフトが使用中など）も`{error}`だけを返し，次に`load()`で読めるまで，`save()`を断る（画面は空の設定で始まっていて，書くと，前の設定が全部消えるため）．`error`は，画面が起動のときに知らせる．
+`Store(folder)`の`load()`は設定の`dict`，`save(settings, before=None)`は`{ok,error}`．`before`は，その画面が前に読んだか書いた設定で，渡すと，そこから変わった欄だけを今のファイルに重ねる（2つ起動していて，もう片方が変えた設定を消さないため）．`layouts`，`corr`，`prefs`は中の欄ごと，ほかはひとまとまりで比べる．同じ欄は，あとの方が残る．今のファイルがないか壊れていれば，全部を書く．読めなければ，書かずに理由を返す．名前に`pass`か`pw`を含む欄は，どの深さでも保存しない．`host`の欄は，文字，数字，`.`，`-`，`_`だけ（前の`http://`と`ntrip://`は可）でなければ，空にして保存する．`user`の欄に`:`があれば，空にして保存する（`名前:パスワード@アドレス`や`名前:パスワード`と書く人がいるため．どちらも，つながらない形なので，失うものはない）．別の名前で書いてから置き換える．壊れたファイルは`settings.broken.json`に移し，`{error}`だけを返す．読めないとき（ほかのソフトが使用中など）も`{error}`だけを返し，次に`load()`で読めるまで，`save()`を断る（画面は空の設定で始まっていて，書くと，前の設定が全部消えるため）．`error`は，画面が起動のときに知らせる．
 
 ```
-{ version:1, port:{device,id}, baud:'auto'|整数, base:m|null, hints:true, layout:'std', layouts:{…}, corr:{passwordを除いたconfig} }
+{ version:1, port:{device,id}, baud:'auto'|整数, base:m|null, hints:true, layout:'std', layouts:{…}, corr:{passwordを除いたconfig}, prefs:{番号:値} }
 ```
 
 - `layouts`の中身はEが決める．欄の名前に`pass`と`pw`を使わない（保存されないため）．
+- `prefs`は環境設定で，初期値から変えたものと，読めなかった生の値（第14節）．`version`は1のまま．版の違いは，番号ごとの検査で受ける．
+- `load()`は，無限大とNaN（`1e999`，`NaN`）を`None`にして返す．Pythonでは読めるが，画面の`JSON.parse`が例外になり，起動が止まるため．ファイルの字は，その欄を変えるまで残る．
 - `APP.save()`は設定が変わるたびに呼び，500 ms以内にまとめて1回書く．前に読んだか書けた設定を，`before`に渡す．失敗したら知らせる．同じ理由が続く間は1回だけ．閉じるときの保存だけに頼らない．
 - 補正データの「配信局」と「ユーザー名」は，打っている途中では保存せず，欄を離れたときに保存する（打ちかけの`名前:パスワード`は，まだ「:」がなく，見分けられないため）．
 - 抜き差しで`poll()`の`port`が替わったら，選んでいるポートと`port`の設定も，新しい名前にして保存する．
@@ -610,3 +618,69 @@ config = {kind:'ntrip', host, port, mount, user, password, gga}      ggaは送�
 | F 統計 | `web/stats.js`，`test/stats.test.js`，`test/contract/stats.test.js`の印 | なし（`rx`は`{gga,hdg}`の偽物で試す） |
 | 結合 | `web/source.js`，`app/main.py`，`app/store.py`，`app/api.py`，`packaging/`，`.github/`，`tools/check.py`，`test/e2e/`，残りの印，この文書 | 全部 |
 | J ヘルプの文 | `web/help.js`，`test/help.test.js`（段階3） | 全部 |
+
+## 14. prefs.js（`PREFS`）　環境設定の表
+
+画面に触らない．何にも頼らず，一番先に読む．**初期値は，この表の1か所にだけ書く．** 使う側は，写しを持たず，使うときに`PREFS.get(番号)`を読む．1行の欄と，値の形は`web/prefs.js`の先頭．
+
+| 名前 | 中身 |
+|---|---|
+| `GROUPS`，`ITEMS`，`RULES` | 分類`[[番号,名前],…]`（11），項目の表，項目の間の検査 |
+| `item(id)` | 1行．なければ`undefined` |
+| `get(id)` | 今の値．使えない値を保存していたときは初期値．**表にない番号は例外**．返った配列は書き換えない |
+| `check(id, v)` | 値だけを見る．`{ok,why}`．`why`は「1〜30 s」のような名詞．型は直さない（`"3"`は数ではない） |
+| `fits(id, v)` | `check`に，ほかの項目との検査（`RULES`）を足したもの |
+| `set(id, v)`，`reset(id)`，`resetAll(group?)` | 替えて知らせる．`{ok,why}`．合わなければ何も変えない．同じ値なら知らせない |
+| `changed(id)` | 初期値と違うか |
+| `on(fn)` | `fn(ids)`．変わった番号の配列．まとめて変えたときは1回 |
+| `load(saved)`，`saved()` | 保存した`{番号:値}`を入れる．`{bad:[名前],unknown:数}`を返す／保存する形．**使えない値と知らない番号は，使わずに，生の値のまま`saved()`に入れる．** その項目を変えるか戻すと消える |
+| `forPython()` | `py`の項目のうち，初期値と違う値 |
+| `exportText(版)`，`importText(文字列)` | 書き出しの文／`{ok,why,changes,bad,apply()}`．`apply()`まで何も変えない．`apply()`は，ファイルにない項目を初期値へ戻す．`local`の項目は，どちらも触らない |
+| `text(id, v?)`，`range(行)` | 表示の字（単位なし），範囲の字 |
+| `label(id)`，`keyText(v)` | キーの字（`Ctrl+,`．なければ「なし」） |
+| `bind(id, {get,set})`，`touch(ids)` | 値の置き場所が`settings.prefs`の外にある項目（ヒント，時系列の時間と段）．ほかの入口から変わったら`touch`で知らせる |
+
+- `RULES`の1つ：`{ids, ok(get), why, mend?(get)}`．`why`は文字か`(get, 番号)=>文字`．保存した値の組が合わないときは，`mend`が返す`{番号:値}`で動かす．なければ組の全部を初期値にする．どちらも，生の値は残る．
+- 変わったときの流れは`shell.js`の1か所だけ：保存 → `api.prefs`（`py`が入っていれば）→ `HELP.fill()` → `APP.on('prefs')` → 1回描き直す．**ここから基板へは何も送らない．**
+- 番号に`pass`と`pw`を入れない．最後の語を`host`と`user`にしない（保存のときに落とされるため）．
+
+## 15. units.js（`UNITS`）
+
+中の値はSIと度のまま．**数を単位つきの字にする所は，全部ここを通す．** `rx`，`STATS`，診断の比較に，直した値を渡さない．値がなければ`—`．
+
+| 名前 | 中身 |
+|---|---|
+| `length(m,桁)`，`speed(ms,桁)`，`height(m,桁)`，`heading(deg,桁)`，`lat(deg)`，`lon(deg)` | 今の単位の字．桁を省くと環境設定の値．`length`の桁は，mで書くときの桁．cmとmmは，その字の小数点を動かす．mmでは3桁より粗くしない |
+| `time(ms,桁)`，`shift('hhmmss.ss')`，`date(日の0時,ms)` | 時刻（その日のUTCのms），届いた時刻の字，日付．日本時間は＋9時間 |
+| `unit(種類)`，`name(種類)`，`column(種類,はじめの列名)` | 単位の字，「標高」「UTC」などの名前，CSVの列名．種類は`length speed height heading lat lon time date` |
+| `fixed(fn)` | `fn`の間だけ，はじめの形（UTC，m，0〜360など）で動かす |
+| `turn(deg,桁)`，`hms(ms)`，`plain(s)`，`cell(v,桁,区切り)` | 0以上360未満の字，いつもUTCの時刻，`-0.00`を`0.00`に，CSVの1つの欄 |
+
+- 時刻を出すところには，いつも「UTC」か「日本時間」を添える．
+- 環境設定の`fmt.*`が表にまだない間は，`units.js`の`BASE`の値で動く．表に足したら，`BASE`から消す．
+
+## 16. 環境設定の窓と，項目の足し方
+
+`web/prefwin.js`．`web/panes/`には置かない（`tools/manual.js`が，そこのファイルを全部，枠として読むため）．公開は`APP.prefs`：`open(番号?)`，`close()`，`has(要素)`，`key(e)`（キー入力待ちのとき，キーを受けて真）．行は`tr[data-id=番号]`．大きさは900×560で，画面が小さければ縮む．ステータスバーには重ねない（「偽データ」の字を隠さないため）．部品は型から決まるので，項目を足すときに，この窓は直さない．
+
+項目を足す手順
+
+1. `web/prefs.js`の自分の分類の区切りに，行を足す．項目の間の検査は，同じ区切りの`…Rules`へ．使う側は，写しを残さず`PREFS.get`を読む．
+2. `test/prefs/分類.test.js`を作る．1行目に`_page.js`の字を入れ（`tools/check.py`が画面の試験と見分ける印），`effects(['分類'], {番号:{value,was,now,see,before?,py?}})`に**全部の番号**を書く．使い方は`test/prefs/_run.js`の先頭．`see`は，画面，呼ばれた関数，ファイルのどれかを見る．
+3. `test/prefs.test.js`の`INIT`の自分の区切りに，初期値を手で書く．
+4. ヘルプは，表の`help`から`prefs.番号`として作られる．範囲，初期値，「再起動後に有効」は自動で付くので，`change`には書かない．`change`の終わりに「．」を付けない．
+5. ほかの文の中の数字，単位，キーが，その項目で変わるなら，`web/help.js`の文に印を書く．`HELP`には，今の値に替わったただの文字が入る．
+
+| 印 | 替わる先 |
+|---|---|
+| `{番号}` | 今の値の字 |
+| `{length:番号}` | cmの項目を，今の長さの単位で |
+| `{unit:種類}`，`{name:種類}` | `UNITS.unit`，`UNITS.name` |
+| `{key:名前}` | `key.名前`のキーの字 |
+| `{mark:番号,…}` | 初期値なら「（仮）」，1つでも変えていれば「（環境設定）」 |
+| `{first:番号,…}` | 変えているときだけ「の初期値」 |
+
+6. `node tools/manual.js`で`docs/MANUAL.md`を作り直す．いつも初期値で作る．
+
+- `test/prefs.test.js`は，項目のある分類の試験が1つずつあること，初期値の表に欠けと余りがないこと，表の決まり（番号，`part`ごとに15行まで，初期値が検査を通る）を見る．
+- 窓の部品は，`test/prefs/_types.js`の試験用の行で確かめる（`test/ui/prefs.test.js`）．**表に，効かない項目を置かない．**

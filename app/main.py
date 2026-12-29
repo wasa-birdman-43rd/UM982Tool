@@ -189,6 +189,21 @@ class WindowOps:
     def quit(self):
         self.window.destroy()
 
+    def flash(self):
+        """タスクバーのボタンを，窓が前に出るまで点滅させる．Windowsのほかでは何もしない．"""
+        if sys.platform != 'win32':
+            return
+
+        class Info(ctypes.Structure):  # FLASHWINFO
+            _fields_ = [
+                ('size', ctypes.c_uint32), ('hwnd', ctypes.c_void_p),
+                ('flags', ctypes.c_uint32), ('count', ctypes.c_uint32), ('wait', ctypes.c_uint32),
+            ]  # fmt: skip
+
+        hwnd = self.window.native.Handle.ToInt64()
+        info = Info(ctypes.sizeof(Info), hwnd, 0x0E, 0, 0)  # FLASHW_TRAY（ボタンだけ）と FLASHW_TIMERNOFG（前に出るまで）
+        ctypes.WinDLL('user32').FlashWindowEx(ctypes.byref(info))
+
     def _pick(self, dialog, **options):
         """選んだファイルの場所．やめたら ''．最初に見せるのは，前に選んだフォルダか，記録のフォルダ．"""
         folders = [self._last, log_folder(), documents_folder(), Path.home()]
