@@ -12,7 +12,7 @@ from app.api import Api  # noqa: E402
 NAMES = {
     'ports', 'open', 'close', 'write', 'poll', 'record',
     'corr_open', 'corr_close', 'corr_list', 'load', 'save', 'save_file', 'open_file', 'info', 'quit',
-    'prefs', 'flash',
+    'prefs', 'flash', 'browse', 'machine',
 }  # fmt: skip
 OK = {'ok': True, 'error': ''}
 

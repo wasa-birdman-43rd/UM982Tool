@@ -627,13 +627,14 @@ function days(rows) {
 const { cell, hms } = UNITS;
 /* 先頭のBOMは，Excelで日本語が化けないようにするため */
 const csv = (rows) => UNITS.forCsv(() => {
-  const lines = [COLUMNS.map(([, label, , kind]) => cell(UNITS.column(kind, label)))], date = days(rows), height = UNITS.heightKey();
-  for (const [i, r] of rows.entries()) lines.push(COLUMNS.map(([key, , digits, kind]) => {
+  const sep = UNITS.separator(), columns = PREFS.get('csv.cols').map((id) => COLUMNS.find(([key]) => key === id));
+  const lines = [columns.map(([, label, , kind]) => cell(UNITS.column(kind, label), undefined, sep))], date = days(rows), height = UNITS.heightKey();
+  for (const [i, r] of rows.entries()) lines.push(columns.map(([key, , digits, kind]) => {
     if (kind === 'time') return UNITS.time(r.utc, 3);
     if (kind === 'date') return date[i] === null ? '' : UNITS.date(date[i], r.utc); // 日本時間の日付は，その行の時刻で決まる
-    return kind ? UNITS.value(kind, r[key === 'alt' ? height : key], digits) : cell(r[key], digits);
+    return kind ? UNITS.value(kind, r[key === 'alt' ? height : key], digits) : cell(r[key], digits, sep);
   }));
-  return '\ufeff' + lines.map((a) => a.join(',')).join('\r\n') + '\r\n';
+  return '\ufeff' + lines.map((a) => a.join(sep)).join('\r\n') + '\r\n';
 });
 
 /* ---- 診断．しきい値は仮（docs/SPEC.md） ---- */
@@ -652,6 +653,8 @@ function baseDiff(h, base) {
   return { diff, over: Math.abs(diff) > TH.len };
 }
 
+/* 届いた補正データが古いか（補正データの枠）．解に使われている補正の古さ（TH.age）とは別．ageは最後に届いてからの秒 */
+const lateCorr = (state, age) => { const most = PREFS.get('corr.old'); return most > 0 && state === 'open' && age != null && age > most; };
 /* 見ない項目は，全部を計算してから「対象外」に替える．方位の処置が，主アンテナの結果を使うため */
 const diagnose = (rx, at) => check(rx, at).map((r) => (USE[r.key] && !PREFS.get(USE[r.key]) ? { ...r, st: 'off', text: '対象外', fix: null, note: null } : r));
 function check(rx, { now, state, since = null, base = null, corr = null, ended = false }) {
@@ -863,7 +866,7 @@ class Demo {
   }
 }
 
-const api = { Rx, Demo, diagnose, baseDiff, lineTime, hms, csv, SETTINGS, OUTPUTS, BASIC, READ, values, commands, valid, danger, exportConfig, importConfig,
+const api = { Rx, Demo, diagnose, baseDiff, lateCorr, lineTime, hms, csv, SETTINGS, OUTPUTS, BASIC, READ, values, commands, valid, danger, exportConfig, importConfig,
   fieldNames, FIELDS, COLUMNS, QUAL, SYS, ST, TH, STALE, SAT_STALE, SCENARIOS, nmea, uni, reply, nmeaSum, crc32 };
 if (typeof module !== 'undefined') module.exports = api; else root.UM = api;
 })(this);

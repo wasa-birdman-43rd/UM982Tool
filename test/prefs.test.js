@@ -19,6 +19,11 @@ const INIT = {
   'diag.silent': 3, 'diag.bad': 2, 'diag.badLines': 300, 'diag.cnMain': 35, 'diag.cnSub': 35, 'diag.satMain': 10, 'diag.satSub': 10, 'diag.sigma': 1, 'diag.len': 3, 'diag.age': 15,
   'diag.useMain': true, 'diag.useFix': true, 'diag.useSub': true, 'diag.useHeading': true, 'diag.useCorr': true, 'diag.fixLevel': 'any', 'diag.headingInt': false,
   'diag.sound': 'off', 'diag.volume': 50, 'diag.repeat': 0, 'diag.flash': 'off', 'diag.hold': 2,
+  /* 記録 */
+  'rec.folder': null, 'rec.name': 'um982_{date}_{time}', 'rec.split': 90, 'rec.splitTime': 0, 'rec.limit': 0, 'rec.free': 0, 'rec.awake': 'off',
+  'csv.cols': ['utc', 'q', 'lat', 'lon', 'alt', 'n', 'hdop', 'sn', 'se', 'su', 'v', 'crs', 'age', 'hdg', 'pitch', 'hs', 'ps', 'len', 'type', 'cm', 'cs', 'date'], 'csv.sep': 'comma',
+  /* 補正データ */
+  'corr.retryMin': 1, 'corr.retryMax': 15, 'corr.silence': 30, 'corr.answer': 10, 'corr.gga': 0, 'corr.old': 0,
 };
 test('初期値が，手で書いた表と，欠けも余りもなく同じ', () => A.deepEqual(Object.fromEntries(PREFS.ITEMS.map((x) => [x.id, x.init])), INIT));
 

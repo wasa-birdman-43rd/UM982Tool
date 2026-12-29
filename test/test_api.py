@@ -5,6 +5,7 @@
 
 import errno
 import json
+import subprocess
 import sys
 import tempfile
 import time
@@ -18,6 +19,7 @@ from caster import Caster  # noqa: E402
 from contract.test_link import GGA, Board  # noqa: E402
 
 from app import api as api_module  # noqa: E402
+from app import link as link_module  # noqa: E402
 from app.api import Api  # noqa: E402
 from app.link import Link  # noqa: E402
 from app.ntrip import Corr  # noqa: E402
@@ -40,6 +42,13 @@ class Window:
 
     def quit(self):
         pass
+
+    def browse(self, url):
+        self.urls = [*getattr(self, 'urls', []), url]
+        return True
+
+    def machine(self):
+        return {'os': 'Windows 11（10.0.26100）', 'webview2': '143.0'}
 
 
 class ApiCase(unittest.TestCase):
@@ -75,6 +84,128 @@ class ApiCase(unittest.TestCase):
                 return {**got, 'lines': lines, 'rtcm': copies}
             time.sleep(0.02)
         self.fail(f'{limit}秒待っても来ない：{got}')
+
+
+class RecordPlaceTest(ApiCase):
+    """環境設定の「保存先」．使えないときも，記録は失われず，知らせが出る．"""
+
+    def setUp(self):
+        super().setUp()
+        self.chosen, self.usual = self.folder / 'USB メモリ' / '記録', self.folder / 'ドキュメント' / 'UM-center'
+        self.board = Board()
+        self.addCleanup(self.board.close)
+        self.assertTrue(self.api.open(self.board.url, 115200)['ok'])
+        self.board.accept()
+        self.assertEqual(self.api.prefs({'rec.folder': str(self.chosen)}), OK)
+
+    def send(self, data):
+        size = self.api.poll()['rec']['bytes'] + len(data)
+        self.board.send(data)
+        return self.poll(lambda now: now['rec']['bytes'] == size or not now['rec']['on'])
+
+    def test_folder(self):
+        rec = self.api.record(True)
+        self.assertEqual((rec['ok'], rec['error'], Path(rec['path']).parent), (True, '', self.chosen))
+        self.send(b'$1\r\n')
+        self.assertEqual(self.api.record(False)['path'], rec['path'])
+        self.assertEqual(Path(rec['path']).read_bytes(), b'$1\r\n')
+        for value in ('記録', '', None, 3, 'a\0b'):  # 絶対の場所でないもの
+            self.api.prefs({'rec.folder': value})
+            rec = self.api.record(True)
+            self.assertEqual((rec['error'], Path(rec['path']).parent), ('', self.usual))
+            self.api.record(False)
+        self.api.prefs({})
+        self.assertEqual(Path(self.api.record(True)['path']).parent, self.usual)
+
+    def test_folder_that_cannot_be_used(self):
+        self.chosen.parent.write_text('')  # 抜いたUSBメモリの代わり．フォルダを作れない
+        rec = self.api.record(True)
+        self.assertEqual((rec['ok'], Path(rec['path']).parent), (True, self.usual))
+        self.assertEqual(rec['error'], f'{self.chosen}を使えません．保存先　{self.usual}')
+        self.send(b'$1\r\n')
+        self.api.record(False)
+        self.assertEqual(Path(rec['path']).read_bytes(), b'$1\r\n')
+        self.usual.rename(self.folder / '前の記録')
+        self.usual.write_text('')  # いつもの場所も使えない
+        self.refused(self.api.record(True), '記録できません．記録先のフォルダを使えません')
+        self.assertFalse(self.api.poll()['rec']['on'])
+
+    def broken(self, room, code):
+        """記録中のファイルを，roomバイトだけ書けて，そのあと失敗するものにする．"""
+        session = self.link._session
+        real, left = session._file, [room]
+
+        def write(data):
+            if not left[0]:
+                raise OSError(code, 'x')
+            done = real.write(data[: left[0]])
+            left[0] -= done
+            return done
+
+        file = mock.Mock(write=write, close=real.close)
+        file.name = real.name
+        with session._file_lock:
+            session._file = file
+
+    def test_folder_lost_while_recording(self):
+        """途中で書けなくなったら，書けなかったところから，いつもの場所に続ける．つなげると，届いたバイト列と同じ．"""
+        first = self.api.record(True)['path']
+        self.send(b'$1\r\n')
+        self.broken(5, errno.EIO)
+        now = self.send(b'$2\r\n$3\r\n')
+        self.assertEqual((now['rec']['on'], now['error']), (True, f'{self.chosen}を使えません．保存先　{self.usual}'))
+        self.send(b'$4\r\n')
+        second = self.api.record(False)
+        self.assertEqual((second['bytes'], Path(second['path']).parent), (16, self.usual))
+        self.assertEqual((Path(first).read_bytes(), Path(second['path']).read_bytes()), (b'$1\r\n$2\r\n$', b'3\r\n$4\r\n'))
+        self.assertEqual(self.api.poll()['error'], '')
+        self.assertEqual(Path(self.api.record(True)['path']).parent, self.chosen)  # 次の記録は，選んだ場所から試す
+        self.broken(0, errno.EIO)
+        self.send(b'$5\r\n')
+        self.broken(0, errno.ENOSPC)  # いつもの場所も書けなくなったら，止めて知らせる
+        now = self.send(b'$6\r\n')
+        self.assertEqual((now['rec']['on'], now['error']), (False, '記録を止めました．空き容量なし'))
+
+    def test_folder_lost_when_split(self):
+        first = Path(self.api.record(True)['path'])
+        data = f'{GGA}\r\n'.encode() * 15000
+        self.assertGreater(len(data), 1_000_000)
+        self.send(data)
+        self.api.prefs({'rec.folder': str(self.chosen), 'rec.split': 1})
+        kept = self.chosen.rename(self.folder / '前の記録')
+        self.chosen.write_text('')
+        self.send(b'$1\r\n$2\r\n')
+        second = Path(self.api.record(False)['path'])
+        self.assertEqual(second.parent, self.usual)
+        self.assertEqual((kept / first.name).read_bytes() + second.read_bytes(), data + b'$1\r\n$2\r\n')
+
+    def test_first_values_are_the_same_as_the_screen(self):
+        """表（web/prefs.js）の初期値と，値を渡さないときのPythonの動きが同じ．"""
+        script = "console.log(JSON.stringify(Object.fromEntries(require('./web/prefs.js').ITEMS.map((x) => [x.id, x.init]))))"
+        init = json.loads(subprocess.run(['node', '-e', script], cwd=ROOT, capture_output=True, check=True).stdout)
+        self.assertEqual((init['rec.name'], init['rec.split'] * 1_000_000, init['rec.folder']), (link_module.LOG_NAME, link_module.SPLIT, None))
+        self.assertEqual((init['corr.retryMin'], init['corr.retryMax'], init['corr.silence'], init['corr.answer']), (Corr.RETRY[0], Corr.RETRY[-1], Corr.SILENCE, Corr.ANSWER))
+
+
+class HelpTest(ApiCase):
+    def test_pages(self):
+        """開けるのは，決まった2つのページだけ．画面から来たURLは開かない．外へはつながない（開く関数は偽物）．"""
+        self.assertEqual((self.api.browse('home'), self.api.browse('report')), (OK, OK))
+        home = 'https://github.com/wasa-birdman-43rd/UM982Tool'
+        self.assertEqual(self.window.urls, [home, f'{home}/issues/new?template=bug_report.md'])
+        self.assertTrue((ROOT / '.github' / 'ISSUE_TEMPLATE' / 'bug_report.md').is_file())
+        for name in ('https://example.com', '', None, 3, ['home'], 'HOME', '__class__', f'{home}/'):
+            self.refused(self.api.browse(name), 'ページの名前が不正')
+        self.assertEqual(len(self.window.urls), 2)
+        with mock.patch.object(self.window, 'browse', return_value=False, create=True):
+            self.refused(self.api.browse('home'), 'ブラウザを開けません')
+
+    def test_machine(self):
+        self.assertEqual(self.api.machine(), {'ok': True, 'os': 'Windows 11（10.0.26100）', 'webview2': '143.0', 'error': ''})
+
+    def test_choose_folder(self):
+        self.window.path = str(self.folder)
+        self.assertEqual(self.api.open_file('folder'), {'ok': True, 'path': str(self.folder), 'text': '', 'error': ''})
 
 
 class ConnectedTest(ApiCase):

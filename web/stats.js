@@ -198,9 +198,9 @@ const fix = (v, digits) => (v == null ? '' : v.toFixed(digits));
 const angle = (v) => (v == null ? '' : UNITS.value('heading', Math.round(v * 1e4) / 1e4, 4)); // 小数4桁へは四捨五入．359.99996°を360.0000と書かない
 const length = (v) => UNITS.value('length', v, 4);
 const KIND = '解（0なし 1単独 2DGNSS 4Fix 5Float）';
-/* 先頭のBOMは，Excelで日本語が化けないようにするため．カンマや引用符が入りうるのは，受信元の名前（ログの名前）だけ */
-const csv = (rows) => '\ufeff' + rows.map((r) => r.join(',') + '\r\n').join('');
-const from = (source) => (source ? [['受信元', UNITS.cell(source)]] : []);
+/* 先頭のBOMは，Excelで日本語が化けないようにするため．区切りや引用符が入りうるのは，受信元の名前（ログの名前）だけ */
+const csv = (rows) => '\ufeff' + rows.map((r) => r.join(UNITS.separator()) + '\r\n').join('');
+const from = (source) => (source ? [['受信元', UNITS.cell(source, null, UNITS.separator())]] : []);
 /* どちらのCSVも，単位と高さの基準は，UNITS.forCsv の中のもの．高さは，結果を作るときに同じ基準（UNITS.heightKey）を渡しておく */
 const KINDS = { hdg: ['heading', '°'], pitch: ['pitch', '°'], u: ['height', 'm'] }; // 項目の種類と，はじめの単位．ほかは長さ
 /* 項目ごとに1行．緯度と経度は平均位置．解は，位置を出したGGAのもので，途中で変わったら「混在」 */

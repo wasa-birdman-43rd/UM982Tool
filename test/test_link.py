@@ -13,10 +13,12 @@ Windowsの振る舞いは，serialwin32.py とエラー番号の表から写し�
 import ctypes
 import errno
 import importlib.util
+import json
 import os
 import random
 import re
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -38,6 +40,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import serial  # noqa: E402
 from serial.urlhandler import protocol_socket  # noqa: E402
 
+import app.awake as awake_module  # noqa: E402
 import app.link as link_module  # noqa: E402
 from app.link import BAUDS, MAX_LINE, Link, _Splitter  # noqa: E402
 from test.contract.test_link import GGA, GPS, HDG, Board  # noqa: E402
@@ -596,6 +599,196 @@ class RecordTest(LinkCase):
         self.assertEqual(link.poll()['rec']['path'], path)  # 前からの記録は続いている
         self.assertEqual(link.record(False)['path'], path)  # 途切れている間も止められる
         self.assertEqual(link.record(True, self.folder), refused)
+
+
+class RecordPrefsTest(LinkCase):
+    """環境設定の「記録」．値は Link.configure() で渡す．"""
+
+    SHAPES = (
+        'um982_{date}_{time}', '電装班 {port}_{date}{time}', '{date}{time}', '{time}.{date}', 'CONx_{date}{time}', 'a.CON.{date}{time}',
+        '', 'a', '{date}', 'a/{date}{time}', 'a\\{date}{time}', 'a:{date}{time}', 'a*{date}{time}', 'a?{date}{time}', 'a"{date}{time}', 'a<{date}{time}', 'a>{date}{time}', 'a|{date}{time}',
+        'a\n{date}{time}', 'a\x7f{date}{time}', '{date}{time}{x}', '{date}{time}{', '}{date}{time}', '{date}{time} ', '{date}{time}.', ' {date}{time}', '.{date}{time}',
+        'CON.{date}{time}', 'nul .{date}{time}', 'com1.{date}{time}', 'LPT¹.{date}{time}', '{port}.{date}{time}', 'conin$.{date}{time}', None, 3, ['{date}{time}'],
+    )  # fmt: skip
+
+    def setUp(self):
+        super().setUp()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+
+    def parts(self):
+        return [path.read_bytes() for path in sorted(self.folder.iterdir())]
+
+    def send(self, board, link, data):
+        """送って，全部がファイルに書かれるまで待つ．"""
+        size = link.poll()['rec']['bytes'] + len(data)
+        board.send(data)
+        return self.until(link, lambda _, state: state['rec']['bytes'] == size, 20)[2]['rec']
+
+    def test_name(self):
+        board, link = self.connect()
+        port = 'socket___127_0_0_1_%s' % board.url.rsplit(':', 1)[1]
+        for shape, want in (
+            ('電装 {port}_{date}-{time}', rf'電装 {port[:20]}_\d{{8}}-\d{{6}}\.log'),
+            ('a/{date}{time}', r'um982_\d{8}_\d{6}\.log'),  # 使えない形は，初期の形
+        ):
+            link.configure({'rec.name': shape})
+            names = [Path(link.record(True, self.folder)['path']).name for _ in range(2) if link.record(False)]  # 同じ秒でも，上書きしない
+            self.assertEqual(len(set(names)), 2)
+            for name in names:
+                self.assertRegex(name, f'^{want}$')
+        link.record(False)
+        self.assertEqual(link_module._log_name('{port}_{date}_{time}', 'COM3'), 'COM3_{date}_{time}')
+
+    def test_names_that_cannot_be_used(self):
+        """画面（web/prefs.js）が受け付ける形と，ここで使う形が同じ．どの形でも，Windowsで使える名前になる．"""
+        script = "const P = require('./web/prefs.js'); console.log(JSON.stringify(JSON.parse(process.argv[1]).map((v) => P.check('rec.name', v).ok)))"
+        out = subprocess.run(['node', '-e', script, json.dumps(self.SHAPES)], cwd=Path(__file__).parents[1], capture_output=True, text=True, check=True).stdout
+        used = [link_module._log_name(shape, 'COM3') != link_module.LOG_NAME or shape == link_module.LOG_NAME for shape in self.SHAPES]
+        self.assertEqual(json.loads(out), used)
+        self.assertEqual(sum(used), 6)
+        long = link_module._log_name('{port}' * 8 + '{date}{time}', 'socket://' + 'x' * 300)
+        self.assertLess(len(long), 200)
+
+    def test_split(self):
+        """記録中に小さくすると，次の行から分かれる．つなげると，届いたバイト列と同じ．"""
+        board, link = self.connect()
+        link.record(True, self.folder)
+        line = f'{GGA}\r\n'.encode()
+        sent = [line * 20000 + b'$half']  # 1.6 MBほど
+        self.send(board, link, sent[0])
+        self.assertEqual(len(self.parts()), 1)
+        link.configure({'rec.split': 1})
+        for part in (b'\r\n$next', b'\r\n' + line * 30000):
+            sent.append(part)
+            self.send(board, link, part)
+        parts = self.parts()
+        self.assertEqual(b''.join(parts), b''.join(sent))
+        self.assertEqual(parts[0], sent[0] + b'\r\n')
+        self.assertGreaterEqual(len(parts), 3)
+        for part in parts[1:-1]:
+            self.assertTrue(part.endswith(b'\n') and 1_000_000 <= len(part) < 1_200_000, len(part))
+        for value in (1000, 0, -1, 'x', None, float('nan'), True):  # 範囲の外と，数でない値では，初期の大きさ
+            link.configure({'rec.split': value})
+            self.assertFalse(link._session._full(), value)
+
+    def test_split_time(self):
+        """時間でも分かれる．切れ目は行の終わり．何も届かない間は，空のファイルを作らない．"""
+        jump = [0.0]
+        self.set('time', types.SimpleNamespace(monotonic=lambda: time.monotonic() + jump[0], perf_counter=time.perf_counter, sleep=time.sleep))
+        board, link = self.connect()
+        link.configure({'rec.splitTime': 10})
+        link.record(True, self.folder)
+        jump[0] += 3600  # 始めてから1時間，何も届かない
+        self.send(board, link, b'$1\r\n')
+        jump[0] += 590
+        self.send(board, link, b'$2\r\n$2')
+        jump[0] += 20
+        self.send(board, link, b'half')  # 行の途中では分けない
+        self.send(board, link, b'\r\n$3\r\n')
+        jump[0] += 1210
+        self.send(board, link, b'$4\r\n')
+        self.send(board, link, b'$5\r\n')
+        self.assertEqual(self.parts(), [b'$1\r\n$2\r\n$2half\r\n', b'$3\r\n$4\r\n', b'$5\r\n'])
+
+    def test_room(self):
+        """空きを見るのは，記録中で，警告の値があるときだけ．見られなければ，空きは返さない．"""
+        self.set('ROOM', 0.02)
+        asked = []
+
+        def usage(path):
+            asked.append(Path(path))
+            if broken:
+                raise OSError(errno.EIO, 'x')
+            return types.SimpleNamespace(free=480_000_000)
+
+        broken = False
+        self.set('shutil', types.SimpleNamespace(disk_usage=usage))
+        _, link = self.connect()
+        link.record(True, self.folder)
+        time.sleep(0.1)
+        self.assertEqual((asked, set(link.poll()['rec'])), ([], {'on', 'path', 'bytes'}))
+        link.configure({'rec.free': 500})
+        rec = self.until(link, lambda _, state: 'free' in state['rec'])[2]['rec']
+        self.assertEqual((rec['free'], asked[0]), (480_000_000, self.folder))
+        broken = True
+        self.until(link, lambda _, state: 'free' not in state['rec'])
+        broken = False
+        self.until(link, lambda _, state: 'free' in state['rec'])
+        link.record(False)
+        self.assertEqual(link.poll()['rec'], {'on': False, 'path': '', 'bytes': 0})
+        link.configure({})
+        end = time.monotonic() + 5
+        while any(t.name == 'room' for t in threading.enumerate()):
+            self.assertLess(time.monotonic(), end)
+            time.sleep(0.01)
+
+    def test_awake(self):
+        """専用の1つのスレッドから頼み，終わったら必ず戻す．"""
+        calls, results = [], []
+
+        def tell(flags):
+            calls.append((flags, threading.current_thread().name))
+            return results.pop() if results else 0x80000000
+
+        def wait(count):
+            end = time.monotonic() + 5
+            while len(calls) < count:
+                self.assertLess(time.monotonic(), end, calls)
+                time.sleep(0.005)
+            time.sleep(0.08)
+            self.assertEqual(len(calls), count, calls)
+            return [flags for flags, _ in calls]
+
+        on, off = 0x80000001, 0x80000000
+        for name, value in (('LOOK', 0.01), ('sys', types.SimpleNamespace(platform='win32')),
+                            ('ctypes', types.SimpleNamespace(c_uint32=ctypes.c_uint32, WinDLL=lambda _: types.SimpleNamespace(SetThreadExecutionState=Tell(tell))))):  # fmt: skip
+            patch = mock.patch.object(awake_module, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        _, link = self.connect()
+        link.record(True, self.folder)
+        wait(0)  # 「なし」では，何も頼まない
+        link.record(False)
+        link.configure({'rec.awake': 'rec'})
+        wait(0)  # つないだだけ
+        results.append(0)  # 1回目は断られる
+        link.record(True, self.folder)
+        self.assertEqual(wait(2), [on, on])
+        link.record(False)
+        self.assertEqual(wait(3)[2:], [off])
+        link.configure({'rec.awake': 'link'})
+        self.assertEqual(wait(4)[3:], [on])
+        link.close()  # 切断しても，終了しても，ここを通る
+        self.assertEqual(wait(5)[4:], [off])
+        _, link = self.connect()
+        link.configure({'rec.awake': 'link'})
+        self.assertEqual(wait(6)[5:], [on])
+        link.configure({})  # 「なし」に戻した
+        self.assertEqual(wait(7)[6:], [off])
+        self.assertEqual({name for _, name in calls}, {'awake'})
+
+    def test_strange_values(self):
+        """おかしな値では，初期の動き．"""
+        board, link = self.connect()
+        for value in (None, 'x', -1, 0, [], {}, float('inf'), True, 10**400):
+            link.configure({name: value for name in ('rec.name', 'rec.split', 'rec.splitTime', 'rec.free', 'rec.awake')})
+            path = link.record(True, self.folder)['path']
+            self.assertRegex(Path(path).name, r'^um982_\d{8}_\d{6}\.log$')
+            self.send(board, link, b'$1\r\n$2\r\n')
+            self.assertEqual(link.record(False)['path'], path)
+
+
+class Tell:
+    """SetThreadExecutionState の代わり．引数の型を決められる．"""
+
+    def __init__(self, work):
+        self._work = work
+
+    def __call__(self, flags):
+        assert self.argtypes == [ctypes.c_uint32]
+        return self._work(flags)
 
 
 # ---- 同時に呼ぶ ----

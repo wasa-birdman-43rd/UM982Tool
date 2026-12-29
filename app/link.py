@@ -7,10 +7,12 @@
 
 import errno
 import functools
+import math
 import operator
 import os
 import re
 import select
+import shutil
 import threading
 import time
 from collections import deque
@@ -20,10 +22,12 @@ from pathlib import Path
 import serial
 from serial.tools import list_ports
 
+from app.awake import Awake
+
 BAUDS = (115200, 460800, 230400, 921600, 57600, 38400, 19200, 9600)  # 自動判定で試す順
 MAX_LINES = 20000
 MAX_LINE = 20000  # 改行が来ないとき，ここで1行として区切る[バイト]
-SPLIT = 90_000_000  # 記録がこれを超えたら，次の行から新しいファイルに分ける[バイト]．開けるのは100 MBまで（api.py）
+SPLIT = 90_000_000  # 記録がこれを超えたら，次の行から新しいファイルに分ける[バイト]．開けるのは100 MBまで（api.py）．環境設定では，これより小さくだけできる
 
 # 待つ長さ[秒]
 WAIT = 0.1  # 1回の読み取り．close()は，これだけ待たされることがある
@@ -34,11 +38,21 @@ TRY = 1.1  # 自動判定で，1つの速度にかける長さ．最後の読み
 AUTO_LIMIT = 11  # 自動判定の全体．やめるときのLEAVEを足して12秒まで
 LEAVE = 0.8  # 開く途中でやめるとき，OSから戻るのを待つ長さ
 CLOSE_WAIT = 3  # 閉じるとき
+ROOM = 2.0  # 記録先の空き容量を見る間隔
+ROOM_KEEP = 10  # これより前に見た空き容量は，返さない
 
 SELECT = os.name == 'posix'  # Windowsのシリアルは，selectで待てない
 WHOLE = re.compile(rb'[$#][\x20-\x7e]*\*(?:[0-9A-Fa-f]{2}|[0-9A-Fa-f]{8})')  # 正しい形の行．検査の値は計算しない
 NOT_OPEN = '未接続'
 NO_RECORD = {'on': False, 'path': '', 'bytes': 0}
+LOG_NAME = 'um982_{date}_{time}'  # 記録のファイル名の形．{port} も使える
+WINDOWS_NAMES = re.compile(r'(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9¹²³])\s*(?:\.|$)', re.I)  # 後ろに .log を付けても使えない名前
+
+
+def setting(values, name, usual):
+    """環境設定の数．ないとき，1より小さいとき，数でないときは usual．範囲は画面（web/prefs.js）が見る．ここでは，止まったり休まずに繰り返したりする値だけを避ける．"""
+    value = values.get(name)
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and 1 <= value < 1e9 else usual
 
 
 def now_ms():
@@ -139,13 +153,25 @@ def _usb_id(info):
     return f'{info.vid:04X}:{info.pid:04X}:{number}'
 
 
-def _new_log(folder):
-    """新しい記録のファイル．同じ秒の名前がもうあれば，1秒ずつずらす．前の記録に上書きしない．"""
+def _log_name(shape, port):
+    """記録のファイル名の形．使えない名前になる形なら，初期の形．{date} と {time} は，_new_log() が入れる．"""
+    if not isinstance(shape, str) or '{date}' not in shape or '{time}' not in shape:
+        return LOG_NAME
+    name = shape.replace('{port}', re.sub(r'[^0-9A-Za-z-]', '_', port)[:20])
+    plain = name.replace('{date}', '').replace('{time}', '')
+    if re.search(r'[\\/:*?"<>|{}\x00-\x1f\x7f\ud800-\udfff]', plain) or name != name.strip(' .') or WINDOWS_NAMES.match(name) or len(name) > 200:
+        return LOG_NAME
+    return name
+
+
+def _new_log(place):
+    """新しい記録のファイル．placeは，フォルダと名前の形．同じ名前がもうあれば，1秒ずつずらす．前の記録に上書きしない．"""
     when = datetime.now()
     while True:
+        name = place.name.replace('{date}', when.strftime('%Y%m%d')).replace('{time}', when.strftime('%H%M%S'))
         try:
             # ためずに書く．急に終わっても，そこまでは残る
-            return open(folder / when.strftime('um982_%Y%m%d_%H%M%S.log'), 'xb', buffering=0)
+            return open(place.with_name(f'{name}.log'), 'xb', buffering=0)
         except FileExistsError:
             when += timedelta(seconds=1)
 
@@ -222,6 +248,8 @@ class _Session:
         self._file_lock = threading.Lock()  # 記録
         self._file = None
         self._size = 0  # 今のファイルに書いた量
+        self._began = 0.0  # 今のファイルに書き始めた時刻[秒]
+        self._spare = None  # 記録先が使えなくなったときの，代わりのフォルダ
         self._rec = NO_RECORD
         self._rec_error = ''
 
@@ -443,6 +471,11 @@ class _Session:
     def _lost(self, name):
         return f'{name}が切れました．再接続待ち'
 
+    @property
+    def path(self):
+        """記録中のファイル．記録していなければ ''．"""
+        return self._rec['path']
+
     def _refusal(self):
         """送れない，記録できないときの理由．openなら''．"""
         with self._lock:
@@ -470,23 +503,39 @@ class _Session:
 
     # ---- 記録 ----
 
-    def record(self, folder):
+    def record(self, folder, spare=None):
         with self._file_lock:
-            error = self._refusal()
+            error, notice = self._refusal(), ''
             if error:
                 return {'ok': False, 'path': '', 'bytes': 0, 'error': error}
             if self._file is None:
                 try:
-                    folder = Path(folder)
-                    folder.mkdir(parents=True, exist_ok=True)
-                    self._file = _new_log(folder)
+                    self._create(folder)
+                    self._spare = spare
                 except (OSError, TypeError, ValueError) as error:
                     reason = _file_error(error) if isinstance(error, OSError) else '記録先の指定なし'
-                    return {'ok': False, 'path': '', 'bytes': 0, 'error': f'記録できません．{reason}'}
-                self._size = 0
+                    notice = spare and self._move(folder, spare)
+                    if not notice:
+                        return {'ok': False, 'path': '', 'bytes': 0, 'error': f'記録できません．{reason}'}
                 self._rec = {'on': True, 'path': str(self._file.name), 'bytes': 0}
                 self._rec_error = ''
-            return {'ok': True, 'path': self._rec['path'], 'bytes': self._rec['bytes'], 'error': ''}
+            return {'ok': True, 'path': self._rec['path'], 'bytes': self._rec['bytes'], 'error': notice}
+
+    def _create(self, folder):
+        """新しいファイルを作って，書く先にする．"""
+        folder = Path(folder)
+        folder.mkdir(parents=True, exist_ok=True)
+        self._file = _new_log(folder / _log_name(self._link.values.get('rec.name', LOG_NAME), self._name))
+        self._size = 0
+
+    def _move(self, folder, spare):
+        """代わりのフォルダに移る．知らせる文を返す．そこも使えなければ ''．"""
+        self._spare = None
+        try:
+            self._create(spare)
+        except (OSError, ValueError):
+            return ''
+        return f'{folder}を使えません．保存先　{spare}'
 
     def end_record(self):
         with self._file_lock:
@@ -495,32 +544,62 @@ class _Session:
             return {'ok': True, 'path': rec['path'], 'bytes': rec['bytes'], 'error': ''}
 
     def _end_file(self):
-        file, self._file, self._rec = self._file, None, NO_RECORD
+        self._close_file()
+        self._rec, self._spare = NO_RECORD, None
+
+    def _close_file(self):
+        file, self._file = self._file, None
         try:
             if file:
                 file.close()
         except OSError:
             pass  # ためずに書いているので，失うものはない
 
+    def _full(self):
+        """今のファイルに十分書いたか．環境設定の値は，記録中に変えても，次の行から効く．"""
+        values = self._link.values
+        size = min(setting(values, 'rec.split', math.inf) * 1_000_000, SPLIT)
+        return self._size > 0 and (self._size >= size or time.monotonic() - self._began >= setting(values, 'rec.splitTime', math.inf) * 60)
+
     def _write_file(self, data):
         with self._file_lock:
             if self._file is None:
                 return
+            before = self._rec['bytes']
             try:
-                if self._size >= SPLIT and (end := data.find(b'\n') + 1):
+                if self._full() and (end := data.find(b'\n') + 1):
                     self._put(data[:end])
-                    data = data[end:]
-                    full, self._file = self._file, _new_log(Path(self._file.name).parent)
-                    full.close()
-                    self._size, self._rec = 0, {**self._rec, 'path': str(self._file.name)}
-                self._put(data)
+                    old = self._file
+                    self._create(Path(old.name).parent)
+                    old.close()
+                    self._rec = {**self._rec, 'path': str(self._file.name)}
+                    self._put(data[end:])
+                else:
+                    self._put(data)
             except OSError as error:
-                self._end_file()
-                self._rec_error = f'記録を止めました．{_file_error(error)}'
+                self._rescue(data[self._rec['bytes'] - before :], error)
+
+    def _rescue(self, rest, error):
+        """記録先が途中で使えなくなった．代わりのフォルダがあれば，書けなかった分から続ける．なければ止める．"""
+        folder, spare = Path(self._file.name).parent, self._spare
+        self._close_file()
+        notice = spare and self._move(folder, spare)
+        try:
+            if notice:
+                self._rec = {**self._rec, 'path': str(self._file.name)}
+                self._put(rest)
+                self._rec_error = notice
+                return
+        except OSError as again:
+            error = again
+        self._end_file()
+        self._rec_error = f'記録を止めました．{_file_error(error)}'
 
     def _put(self, data):
         """今のファイルに書く．少しずつしか書けなくても，全部書くまで続ける．"""
         left = memoryview(data)
+        if left and not self._size:
+            self._began = time.monotonic()
         while left:
             done = self._file.write(left)
             left = left[done:]
@@ -539,6 +618,41 @@ class Link:
         self._session = None
         self._lock = threading.Lock()  # 上の2つ
         self._turn = threading.Lock()  # 前のポートを閉じ終わるまで，次を開かない
+        self.values = {}  # 環境設定の，初期値と違う値 {番号: 値}．入っていないものは初期値
+        self._room = None  # 記録先の空き容量 (見た時刻[秒], ファイル, バイト)
+        self._looking = None  # 空き容量を見るスレッドを止める合図
+        self._awake = Awake(self._needed)
+
+    def configure(self, values):
+        """環境設定の値が変わった．使う所は，使うときに self.values を読む．"""
+        self.values = values = dict(values)
+        self._awake.turn(values.get('rec.awake') in ('rec', 'link'))
+        look = setting(values, 'rec.free', 0) > 0
+        if look and self._looking is None:
+            self._looking = threading.Event()
+            threading.Thread(target=self._look, args=(self._looking,), name='room', daemon=True).start()
+        elif not look and self._looking:
+            self._looking.set()
+            self._looking = self._room = None
+
+    def _needed(self):
+        """今，スリープを防ぐか．接続中には，切れてつなぎ直しを待つ間も入る．"""
+        session, when = self._session, self.values.get('rec.awake')
+        return bool(session) and (when == 'link' or (when == 'rec' and session.path != ''))
+
+    def _look(self, stop):
+        """記録先の空き容量を見続ける．ネットワークのフォルダでは戻らないことがあるので，受信とは別のスレッドで．"""
+        while True:
+            session = self._session
+            path = session.path if session else ''
+            try:
+                room = (time.monotonic(), path, shutil.disk_usage(Path(path).parent).free) if path else None
+            except (OSError, ValueError):
+                room = None
+            if stop.is_set():
+                return
+            self._room = room
+            stop.wait(ROOM)
 
     def ports(self):
         """[{device, name, id}]．idは 'VID:PID:シリアル番号'（なければ ''）．開き直すときも，ここから探す．"""
@@ -627,17 +741,23 @@ class Link:
         with self._lock:
             session, opens = self._session, self._opens
         if session:
-            return session.poll(opens)
+            state, room = session.poll(opens), self._room
+            if room and state['rec']['path'] == room[1] and time.monotonic() - room[0] <= ROOM_KEEP:
+                state['rec']['free'] = room[2]
+            return state
         return {
             'state': 'closed', 'opens': opens, 'port': None, 'baud': None, 'lines': [], 't': [], 'now': now_ms(),
             'dropped': 0, 'error': '', 'rec': dict(NO_RECORD),
         }
 
-    def record(self, on, folder=None):
-        """記録の開始と停止．受信したままのバイト列を書く．{ok, path, bytes, error}"""
+    def record(self, on, folder=None, spare=None):
+        """記録の開始と停止．受信したままのバイト列を書く．{ok, path, bytes, error}
+
+        spareは，folderが使えないときの代わり．使ったときは，okが真で，errorにそのことが入る．記録の途中で使えなくなったときも，続きをそこへ書く．
+        """
         session = self._session
         if session:
-            return session.record(folder) if on else session.end_record()
+            return session.record(folder, spare) if on else session.end_record()
         return {'ok': not on, 'path': '', 'bytes': 0, 'error': NOT_OPEN if on else ''}
 
     @property
