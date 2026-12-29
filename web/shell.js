@@ -112,6 +112,21 @@ APP.text = (node, s) => { if (node.textContent !== s) node.textContent = s; };
 const flag = (node, name, on) => { if (node.classList.contains(name) !== !!on) node.classList.toggle(name, !!on); };
 const off = (node, yes) => { if (node.disabled !== !!yes) node.disabled = !!yes; };
 
+/* 時系列の幅と段．置き場所は配置の保存（settings.layouts）の1つだけで，環境設定の8項目は，ここを読み書きする */
+const fresh = (d) => ({ cols: [...d.cols], panes: d.panes.map((c) => c.map((p) => [...p])), bands: [...d.bands], span: 60 });
+const SERIES = Object.keys(LAYOUTS).flatMap((id) => [['span', id], ['bands', id]]), known = {};
+const learn = () => { for (const [key, id] of SERIES) known[`${key}.${id}`] = PREFS.text(`graph.${key}.${id}`); };
+for (const [key, id] of SERIES) PREFS.bind(`graph.${key}.${id}`, {
+  get() { const v = (id === settings.layout && APP.view) || settings.layouts[id]; return !v ? undefined : key === 'span' ? v.span : [...new Set(v.bands)].filter((b) => PREFS.item(`graph.bands.${id}`).choices.some(([k]) => k === b)); }, // 知らない段は飛ばす
+  set(v) { const at = settings.layouts[id] || (id === settings.layout && APP.view) || fresh(LAYOUTS[id]); at[key] = v; settings.layouts[id] = at; learn(); },
+});
+/* 枠やメニューから変わったときに，環境設定へ知らせる */
+function noticed() {
+  const moved = SERIES.map((x) => x.join('.')).filter((k) => known[k] !== PREFS.text(`graph.${k}`));
+  learn();
+  PREFS.touch(moved.map((k) => `graph.${k}`));
+}
+
 APP.on = (event, fn) => { (events[event] || (events[event] = [])).push(fn); };
 function emit(event, ...args) {
   for (const fn of events[event] || []) try { fn(...args); } catch (e) { console.error(event, e); }
@@ -546,7 +561,7 @@ const ACTS = {
   quit: { label: '終了', can: () => !!APP.api, run: async () => { await APP.save(); call('quit'); } },
 
   layout: { check: (id) => settings.layout === id, run: (id) => { if (LAYOUTS[id]) { settings.layout = id; useLayout(); APP.save(); } } },
-  layoutReset: { label: '配置を初期状態に戻す', run: () => { delete settings.layouts[settings.layout]; useLayout(); APP.save(); } },
+  layoutReset: { label: '配置を初期状態に戻す', run: () => { delete settings.layouts[settings.layout]; useLayout(); APP.save(); noticed(); } },
   maximize: { label: '最大化', check: () => !!maxed, run: (id) => { maxed = maxed ? null : has(id) ? id : inView(active) ? active : shownIds[0]; peek = null; place(); } },
   pane: { can: has, check: (id) => inView(id), run: (id) => (inView(id) ? hide(id) : show(id)) },
   show: { can: has, run: (id) => show(id) },
@@ -780,12 +795,12 @@ const inView = (id) => APP.view.panes.some((col) => col.some(([x]) => x === id))
 
 function useLayout() {
   const id = settings.layout, d = LAYOUTS[id];
-  APP.view = settings.layouts[id] || { cols: [...d.cols], panes: d.panes.map((c) => c.map((p) => [...p])), bands: [...d.bands], span: 60 };
+  APP.view = settings.layouts[id] || fresh(d);
   maxed = peek = null;
   if (!inView(active)) active = has('series') && inView('series') ? 'series' : (APP.view.panes.flat()[0] || ['series'])[0];
   place();
 }
-function keep() { settings.layouts[settings.layout] = APP.view; dirty = true; APP.save(); }
+function keep() { settings.layouts[settings.layout] = APP.view; dirty = true; APP.save(); noticed(); }
 APP.keep = keep;
 
 /* 覚えている大きさ want を，今の幅 total に合わせる．余りは伸びる枠へ．
@@ -1243,6 +1258,7 @@ APP.boot = async ({ source, api } = {}) => {
   }, true);
   root.addEventListener('blur', () => { altOnly = false; });
   useLayout();
+  learn();
   new ResizeObserver(place).observe($('w'));
   setInterval(frame, FRAME);
   if (!api && location.hash.slice(1).split(/[&,]/).includes('app')) api = await ready();
@@ -1260,6 +1276,7 @@ APP.boot = async ({ source, api } = {}) => {
     APP.poller.onRtcm = (bytes, t) => APP.mon.push(bytes, t);
     APP.poller.start();
     useLayout();
+    learn();
   }
   tools.base.value = showBase();
   if (source) await connect(() => source); else if (!APP.api) await connect(() => SRC.demo());

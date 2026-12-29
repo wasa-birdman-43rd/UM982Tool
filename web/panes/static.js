@@ -3,8 +3,8 @@
 'use strict';
 const { el, text } = APP;
 const COLS = [['item', '項目', '', 52], ['mean', '平均', 'r', null], ['sd', 'σ', 'r', 56], ['max', '最大の|偏り', 'r', 72], ['unit', '単位', '', 36], ['count', '点数', 'r', 46], ['miss', '欠落', 'r', 40]];
-/* earlyは，最初の行から測る．waitingは，押してから1行も届いていない．costは，前の計算にかかった時間．t0は，最初の行を測った時刻（APP.t） */
-let test, t0 = 0, from = '', begun = false, early = false, waiting = false, seen = 0, at = -Infinity, cost = 0, result = null, table, heads, fitted = '', dur, mark, buttons, rows = [], place = [], units = [];
+/* earlyは，最初の行から測る．waitingは，押してから1行も届いていない．costは，前の計算にかかった時間．t0とt1は，最初と最後の行を測った時刻（APP.t） */
+let test, t0 = 0, t1 = 0, from = '', begun = false, early = false, waiting = false, seen = 0, at = -Infinity, cost = 0, result = null, table, heads, fitted = '', dur, mark, buttons, rows = [], place = [], units = [];
 
 const KIND = { hdg: 'heading', pitch: 'pitch', u: 'height' }; // 値の種類（units.js）．ほかは長さ
 const calc = () => test.result(test.on && !early ? APP.t : seen, UNITS.heightKey());
@@ -58,6 +58,14 @@ function show(now = false) {
 /* つないだ直後，まだ1行も届いていないうちは，APP.t が前の受信元の時計のことがある．終わったログの時計も，再生とは別に進む．そのときは，最初の行から測る */
 function start() { early = APP.rx.last === null || APP.link.state === 'closed'; waiting = true; seen = t0 = APP.t; test.start(APP.t); from = APP.sourceName(); begun = true; show(true); }
 function stop(t = APP.t) { if (!test.on) return; if (!early) seen = t; test.stop(seen); show(true); }
+/* 決めた時間がたったら止める．見るのは最初の行からの時間で，受信元の時計で測る（ログの再生の倍率によらない）．
+   測っている間に時間を短くしたときは，もう測った行の所まで */
+function due() {
+  const end = t0 + PREFS.get('test.staticStop') * 60000;
+  if (!test.on || waiting || end === t0 || APP.t < end) return;
+  stop(Math.max(end, t1));
+  APP.say('静止試験　自動で停止');
+}
 /* 受信が終わった．つなぎ直しを待つ間（途切れ）は続ける */
 function finish(t) { if (test.on) { stop(t); APP.say('静止試験　停止'); } }
 function wipe() { test = new STATS.Static(); begun = false; result = null; }
@@ -75,11 +83,11 @@ APP.pane({
       el('table', { class: 'fix' }, ['平均緯度', '平均経度', '解'].map((name, i) => el('tr', { 'data-help': `static.${['lat', 'lon', 'quality'][i]}` }, el('th', { style: 'width:84px' }, name), place[i], i < 2 ? units[units.push(el('td', { style: 'width:122px' })) - 1] : el('td', { style: 'width:122px' }))))); // 解の種類が途中で変わると，ばらつきはその分も含む
     wipe();
     APP.on('prefs', () => show(true)); // 高さの基準で，計算から変わる
-    APP.on('line', () => { if (test.on) { if (waiting) t0 = APP.t; if (early) { early = false; test.start(APP.t); } waiting = false; test.add(APP.rx); from = APP.sourceName(); } }); // 名前は測ったときのもの．書き出すのは，切ったあとのことがある
+    APP.on('line', () => { due(); if (test.on) { if (waiting) t0 = APP.t; if (early) { early = false; test.start(APP.t); } waiting = false; t1 = APP.t; test.add(APP.rx); from = APP.sourceName(); } }); // 名前は測ったときのもの．書き出すのは，切ったあとのことがある
     APP.on('status', () => { if (APP.link.state === 'closed') finish(APP.link.ended ? APP.rx.last : APP.t); }); // ログの終わりと，利用者の切断．結果は残す
     APP.on('reset', (at) => { if (test.on && waiting && !at) early = true; else finish(APP.t); }); // 時計が変わる前に終える．まだ何も測っていなければ，移した先の最初の行から．途中へ移したときは，画面のために前の行も流れるので，始めない
     APP.on('source', (late) => { if (begun && (late === 'sim' || (late && t0 >= APP.link.since))) from = APP.sourceName(); else { if (test.on && !waiting) APP.say('静止試験　停止　基板の変化'); wipe(); } }); // つないだあとに届いた行だけなら，今の基板のもの．押したのは，「接続中」や「切断中」でもよい
   },
-  draw() { show(); },
+  draw() { due(); show(); },
 });
 })();

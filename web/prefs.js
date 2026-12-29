@@ -67,8 +67,68 @@ const fmt = [
 const fmtRules = [];
 
 /* ==== グラフ ==== */
-const graph = [];
-const graphRules = [];
+const LAYS = [['std', '標準'], ['head', '方位'], ['corr', '補正'], ['conf', '設定']]; // 配置（shell.js の LAYOUTS）
+const SPANS = [[10, '10 s'], [20, '20 s'], [30, '30 s'], [60, '60 s'], [120, '2 min'], [300, '5 min'], [600, '10 min']];
+const BANDS = [['hdg', '方位'], ['pitch', 'ピッチ'], ['hs', '方位のσ'], ['ps', 'ピッチのσ'], ['len', '基線長'], ['alt', '高さ'], ['sh', '水平 σ'], ['q', '解の種類'], ['age', '補正の古さ'], ['cn', '受信強度']]; // series.js の段
+const FIRST = { std: ['hdg', 'pitch', 'len', 'cn'], head: ['hdg', 'pitch', 'hs', 'len'], corr: ['q', 'age', 'sh'], conf: ['hdg', 'pitch', 'len', 'cn'] };
+/* 縦軸の下の端と上の端．空は自動 */
+const SCALE = 'ここはいつもm．目盛りは，今の長さの単位で出る';
+const axis = (part, key, name, unit, min, max, step, change) => [['lo', '下端', '下'], ['hi', '上端', '上']].map(([k, end, side]) => ({ id: `graph.y.${key}.${k}`, group: 'graph', part, name: `${name}の${end}`, type: 'number', init: null, empty: '自動', min, max, step, unit,
+  help: { what: `時系列の「${name}」の，縦軸の${side}の端．空なら，出ている値に合わせる．範囲の外は，段の端に▲か▼が出る．`, change } }));
+const EDGES = [
+  ...axis('縦軸，角度', 'hdg', '方位', '°', -180, 360, 0.1, '北をまたぐ範囲は，−10〜10のように入れる'),
+  ...axis('縦軸，角度', 'pitch', 'ピッチ', '°', -90, 90, 0.1),
+  ...axis('縦軸，角度', 'hs', '方位のσ', '°', 0, 180, 0.01),
+  ...axis('縦軸，角度', 'ps', 'ピッチのσ', '°', 0, 180, 0.01),
+  ...axis('縦軸，ほか', 'len', '基線長', 'm', 0, 100, 0.001, SCALE),
+  ...axis('縦軸，ほか', 'alt', '高さ', 'm', -500, 10000, 0.01, '標高と楕円体高の，出ている方に効く'),
+  ...axis('縦軸，ほか', 'sh', '水平 σ', 'm', 0, 1000, 0.001, SCALE),
+  ...axis('縦軸，ほか', 'age', '補正の古さ', 's', 0, 3600, 0.1),
+  ...axis('縦軸，ほか', 'cn', '受信強度', 'dB-Hz', 0, 99, 1),
+];
+const POINT = [{ id: 'scatter.center', is: ['point'] }];
+const PLACE = '「書き出す」のファイルにも入る．場所を知られたくなければ，空にしてから書き出す';
+const lacks = (get) => (get('scatter.center') === 'point' && (get('scatter.lat') === null || get('scatter.lon') === null) ? '緯度と経度の両方が必要' : '');
+const graph = [
+  ...LAYS.map(([id, name]) => ({ id: `graph.span.${id}`, group: 'graph', part: '時系列', name: `時系列の幅，${name}`, type: 'choice', init: 60, choices: SPANS,
+    help: { what: `配置「${name}」の，時系列の左端から右端までの時間．`, change: '時系列の枠の右上で選んでも，同じ値が変わる' } })),
+  ...LAYS.map(([id, name]) => ({ id: `graph.bands.${id}`, group: 'graph', part: '時系列', name: `段の種類と順番，${name}`, type: 'order', init: FIRST[id], choices: BANDS, least: 1,
+    help: { what: `配置「${name}」の時系列に出す段と，上からの順番．`, change: '段を増やすと1つが低くなり，目盛りの数字とσが減る．図の右クリックで選んでも，同じ値が変わる' } })),
+  { id: 'graph.width', group: 'graph', part: '時系列', name: '時系列の線の太さ', type: 'number', init: 1, min: 0.5, max: 4, step: 0.5, unit: 'px',
+    help: { what: '時系列の折れ線の太さ．', change: '太くすると，日なたや縮めた画像で見やすい．細かい揺れは，つぶれて見えなくなる' } },
+  { id: 'graph.sigma', group: 'graph', part: '時系列', name: 'σの計算範囲', type: 'choice', init: 'span', choices: [['span', '図の幅と同じ'], ...SPANS.filter(([s]) => s !== 20)],
+    help: { what: '時系列の右の欄のσ（ばらつき）を，新しい何秒の値で計算するか．', change: '受信機が見積もったσは変わらない．段が低いと，σは出ない' } },
+  ...EDGES,
+  { id: 'graph.least', group: 'graph', part: '縦軸，ほか', name: '自動の縦軸の最小の幅', type: 'number', init: 1, min: 0, max: 10, step: 0.1, unit: '倍',
+    help: { what: '自動の縦軸を，どこまで細かくするか．1は標準（方位1°，基線長1 cm，高さ5 cmなど）で，その何倍かを入れる．0は，限りなし．', change: '小さくすると細かい揺れが見え，大きくすると目立たなくなる' } },
+  { id: 'level.max', group: 'graph', part: '衛星レベル', name: '縦軸の上限', type: 'number', init: 55, min: 40, max: 99, step: 1, unit: 'dB-Hz',
+    help: { what: '衛星レベルの図の，上の端の受信強度．', change: '下げると，棒の差が大きく見える．上限を超えた棒は，上の端で止まる' } },
+  { id: 'level.sort', group: 'graph', part: '衛星レベル', name: '衛星の並び順', type: 'choice', init: 'id', choices: [['id', '番号'], ['cn', '強い順（主）'], ['el', '仰角の高い順'], ['diff', '主と副の差の大きい順']],
+    help: { what: '衛星系（GPSなど）ごとの，棒の並び．差の順では，片方だけで受けている衛星が先頭．', change: '強さと差の順では，棒が入れ替わる' } },
+  { id: 'level.numbers', group: 'graph', part: '衛星レベル', name: '衛星レベルの番号', type: 'onoff', init: true, help: { what: '棒の下に，衛星の番号を出す．切っても，棒に乗せると番号が出る．' } },
+  { id: 'level.under', group: 'graph', part: '衛星レベル', name: '番号の下の値', type: 'choice', init: 'sub', choices: [['sub', '副'], ['main', '主'], ['diff', '主と副の差'], ['off', 'なし']],
+    help: { what: '番号の下に出す受信強度 [dB-Hz]．「主と副の差」は，主から副を引いた値．', change: '副の線だけが悪いと，差がどの衛星でも同じだけ大きくなる' } },
+  { id: 'level.guide', group: 'graph', part: '衛星レベル', name: 'しきい値の線', type: 'onoff', init: false,
+    help: { what: '診断の「平均受信強度の下限」の高さに，破線を引く．主と副の値が同じなら黒の1本，違えば，主が青，副が朱．', change: '下限は「診断」の分類で変える．0と，縦軸の上限を超えるものは，線を引かない' } },
+  { id: 'sky.numbers', group: 'graph', part: '衛星配置', name: '衛星配置の番号', type: 'onoff', init: true, help: { what: '印の横に，衛星の番号を出す．切っても，印に乗せると番号が出る．' } },
+  { id: 'sky.step', group: 'graph', part: '衛星配置', name: '仰角の円の間隔', type: 'choice', init: 30, choices: [[10, '10°'], [15, '15°'], [30, '30°'], [45, '45°']], help: { what: '衛星配置の円を，仰角（見上げる角度）の何度おきに引くか．外の円は，いつも地平線．' } },
+  { id: 'sky.mask', group: 'graph', part: '衛星配置', name: '仰角の目安の線', type: 'number', init: 0, min: 0, max: 60, step: 1, unit: '°',
+    help: { what: '衛星配置に，この仰角の破線の円を引く．機体や建物で隠れる高さを入れると，見えにくい衛星が分かる．0は，引かない．', change: '目安の線だけで，使う衛星は変わらない' } },
+  { id: 'scatter.center', group: 'graph', part: '位置の散らばり', name: '基準点', type: 'choice', init: 'mean', choices: [['mean', '平均'], ['first', 'はじめの点'], ['point', '決めた点']], note: lacks,
+    help: { what: '図の中心．50%と95%も，ここからのずれ．「はじめの点」は，接続か「統計を消去」のあとの最初の点．', change: '「決めた点」に正しい位置を入れると，誤差が分かる' } },
+  { id: 'scatter.lat', group: 'graph', part: '位置の散らばり', name: '決めた点の緯度', type: 'number', init: null, empty: 'なし', min: -90, max: 90, step: 1e-9, unit: '°', with: POINT, note: lacks, help: { what: '基準点の緯度．度の小数で入れ，南緯は負の数．', change: PLACE } },
+  { id: 'scatter.lon', group: 'graph', part: '位置の散らばり', name: '決めた点の経度', type: 'number', init: null, empty: 'なし', min: -180, max: 180, step: 1e-9, unit: '°', with: POINT, note: lacks, help: { what: '基準点の経度．度の小数で入れ，西経は負の数．', change: PLACE } },
+  { id: 'scatter.points', group: 'graph', part: '位置の散らばり', name: '点の数', type: 'number', init: 3600, min: 100, max: 20000, step: 100, unit: '点',
+    help: { what: 'ためておく位置の数．新しいものから，この数まで．1 Hzなら，3600点で1時間．', change: '減らすと，古い点はすぐ消えて戻らない．増やすと，これから届く点からたまる' } },
+  { id: 'scatter.use', group: 'graph', part: '位置の散らばり', name: '使う解', type: 'choice', init: 'any', choices: [['any', '全部'], ['dgnss', 'DGNSS以上'], ['float', 'RTK Float以上'], ['fix', 'RTK Fix']],
+    help: { what: 'ためた位置のうち，図と計算に使う解の種類．', change: '「RTK Fix」では，測り始めの粗い位置が，50%と95%に混ざらない' } },
+  { id: 'scatter.radius', group: 'graph', part: '位置の散らばり', name: '外側の円の半径', type: 'number', init: null, empty: '自動', min: 0.005, max: 1000, step: 0.001, unit: 'm',
+    help: { what: '図の外側の円の半径．空なら，全部の点が入る大きさ．図に入らない点は「範囲外」として数を出す．', change: '決めておくと，条件を変えた2回を，同じ縮尺で比べられる' } },
+];
+const graphRules = EDGES.filter((_, i) => i % 2 === 0).map(({ id }, i) => { // 下端と上端の組
+  const lo = id, hi = EDGES[2 * i + 1].id, turn = lo.startsWith('graph.y.hdg.') ? 360 : Infinity, wide = (get) => get(hi) - get(lo) > turn;
+  return { ids: [lo, hi], ok: (get) => get(lo) === null || get(hi) === null || (get(lo) < get(hi) && !wide(get)), why: (get) => (wide(get) ? '下端から上端まで360°まで' : '下端が上端以上') };
+});
 
 /* ==== 診断 ==== */
 const limit = (id, name, unit, init, min, max, step, help, more) => ({ id, group: 'diag', part: 'しきい値', name, type: 'number', init, min, max, step, unit, help, ...more });
@@ -121,7 +181,12 @@ const key = [];
 const keyRules = [];
 
 /* ==== 試験 ==== */
-const test = [];
+const test = [
+  { id: 'test.staticStop', group: 'test', part: '自動で止める', name: '静止試験を自動で止める時間', type: 'number', init: 0, min: 0, max: 240, step: 0.5, unit: '分',
+    help: { what: '静止試験を，最初の行からこの時間で止める．0は，止めない．ログの再生では，記録の中の時間で測る．', change: '条件を変えて比べるときは，長さをそろえる' } },
+  { id: 'test.pointStop', group: 'test', part: '自動で止める', name: '2点の差を自動で止める時間', type: 'number', init: 0, min: 0, max: 3600, step: 1, unit: 's',
+    help: { what: '点Aと点Bを，それぞれ最初の点からこの時間で止める．0は，止めない．ログの再生では，記録の中の時間で測る．', change: '点Aと点Bの長さがそろう．止め忘れて動かした分も混ざらない' } },
+];
 const testRules = [];
 
 /* ==== 表はここまで ==== */

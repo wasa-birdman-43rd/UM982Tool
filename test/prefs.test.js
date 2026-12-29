@@ -15,10 +15,20 @@ const INIT = {
   'fmt.heading': '360', 'fmt.angleDigits': 1, 'fmt.sigmaDigits': 2, 'fmt.testAngleDigits': 3,
   'fmt.speed': 'ms', 'fmt.speedDigits': 2, 'fmt.length': 'm', 'fmt.lengthDigits': 3, 'fmt.testLengthDigits': 4,
   'fmt.cnDigits': 0, 'fmt.csv': 'same',
+  /* グラフ */
+  'graph.span.std': 60, 'graph.span.head': 60, 'graph.span.corr': 60, 'graph.span.conf': 60,
+  'graph.bands.std': ['hdg', 'pitch', 'len', 'cn'], 'graph.bands.head': ['hdg', 'pitch', 'hs', 'len'], 'graph.bands.corr': ['q', 'age', 'sh'], 'graph.bands.conf': ['hdg', 'pitch', 'len', 'cn'],
+  'graph.width': 1, 'graph.sigma': 'span', 'graph.least': 1,
+  'graph.y.hdg.lo': null, 'graph.y.hdg.hi': null, 'graph.y.pitch.lo': null, 'graph.y.pitch.hi': null, 'graph.y.hs.lo': null, 'graph.y.hs.hi': null, 'graph.y.ps.lo': null, 'graph.y.ps.hi': null,
+  'graph.y.len.lo': null, 'graph.y.len.hi': null, 'graph.y.alt.lo': null, 'graph.y.alt.hi': null, 'graph.y.sh.lo': null, 'graph.y.sh.hi': null, 'graph.y.age.lo': null, 'graph.y.age.hi': null, 'graph.y.cn.lo': null, 'graph.y.cn.hi': null,
+  'level.max': 55, 'level.sort': 'id', 'level.numbers': true, 'level.under': 'sub', 'level.guide': false, 'sky.numbers': true, 'sky.step': 30, 'sky.mask': 0,
+  'scatter.center': 'mean', 'scatter.lat': null, 'scatter.lon': null, 'scatter.points': 3600, 'scatter.use': 'any', 'scatter.radius': null,
   /* 診断 */
   'diag.silent': 3, 'diag.bad': 2, 'diag.badLines': 300, 'diag.cnMain': 35, 'diag.cnSub': 35, 'diag.satMain': 10, 'diag.satSub': 10, 'diag.sigma': 1, 'diag.len': 3, 'diag.age': 15,
   'diag.useMain': true, 'diag.useFix': true, 'diag.useSub': true, 'diag.useHeading': true, 'diag.useCorr': true, 'diag.fixLevel': 'any', 'diag.headingInt': false,
   'diag.sound': 'off', 'diag.volume': 50, 'diag.repeat': 0, 'diag.flash': 'off', 'diag.hold': 2,
+  /* 試験 */
+  'test.staticStop': 0, 'test.pointStop': 0,
 };
 test('初期値が，手で書いた表と，欠けも余りもなく同じ', () => A.deepEqual(Object.fromEntries(PREFS.ITEMS.map((x) => [x.id, x.init])), INIT));
 

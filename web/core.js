@@ -335,7 +335,7 @@ class Rx {
   renew() { Object.assign(this, { last: null, cfg: {}, ver: null, port: null, _list: null }); }
   /* 「統計を消去」．今の値，設定，CSVの行は残す */
   clear() {
-    Object.assign(this, { lines: 0, bad: 0, bytes: 0, _pos: [], _ell: [], _series: {}, _win: new Uint8Array(WINDOW) });
+    Object.assign(this, { lines: 0, bad: 0, bytes: 0, _pos: [], _ell: [], _first: {}, _series: {}, _win: new Uint8Array(WINDOW) });
   }
   /* 余分にたまった分は，読むときに捨てる */
   get raw() { return keep(this._raw, this.maxRaw); }
@@ -345,6 +345,8 @@ class Rx {
     const { pos } = this, d = this._ell.length - pos.length;
     return key === 'ell' ? pos.map((p, i) => ({ ...p, alt: this._ell[d + i] })) : pos;
   }
+  /* 「統計を消去」のあとの，はじめの位置．古い点を捨てても変わらない．okは，使う解の種類を選ぶ関数 */
+  first(ok = () => true) { return Object.entries(this._first).filter(([q]) => ok(+q)).map(([, p]) => p).sort((a, b) => a.t - b.t)[0] || null; }
   get rows() { this._oldRows(); return this._rows; }
   note(kind, text, t) {
     this._raw.push({ seq: ++this._seq, kind, text, t });
@@ -480,6 +482,7 @@ class Rx {
     this._add('age', t, age);
     if (lat !== null && lon !== null) {
       this._pos.push({ t, lat, lon, alt, q });
+      this._first[q] ||= { t, lat, lon }; // 解の種類ごとの，はじめの点
       this._ell.push(ell);
       for (const a of [this._pos, this._ell]) if (a.length > this.maxPos + SLACK) keep(a, this.maxPos);
     }
@@ -642,6 +645,7 @@ const TH = {
   get cn() { return PREFS.get('diag.cnMain'); }, get cnSub() { return PREFS.get('diag.cnSub'); }, get sat() { return PREFS.get('diag.satMain'); }, get satSub() { return PREFS.get('diag.satSub'); },
   get hs() { return PREFS.get('diag.sigma'); }, get len() { return Math.round(PREFS.get('diag.len') * 100) / 1e4; }, get bad() { return PREFS.get('diag.bad') / 100; }, get age() { return PREFS.get('diag.age'); } };
 const RANK = { 1: 1, 2: 2, 5: 3, 4: 4 }, NEED = { any: 0, dgnss: 2, float: 3, fix: 4 }; // 解の種類の細かさの順．ほかの種類は0
+const reach = (q, need) => (RANK[q] || 0) >= NEED[need]; // 解の種類qが，needに届いているか
 const USE = { main: 'diag.useMain', fix: 'diag.useFix', sub: 'diag.useSub', heading: 'diag.useHeading', corr: 'diag.useCorr' }; // 通信は外せない．外すと「受信なし」が隠れる
 const TITLES = { link: '通信', main: '主アンテナ', fix: '測位', sub: '副アンテナ', heading: '方位', corr: '補正データ' };
 
@@ -694,7 +698,7 @@ function check(rx, { now, state, since = null, base = null, corr = null, ended =
   if (!g && soon(STALE)) wait('fix');
   else if (!g) add('fix', 'warn', 'GGAなし', '基本の出力', 'GGAなし');
   else if (!g.q) add('fix', 'bad', '測位なし', '主アンテナの接続，上空の見通し', '測位なし');
-  else if ((RANK[g.q] || 0) < NEED[PREFS.get('diag.fixLevel')]) add('fix', 'warn', QUAL[g.q], '補正データ，上空の見通し', '解の種類');
+  else if (!reach(g.q, PREFS.get('diag.fixLevel'))) add('fix', 'warn', QUAL[g.q], '補正データ，上空の見通し', '解の種類');
   else add('fix', 'ok', QUAL[g.q]);
   antenna('sub', 's', 'GPGSVH', TH.cnSub, TH.satSub);
 
@@ -864,6 +868,6 @@ class Demo {
 }
 
 const api = { Rx, Demo, diagnose, baseDiff, lineTime, hms, csv, SETTINGS, OUTPUTS, BASIC, READ, values, commands, valid, danger, exportConfig, importConfig,
-  fieldNames, FIELDS, COLUMNS, QUAL, SYS, ST, TH, STALE, SAT_STALE, SCENARIOS, nmea, uni, reply, nmeaSum, crc32 };
+  fieldNames, FIELDS, COLUMNS, QUAL, reach, SYS, ST, TH, STALE, SAT_STALE, SCENARIOS, nmea, uni, reply, nmeaSum, crc32 };
 if (typeof module !== 'undefined') module.exports = api; else root.UM = api;
 })(this);

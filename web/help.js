@@ -279,16 +279,16 @@ const HELP = {
   'level.main': { title: '主の衛星数 [機]', what: '主アンテナで受けている衛星の数．「—」は，この出力が届いていない印．', guide: '{diag.satMain}機以上{mark:diag.satMain}', src: '`GPGSV`' },
   'level.sub': { title: '副の衛星数 [機]', what: '副アンテナで受けている衛星の数．「—」は，この出力が届いていない印．', guide: '{diag.satSub}機以上{mark:diag.satSub}', src: '`GPGSVH`' },
   'level.unit': { title: 'dB-Hz', what: '受信強度の単位．雑音に比べた電波の強さで，大きいほどよく受けている．', guide: '平均{tell:cn} dB-Hz以上{mark:diag.cnMain,diag.cnSub}' },
-  'level.bars': { title: '衛星の受信強度 [dB-Hz]', what: '衛星ごとの受信強度．青が主，朱が副で，番号の下の数字は副の値．棒に乗せると，仰角（見上げる角度）と方位角も出る．', src: '`GPGSV`，`GPGSVH`' },
+  'level.bars': { title: '衛星の受信強度 [dB-Hz]', what: '衛星ごとの受信強度．青が主，朱が副{tell:under}．{tell:bars}棒に乗せると，仰角（見上げる角度）と方位角も出る．', src: '`GPGSV`，`GPGSVH`' },
 
-  'series.pane': { title: '時系列', what: '値の移り変わり．右の数字は今の値で，その下のσは，出ている時間のばらつき．図に乗せると，その時刻の値が出る．', change: '図の右クリックか`Enter`で，出す段を選ぶ．配置ごとに，次の起動でも残る．' },
-  'series.span': { title: '時間の幅', what: '図の左端から右端までの時間．', change: 'すぐ効く．σを計算する範囲も変わる．配置ごとに，次の起動でも残る．10分より前の値は，たまらない．' },
-  'series.hdg': { title: '方位 [°]', what: '主から副へ向かう向き．真北が0°，時計回り．{tell:west}下のσは，出ている時間のばらつきで，受信機の見積もりとは別．', src: '`UNIHEADINGA`' },
-  'series.pitch': { title: 'ピッチ [°]', what: '主から見た，副の上下の傾き．正負の向きは，実機で確かめていない．下のσは，出ている時間のばらつき．', src: '`UNIHEADINGA`' },
+  'series.pane': { title: '時系列', what: '値の移り変わり．右の数字は今の値で，その下のσは，{tell:spread}．図に乗せると，その時刻の値が出る．', change: '図の右クリックか`Enter`で，出す段を選ぶ．配置ごとに，次の起動でも残る．' },
+  'series.span': { title: '時間の幅', what: '図の左端から右端までの時間．', change: 'すぐ効く．{tell:spans}配置ごとに，次の起動でも残る．10分より前の値は，たまらない．' },
+  'series.hdg': { title: '方位 [°]', what: '主から副へ向かう向き．真北が0°，時計回り．{tell:west}下のσは，{tell:spread}で，受信機の見積もりとは別．', src: '`UNIHEADINGA`' },
+  'series.pitch': { title: 'ピッチ [°]', what: '主から見た，副の上下の傾き．正負の向きは，実機で確かめていない．下のσは，{tell:spread}．', src: '`UNIHEADINGA`' },
   'series.hs': { title: '方位のσ [°]', what: '受信機が見積もった方位のばらつき．本当の誤差とは限らない．', guide: '{diag.sigma}°まで{mark:diag.sigma}', src: '`UNIHEADINGA`' },
   'series.ps': { title: 'ピッチのσ [°]', what: '受信機が見積もったピッチのばらつき．本当の誤差とは限らない．', src: '`UNIHEADINGA`' },
-  'series.len': { title: '基線長{in:length}', what: '計算で出た，2本のアンテナの間隔．実物の間隔は変わらないので，揺れたら方位も疑う．下のσは，出ている時間のばらつき．', guide: '巻尺の値との差は±{length:diag.len} {unit:length}まで{mark:diag.len}', src: '`UNIHEADINGA`' },
-  'series.alt': { title: '{name:height} [m]', what: '{tell:zero}からの，主アンテナの高さ．下のσは，出ている時間のばらつき．', src: '`GPGGA`' },
+  'series.len': { title: '基線長{in:length}', what: '計算で出た，2本のアンテナの間隔．実物の間隔は変わらないので，揺れたら方位も疑う．下のσは，{tell:spread}．', guide: '巻尺の値との差は±{length:diag.len} {unit:length}まで{mark:diag.len}', src: '`UNIHEADINGA`' },
+  'series.alt': { title: '{name:height} [m]', what: '{tell:zero}からの，主アンテナの高さ．下のσは，{tell:spread}．', src: '`GPGGA`' },
   'series.sh': { title: '水平 σ{in:length}', what: '受信機が見積もった，水平方向の位置のばらつき．本当の誤差とは限らない．', src: '`GPGST`' },
   'series.q': { title: '解の種類', what: `位置をどう求めたか．${QUALITY}`, src: '`GPGGA`' },
   'series.age': { title: '補正の古さ [s]', what: '解に使っている補正データの古さ．補正データを使っていない間は「—」．', src: '`GPGGA`' },
@@ -316,7 +316,7 @@ const HELP = {
   'heading.zero': { title: '0にする', what: '今の方位を，「相対」の0にする．基板の設定は変わらない．', change: '切断してつなぐか，ログの位置を移すと消える．線が抜けて，自動で戻ったときは残る．' },
 
   'sky.pane': { title: '衛星配置', what: '上空の衛星の位置．中心が真上，外の円が地平線，上が北．番号の頭の文字は衛星系で，GはGPS，RはGLONASS，EはGalileo，CはBeiDou，JはQZSS．', src: '`GPGSV`，`GPGSVH`' },
-  'sky.plot': { title: '衛星配置の印', what: '青い塗りは主と副の両方，青い枠は主だけ，朱の枠は副だけで受けている衛星．内側の円は，仰角（見上げる角度）が30°と60°の所．' },
+  'sky.plot': { title: '衛星配置の印', what: '青い塗りは主と副の両方，青い枠は主だけ，朱の枠は副だけで受けている衛星．内側の円は，仰角（見上げる角度）が{tell:rings}の所．{tell:mask}' },
 
   'nav.pane': { title: '測位', what: '主アンテナの位置と時刻，受信の状態．3秒届かない値は「—」になる．' },
   'nav.utc': { title: '時刻（{name:time}）', what: '{tell:clock}', src: '`GPGGA`' },
@@ -379,17 +379,17 @@ const HELP = {
   'rtcm.bad': { title: 'CRCエラー [回]', what: '番号ごとの，検査が合わなかった回数．番号まで化けたものは，見出しの合計にだけ入る．' },
 
   /* ---- 解析 ---- */
-  'scatter.pane': { title: '位置の散らばり', what: '位置が，平均からどれだけずれたか．新しい3600点まで．「統計を消去」で，数え直す．', src: '`GPGGA`' },
-  'scatter.plot': { title: '散らばりの図', what: '中心が平均の位置，上が北で，点の形は解の種類．左上が円の間隔，右上が外側の円の半径．黒い実線は50%，破線は95%の点が入る円．' },
-  'scatter.r50': { title: '50%{in:length}', what: '点の50%が入る円の半径．平均からのずれで，本当の位置からの誤差ではない．' },
-  'scatter.r95': { title: '95%{in:length}', what: '点の95%が入る円の半径．平均からのずれで，本当の位置からの誤差ではない．' },
-  'scatter.count': { title: '点数', what: '図と計算に使っている位置の数．測位できたときだけ数える．' },
+  'scatter.pane': { title: '位置の散らばり', what: '位置が，{tell:middle}からどれだけずれたか．新しい{scatter.points}点まで．「統計を消去」で，数え直す．', src: '`GPGGA`' },
+  'scatter.plot': { title: '散らばりの図', what: '中心が{tell:origin}，上が北で，点の形は解の種類．左上が円の間隔，右上が外側の円の半径．黒い実線は50%，破線は95%の点が入る円．{tell:outside}' },
+  'scatter.r50': { title: '50%{in:length}', what: '点の50%が入る円の半径．{tell:from}' },
+  'scatter.r95': { title: '95%{in:length}', what: '点の95%が入る円の半径．{tell:from}' },
+  'scatter.count': { title: '点数', what: '図と計算に使っている位置の数．測位できたときだけ数える．{tell:solution}' },
   'scatter.lat': { title: '平均緯度{in:lat}', what: '図の中心の緯度．' },
   'scatter.lon': { title: '平均経度{in:lat}', what: '図の中心の経度．' },
   'scatter.alt': { title: '平均{name:height} [m]', what: '図に使った点の，{name:height}（{tell:level}からの高さ）の平均．' },
 
   'static.pane': { title: '静止試験', what: '動かさずに置いた間の，値のばらつきを測る．枠を閉じても続き，切断か，ログの終わりで止まる．デモ，ログ，基板の間で替えるか，別のログを開くと，結果は消える．', src: '`UNIHEADINGA`，`GPGGA`' },
-  'static.start': { title: '開始', what: '測り始める．前の結果は消える．' },
+  'static.start': { title: '開始', what: '測り始める．前の結果は消える．{tell:still}' },
   'static.stop': { title: '停止', what: '測り終える．結果は，次の「開始」か，デモ，ログ，基板の間で替えるか，別のログを開くまで残る．' },
   'static.dur': { title: '経過時間', what: '「開始」からの時間．時:分:秒．ログの再生で3秒に縮めた空白は，元の長さで数える．' },
   'static.csv': { title: 'CSVで書き出す', what: '下の表と，平均の位置，受信元の名前をファイルに書き出す．偽データなら，名前に`_sim`が付く．' },
@@ -411,9 +411,9 @@ const HELP = {
   'static.quality': { title: '解の種類', what: '測っている間の，位置の解の種類．途中で変わると「混在」になり，東西，南北，高さのσは，その変わり目の飛びも含む．', src: '`GPGGA`' },
 
   'twopoint.pane': { title: '2点の差', what: '主アンテナを2か所に順に置き，点Aから見た点Bの距離と方位を出す．枠を閉じても続き，切断か，ログの終わりで止まる．デモ，ログ，基板の間で替えるか，別のログを開くと，結果は消える．', src: '`GPGGA`' },
-  'twopoint.startA': { title: '点Aの開始', what: '点Aの位置をため始める．前の点Aの値は消える．点Bを測っている間は使えない．' },
+  'twopoint.startA': { title: '点Aの開始', what: '点Aの位置をため始める．前の点Aの値は消える．点Bを測っている間は使えない．{tell:point}' },
   'twopoint.stopA': { title: '点Aの停止', what: '点Aを測り終え，平均を決める．' },
-  'twopoint.startB': { title: '点Bの開始', what: '点Bの位置をため始める．前の点Bの値は消える．点Aを測っている間は使えない．' },
+  'twopoint.startB': { title: '点Bの開始', what: '点Bの位置をため始める．前の点Bの値は消える．点Aを測っている間は使えない．{tell:point}' },
   'twopoint.stopB': { title: '点Bの停止', what: '点Bを測り終え，平均を決める．' },
   'twopoint.csv': { title: 'CSVで書き出す', what: '2点の差と，点ごとの値，受信元の名前をファイルに書き出す．偽データなら，名前に`_sim`が付く．' },
   'twopoint.item': { title: '項目', what: '点ごとの，平均の位置とばらつき．' },
@@ -506,6 +506,8 @@ for (const x of PREFS.ITEMS) HELP[`prefs.${x.id}`] = { title: `${x.name}${x.unit
 const any = (ids) => ids.split(',').some((id) => PREFS.changed(id));
 /* 選び方で文ごと替わる所．はじめの値では，どれも前からの文と同じ */
 const is = (id, v) => PREFS.get(id) === v, same = (a, b) => is(a, PREFS.get(b));
+/* 散らばりの基準点．決めた点は，緯度と経度がそろうまで使わない（panes/scatter.js） */
+const center = () => (is('scatter.center', 'point') && ['lat', 'lon'].some((k) => is(`scatter.${k}`, null)) ? 'mean' : PREFS.get('scatter.center'));
 const TELL = {
   zero: () => (is('fmt.height', 'ell') ? '楕円体（地球の形を表す，高さ0の面）' : '平均海面'),
   level: () => (is('fmt.height', 'ell') ? '楕円体' : '平均海面'),
@@ -519,6 +521,20 @@ const TELL = {
   fixGuide: () => (is('diag.fixLevel', 'any') ? '' : `${PREFS.text('diag.fixLevel')}（環境設定）`),
   int: () => (PREFS.get('diag.headingInt') ? '環境設定で，方位の解が整数解でないときも「注意」にしている．' : ''),
   intGuide: () => (PREFS.get('diag.headingInt') ? '，整数解' : ''),
+  spread: () => (is('graph.sigma', 'span') ? '出ている時間のばらつき' : `新しい${PREFS.text('graph.sigma')}のばらつき`),
+  spans: () => (is('graph.sigma', 'span') ? 'σを計算する範囲も変わる．' : ''),
+  under: () => { const what = { sub: '副の値', main: '主の値', diff: '主から副を引いた差' }[PREFS.get('level.under')]; return what ? `で，${PREFS.get('level.numbers') ? '番号' : '棒'}の下の数字は${what}` : ''; },
+  bars: () => `${is('level.sort', 'id') ? '' : `並びは${PREFS.text('level.sort')}．`}${PREFS.get('level.guide') ? '破線は，診断の下限．' : ''}`,
+  rings: () => ({ 10: '10°おき', 15: '15°おき', 30: '30°と60°', 45: '45°' })[PREFS.get('sky.step')],
+  mask: () => (PREFS.get('sky.mask') ? `破線は，環境設定で決めた仰角${PREFS.text('sky.mask')}°．` : ''),
+  middle: () => (center() === 'mean' ? '平均' : PREFS.text('scatter.center')),
+  origin: () => (center() === 'mean' ? '平均の位置' : TELL.middle()),
+  center: () => (center() === 'mean' ? '図の中心の' : '点を平均した'),
+  from: () => (center() === 'point' ? '決めた点からのずれ．決めた点が正しければ，本当の位置からの誤差になる．' : `${TELL.middle()}からのずれで，本当の位置からの誤差ではない．`),
+  outside: () => (is('scatter.radius', null) ? '' : '「範囲外」は，図に入らない点の数．'),
+  solution: () => (is('scatter.use', 'any') ? '' : `${PREFS.text('scatter.use')}の解だけ．`),
+  still: () => (PREFS.get('test.staticStop') ? `${PREFS.text('test.staticStop')}分で，自動で止まる．` : ''),
+  point: () => (PREFS.get('test.pointStop') ? `${PREFS.text('test.pointStop')} sで，自動で止まる．` : ''),
   use: () => (['Main', 'Fix', 'Sub', 'Heading', 'Corr'].every((k) => PREFS.get(`diag.use${k}`)) ? '' : '「対象外」は，環境設定で外した項目．'),
 };
 const MARKS = {
@@ -528,6 +544,8 @@ const MARKS = {
   mark: (ids) => (any(ids) ? '（環境設定）' : '（仮）'), first: (ids) => (any(ids) ? 'の初期値' : ''),
 };
 const filled = (s) => s.replace(/\{(?:(\w+):)?([\w.,]+)\}/g, (whole, kind, arg) => (kind ? MARKS[kind](arg) : arg.includes('.') ? PREFS.text(arg) : whole)); // 点のない {date} などは，利用者が書く字
+/* 「図の中心の緯度」は，基準点が平均のときだけ */
+for (const h of Object.values(HELP)) if (h.what && h.what.startsWith('図の中心の')) h.what = h.what.replace('図の中心の', '{tell:center}');
 const marked = Object.values(HELP).flatMap((h) => [h, ...(h.text ? [h.text] : [])]).flatMap((at) => Object.keys(at).filter((k) => typeof at[k] === 'string' && at[k].includes('{')).map((k) => [at, k, at[k]]));
 /* 環境設定が変わるたびに呼ぶ．HELP の番号には見えない．空になった欄は，ないのと同じ */
 Object.defineProperty(HELP, 'fill', { value: () => { for (const [at, k, raw] of marked) at[k] = filled(raw) || undefined; } });

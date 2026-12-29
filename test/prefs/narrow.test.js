@@ -16,7 +16,7 @@ const lines = ({ lat = '3523.7100', lon = '13614.7700,E', alt = '86.4567', headi
   ['nmea', `GNGGA,153000.00,${lat},N,${lon},1,20,0.6,${alt},M,37.1,M,,`], ['nmea', `GNRMC,153000.00,A,${lat},N,${lon},10.0,200.0,271226,,,A,V`], ['nmea', 'GNGST,153000.00,1.0,,,,0.3,0.4,0.9'],
   ['uni', `UNIHEADINGA,89,GPS,FINE,2451,55818000,0,0,18,11;SOL_COMPUTED,NARROW_INT,${len},${heading},${pitch},0.0000,0.1234,0.8000,"999",29,25,25,21,3,01,3,f3`]];
 const put = (p, set) => p.evaluate((s) => src.lines(s.map(([kind, t]) => UM[kind](t)), 0), set);
-const prefs = (p, set) => p.evaluate((s) => { PREFS.resetAll(); for (const [k, v] of Object.entries(s)) { const r = PREFS.set(`fmt.${k}`, v); if (!r.ok) throw new Error(k + r.why); } }, set);
+const prefs = (p, set) => p.evaluate((s) => { PREFS.resetAll('fmt'); for (const [k, v] of Object.entries(s)) { const r = PREFS.set(`fmt.${k}`, v); if (!r.ok) throw new Error(k + r.why); } }, set);
 /* 字が欄に入らない所と，横に送る枠 */
 const cut = (p, sel) => p.evaluate((s) => {
   const body = document.querySelector(s), out = body.scrollWidth > body.clientWidth ? [`横に送る ${body.scrollWidth}/${body.clientWidth}`] : [];
