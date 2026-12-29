@@ -78,7 +78,7 @@ APP.pane({
     body.append(canvas, cursor);
     body.addEventListener('contextmenu', menu);
     canvas.addEventListener('pointermove', (e) => {
-      const x = e.offsetX, on = !!plot && x >= plot.x0 && x <= plot.x1;
+      const x = PLOT.scale === 1 ? e.offsetX : APP.at(e).x - APP.rect(canvas).left, on = !!plot && x >= plot.x0 && x <= plot.x1;
       cursor.hidden = !on;
       if (on) { cursor.style.left = `${x}px`; cursor.style.height = `${plot.bottom}px`; }
     });

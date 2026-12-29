@@ -44,7 +44,7 @@
 (function (root) {
 'use strict';
 
-const FRAME = 100; // 描画の間隔[ms]
+const FRAME = 100; // 時計を進める間隔[ms]．描く間隔は look.rate
 const REPLY = 1000, BACK = 15000; // 返事と，再起動からの戻りを待つ時間[ms]
 const BAUDS = [9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600];
 const SCENES = { ok: '正常', weak: '副アンテナが弱い', noslave: '副アンテナが未接続', noant: '主アンテナが未接続', garbage: '文字化け', cut: '5秒の無音', mute: '出力なし', rtk: '補正データあり' };
@@ -71,6 +71,8 @@ const WIDE = { message: 190, diag: 250, nav: 230, heading: 240, sky: 200, static
 /* 枠を出すのに要る幅．列がこれより狭ければ，広げて出す．図と，狭い幅の形がある表は，WIDEより狭くても使える */
 const LEAST = { ...WIDE, level: 240, series: 240, console: 240, rtcm: 240, fields: 240, static: 348, twopoint: 292 };
 const GROW = { diag: 0, nav: 0, console: 0, level: 0.25 }; // 余りを受け取る割合
+/* 枠の中の，高さが変わる行の数．環境設定で行を19 pxより高くしたときは，この分だけ上の高さに足す．診断は，どれだけ低くしても全部を見せる */
+const LINES = { diag: 7, nav: 13, static: 9, twopoint: 9, corr: 13, scatter: 6 };
 const GAP = 4, PAD = 4, HARD = 44, NARROW = 120; // HARDとNARROWは，仕切り線で縮められる限度．高さと幅
 
 const events = {}, panes = new Map(), settings = { version: 1, port: null, baud: 'auto', base: null, hints: true, layout: 'std', layouts: {}, corr: {}, prefs: {} };
@@ -160,6 +162,7 @@ function load(saved) {
   APP.base = settings.base;
   const { bad, unknown } = PREFS.load(s.prefs);
   settings.prefs = PREFS.saved();
+  dress();
   HELP.fill();
   told = copy();
   const lost = [bad.length && `使えない値 ${bad.length}　${APP.prefs.some(bad)}`, unknown && `新しい版の項目 ${unknown}`].filter(Boolean);
@@ -171,10 +174,60 @@ PREFS.on((ids) => {
   settings.prefs = PREFS.saved();
   APP.save();
   if (ids.some((id) => PREFS.item(id).py)) tellPython();
+  if (ids.some((id) => PREFS.item(id).group === 'look')) dress();
   HELP.fill();
   emit('prefs', ids);
   APP.redraw();
 });
+PREFS.bind('look.hints', { get: () => settings.hints, set: (v) => { settings.hints = v; } }); // 「ヘルプ」の「ヒントを出す」と同じ所に持つ
+
+/* ---- 見た目（環境設定の look）．色，書体，拡大，行の高さは，style.css の変数を替えるだけ ---- */
+const SMALLEST = [910, 512]; // 4つの配置が崩れない，一番小さい窓．1366×768で18 pxまで（test/prefs/looks.test.js）
+/* 今の窓で使える，一番大きい字 */
+const largest = () => Math.max(12, Math.floor(12 * Math.min(innerWidth / SMALLEST[0], innerHeight / SMALLEST[1])));
+/* 選んだ主と副の色が，今の配色で使えるか．字にも使うので，字の比で見る．見出しの上の副は，標準の色でも4.5に届かない */
+function usable(css, pair) {
+  const of = (name) => css.getPropertyValue(`--${name}`).trim(), theme = PREFS.get('look.theme'), least = theme === 'high' ? 7 : 4.5, on = (color, grounds, r) => grounds.every((g) => PLOT.contrast(color, of(g)) >= r);
+  const good = pair.map((c, i) => (c && on(c, i ? ['pane'] : ['pane', 'warn', 'bad'], least) && on(c, ['cap', 'act'], theme === 'std' ? 3 : least) ? c : null));
+  return PLOT.apart(good[0] || of('main'), good[1] || of('slave')) >= 40 ? good : [null, null];
+}
+let colors = [null, null];
+function dress() {
+  const page = document.documentElement, { style } = page, put = (name, v) => { if (v == null) style.removeProperty(name); else style.setProperty(name, v); };
+  const theme = PREFS.get('look.theme'), row = PREFS.get('look.row'), faces = [['--ui', 'look.font'], ['--mono', 'look.mono']], css = getComputedStyle(page);
+  for (const name of ['--main', '--slave', '--ui', '--mono']) put(name, null);
+  if (theme === 'std') delete page.dataset.theme; else page.dataset.theme = theme;
+  colors = usable(css, [PREFS.get('look.main'), PREFS.get('look.sub')]);
+  put('--main', colors[0]);
+  put('--slave', colors[1]);
+  for (const [name, id] of faces) if (PREFS.changed(id)) put(name, `"${PREFS.get(id)}",${css.getPropertyValue(name)}`);
+  put('--row', row === 19 ? null : `${row}px`);
+  PLOT.paint();
+  if (!PREFS.get('look.hints')) unhint();
+  enlarge();
+  if (APP.view) place(); // 行の高さで，枠の高さが変わる
+}
+/* 画面全体の拡大．字だけを大きくすると，決まった幅の列からはみ出す．窓に入りきらない大きさにはしない */
+function enlarge() {
+  const k = Math.min(PREFS.get('look.text'), largest()) / 12, { style } = document.documentElement;
+  if (k === PLOT.scale) return false;
+  PLOT.scale = k;
+  style.zoom = k === 1 ? '' : k;
+  if (k === 1) style.removeProperty('--zoom'); else style.setProperty('--zoom', k);
+  return true;
+}
+root.addEventListener('resize', () => { enlarge(); if (APP.view) place(); }); // 枠の場所の大きさは，拡大と窓が一緒に変わると，前と同じになることがある
+/* その書体がPCにあるか．なければ，どの書体を次に書いても，次の書体と同じ幅になる */
+const pen = document.createElement('canvas').getContext('2d'), wide = (font) => { pen.font = `40px ${font}`; return pen.measureText('あ設定ABCil10').width; };
+const lacks = (id) => PREFS.changed(id) && ['monospace', 'serif'].every((next) => wide(`"${PREFS.get(id)}",${next}`) === wide(next)) && 'PCにない書体．標準の書体で表示';
+/* 環境設定の行に出す注意 */
+for (const [id, note] of Object.entries({
+  'look.text': () => PREFS.get('look.text') > largest() && `今の窓では ${largest()} pxまで`,
+  'look.main': () => PREFS.get('look.main') && !colors[0] && 'この配色では使えない色．配色の色で表示',
+  'look.sub': () => PREFS.get('look.sub') && !colors[1] && 'この配色では使えない色．配色の色で表示',
+  'look.font': () => lacks('look.font'), 'look.mono': () => lacks('look.mono'),
+})) PREFS.item(id).note = () => note() || '';
+
 let telling = Promise.resolve();
 /* 前の返事を待ってから，今の値の全部を渡す */
 function tellPython() {
@@ -586,7 +639,7 @@ const ACTS = {
   clear: { label: '統計を消去', run: () => APP.rx.clear() },
 
   manual: { label: '使い方', key: 'F1', can: () => has('manual'), run: (at) => { APP.manualAt = at || ''; if (maxed !== 'manual') peek = { back: maxed }; maxed = 'manual'; place(); } },
-  hints: { label: 'ヒントを出す', check: () => settings.hints, run: () => { settings.hints = !settings.hints; unhint(); APP.save(); } },
+  hints: { label: 'ヒントを出す', check: () => settings.hints, run: () => PREFS.set('look.hints', !settings.hints) },
   about: { label: '版の情報', run: async () => { const r = APP.api ? await call('info') : {}; await dialog('版の情報', `UM-center　${r.version || '—'}\n作者　WASA 43代 鳥人間電装班\n© 2026 WASA 43代 鳥人間電装班\nWASA電装班の自作ソフト．u-blox，Unicoreとは関係ありません`, ['閉じる']); } },
   console: { can: () => has('console'), run: () => { show('console'); requestAnimationFrame(() => { const i = document.querySelector('#cmd input'); if (i) i.focus(); }); } },
 };
@@ -715,21 +768,40 @@ const pick = (name, values, names) => (e) => APP.popup(values.map((v, i) => ({ l
 const current = { baud: () => settings.baud, speed: () => (isLog() ? APP.src.speed : 1), layout: () => settings.layout };
 const portName = (p) => (!p ? '—' : p.demo ? 'デモ' : [p.device, String(p.name || '').replace(/\s*\(COM\d+\)\s*$/, '')].filter((s, i, a) => s && (!i || s !== a[0])).join('　'));
 
+/* ツールバーの，出すものと並び．接続，ポート，通信速度は，いつも左にある．絵のボタンどうしの間には，区切り線を入れない */
+const ICON = ['record', 'log', 'pause'], LOGS = ['play', 'step', 'speed', 'seek'], blocks = {};
+let lined = '';
+function lineup() {
+  const chosen = PREFS.get('look.toolbar'), list = isLog() && !chosen.includes('log') ? ['log', ...chosen] : chosen, key = String(list); // ログは，ほかに操作する所がない
+  if (key === lined) return;
+  lined = key;
+  const at = document.activeElement, out = [tools.connect, tools.port, tools.baud];
+  list.forEach((id, i) => {
+    if (!i || !ICON.includes(id) || !ICON.includes(list[i - 1])) out.push(el('i'));
+    if (id === 'log' && list[i + 1] === 'pause') out.push(tools.play, tools.pause, tools.step, tools.speed, tools.seek); // 続いていれば，再生の隣に一時停止
+    else if (id !== 'pause' || list[i - 1] !== 'log') out.push(...blocks[id]);
+  });
+  $('tb').replaceChildren(...out);
+  if (at !== document.activeElement && at.isConnected) at.focus({ preventScroll: true });
+}
 function buildTools() {
-  const line = () => el('i');
   const base = tools.base = el('input', { class: 'fd', id: 'base', 'aria-label': '基線長 cm', inputmode: 'decimal', maxlength: 8, 'data-help': 'tool.base', oninput: () => {
     const s = base.value.normalize('NFKC').trim(), v = +s, good = s === '' || (v >= 0.1 && v <= 10000);
     flag(base, 'bad', !good);
     APP.limit('基線長', !good && '0.1〜10000 cm');
     APP.act('base', s && good ? Math.round(v * 1e3) / 1e5 : null);
   }, onkeydown: (e) => { if (e.key === 'Enter') base.blur(); }, onblur: () => { if (!base.classList.contains('bad')) base.value = showBase(); } });
-  const seek = tools.seek = el('input', { type: 'range', id: 'seek', min: 0, max: 1000, value: 0, 'aria-label': '再生の位置', 'data-help': 'tool.seek',
-    onpointerdown: () => { seeking = true; }, oninput: () => { seeking = true; }, onchange: () => { seeking = false; APP.act('seek', seek.value / 1000); }, onpointerup: () => { seeking = false; }, onpointercancel: () => { seeking = false; } });
-  $('tb').append(
-    icon('connect', '接続'), combo('port', 'port', openPorts), combo('baud', 'baud', pick('baud', ['auto', ...BAUDS], ['自動', ...BAUDS.map(String)])), line(),
-    icon('record', '記録'), icon('play', '再生'), icon('pause', '一時停止'), icon('step', '1行送り'), combo('speed', 'speed', pick('speed', [1, 2, 5, 10], ['×1', '×2', '×5', '×10'])), seek, line(),
-    el('span', { 'data-help': 'tool.layout' }, '配置'), combo('layout', 'layout', pick('layout', Object.keys(LAYOUTS), Object.values(LAYOUTS).map((l) => l.name))), line(),
-    el('span', { 'data-help': 'tool.base' }, '基線長'), base, el('span', { 'data-help': 'tool.base' }, 'cm'));
+  tools.seek = el('input', { type: 'range', id: 'seek', min: 0, max: 1000, value: 0, 'aria-label': '再生の位置', 'data-help': 'tool.seek',
+    onpointerdown: () => { seeking = true; }, oninput: () => { seeking = true; }, onchange: () => { seeking = false; APP.act('seek', tools.seek.value / 1000); }, onpointerup: () => { seeking = false; }, onpointercancel: () => { seeking = false; } });
+  icon('connect', '接続');
+  combo('port', 'port', openPorts);
+  combo('baud', 'baud', pick('baud', ['auto', ...BAUDS], ['自動', ...BAUDS.map(String)]));
+  for (const [name, text] of [['record', '記録'], ['play', '再生'], ['pause', '一時停止'], ['step', '1行送り']]) icon(name, text);
+  combo('speed', 'speed', pick('speed', [1, 2, 5, 10], ['×1', '×2', '×5', '×10']));
+  Object.assign(blocks, { record: [tools.record], log: LOGS.map((name) => tools[name]), pause: [tools.pause],
+    layout: [el('span', { 'data-help': 'tool.layout' }, '配置'), combo('layout', 'layout', pick('layout', Object.keys(LAYOUTS), Object.values(LAYOUTS).map((l) => l.name)))],
+    base: [el('span', { 'data-help': 'tool.base' }, '基線長'), base, el('span', { 'data-help': 'tool.base' }, 'cm')] });
+  lineup();
   // 押しても入力欄からフォーカスを取らない．Spaceが，直前に押したボタンに効かないように
   $('tb').addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
 }
@@ -758,6 +830,7 @@ function findPort(saved) {
   return ports.find((p) => p.device === saved.device && p.id === saved.id) || (same.length === 1 ? same[0] : null);
 }
 function drawTools() {
+  lineup();
   const log = isLog(), on = playing();
   flag(tools.connect, 'on', !closed());
   tools.connect.setAttribute('aria-pressed', String(!closed()));
@@ -836,8 +909,10 @@ function place() {
     const { cs, want, widths } = across(APP.view, W);
     let x = PAD;
     cs.forEach((c, k) => {
-      const list = listed(c), low = (k) => list.map(([id, s]) => Math.min(s, (LOW[id] || [120, 80])[k]));
-      const hs = share(list.map((p) => p[1]), list.map(([id]) => GROW[id] ?? 1), H - GAP * (list.length - 1), low(0), low(1));
+      const list = listed(c), extra = (id) => (LINES[id] || 0) * (PREFS.get('look.row') - 19), first = (id) => (LOW[id] || [120, 80])[0];
+      const tall = list.map(([id, s]) => (s < first(id) ? s : Math.max(s, first(id) + extra(id)))); // 行を高くしたら，全部の行が入る高さまで広げる．利用者が縮めた枠は，そのまま
+      const low = (k) => list.map(([id], i) => Math.min(tall[i], (LOW[id] || [120, 80])[k] + (k && id !== 'diag' ? 0 : extra(id))));
+      const hs = share(tall, list.map(([id]) => GROW[id] ?? 1), H - GAP * (list.length - 1), low(0), low(1));
       let y = PAD;
       list.forEach(([id], i) => {
         put(id, x, y, widths[k], hs[i]);
@@ -975,10 +1050,16 @@ const cells = {};
 let said = '', saidAt = 0, saidLink = false;
 APP.say = (text, link = false) => { said = String(text || ''); saidAt = performance.now(); saidLink = link; }; // linkは，つながったら消す知らせ
 APP.limit = (name, range) => { const head = `${name}　範囲外`; if (range) APP.say(`${head}　${range}`); else unsay(head); };
-const unsay = APP.unsay = (head) => { if (said.startsWith(head)) APP.say(''); }; // もう違う知らせを，6秒を待たずに消す
+const unsay = APP.unsay = (head) => { if (said.startsWith(head)) APP.say(''); }; // もう違う知らせを，時間を待たずに消す
 function buildStatus() {
-  for (const id of ['port', 'model', 'lines', 'last', 'diag', 'paused', 'rec', 'say', 'fake']) $('sb').append(cells[id] = el('span', { id: id === 'fake' ? 'fake' : `s-${id}`, 'data-help': `status.${id}` }));
+  for (const id of ['port', 'model', 'lines', 'last', 'diag', 'paused', 'rec', 'say', 'fake']) cells[id] = el('span', { id: id === 'fake' ? 'fake' : `s-${id}`, 'data-help': `status.${id}` });
+  for (const [id, help] of [['fix', 'nav.fix'], ['age', 'nav.age'], ['hdg', 'heading.hdg'], ['clock', 'nav.utc']]) cells[id] = el('span', { id: `s-${id}`, 'data-help': help }); // 枠の値と同じもの
+  arrangeStatus();
 }
+/* 出すものと並び．接続は左端，止まっている印，記録，知らせ，値の出どころは右に，いつもある */
+function arrangeStatus() { $('sb').replaceChildren(...['port', ...PREFS.get('look.status'), 'paused', 'rec', 'say', 'fake'].map((id) => cells[id])); }
+APP.on('prefs', (ids) => { if (ids.includes('look.status')) arrangeStatus(); });
+APP.on('load', arrangeStatus);
 const size = (n) => (n < 1e3 ? `${n} B` : n < 1e6 ? `${(n / 1e3).toFixed(1)} kB` : `${(n / 1e6).toFixed(1)} MB`);
 /* 偽データの表示．切ったあとも，画面に残っている値が偽なら出し続ける */
 function fakeText() {
@@ -1020,9 +1101,14 @@ function drawStatus() {
   const rows = judge(rx, APP.t, link, APP.corr), hit = rows.find((r) => r.st === 'bad') || rows.find((r) => r.st === 'warn');
   set('diag', hit ? hit.note : '', hit ? (hit.st === 'bad' ? 'bad' : 'x') + (blinking ? ' flip' : '') : '');
   set('paused', isLog() ? (link.ended ? '再生終了' : playing() ? '' : '一時停止') : APP.frozen ? '一時停止' : '');
+  const now = frozenAt || APP, seen = (o, f) => { const v = now.rx.fresh(o, now.t); return (v && f(v)) ?? '—'; }; // 枠と同じ値．一時停止中は，止めた時点のもの
+  set('fix', `解 ${seen(now.rx.gga, (g) => UM.QUAL[g.q])}`);
+  set('age', `補正の古さ ${seen(now.rx.gga, (g) => (g.age == null ? null : `${g.age.toFixed(1)} s`))}`);
+  set('hdg', `方位 ${seen(now.rx.hdg, (h) => (h.ok ? `${UNITS.heading(h.hdg)}${UNITS.unit('heading')}` : null))}`);
+  set('clock', `${UNITS.name('time')} ${seen(now.rx.gga, (g) => UNITS.shift(g.utc)).slice(0, 8)}`);
   const { rec, recEnd: over } = APP;
   set('rec', rec.on ? `記録 ${size(rec.bytes)}` : over ? `記録終了 ${over.time}` : '', !rec.on && over && !over.byHand ? 'x' : '');
-  if (said && performance.now() - saidAt > 6000) said = '';
+  if (said && performance.now() - saidAt > PREFS.get('look.say') * 1000) said = '';
   set('say', said);
   if (APP.src && APP.src.kind === 'log') logSim = APP.src.sim; else if (link.kind !== 'log') logSim = false;
   set('fake', fakeText());
@@ -1055,7 +1141,7 @@ function askKey(e) {
 }
 
 /* ---- 項目のヘルプ ---- */
-const DELAY = 500, places = new WeakMap(), tip = { node: null, at: null, timer: null, open: false, x: 0, y: 0 };
+const places = new WeakMap(), tip = { node: null, at: null, timer: null, open: false, x: 0, y: 0 };
 APP.tip = (node, fn) => { places.set(node, fn); };
 function find(node) {
   for (let n = node; n && n.nodeType === 1; n = n.parentNode) {
@@ -1111,7 +1197,7 @@ function arm(at) {
   if (at) waitTip();
   return true;
 }
-function waitTip() { tip.timer = setTimeout(() => { tip.timer = null; tip.open = true; hint(); }, DELAY); }
+function waitTip() { tip.timer = setTimeout(() => { tip.timer = null; tip.open = true; hint(); }, PREFS.get('look.delay')); }
 /* F1で開く番号．乗せている項目，なければフォーカスのある項目 */
 function helpAt() {
   const a = tip.at && tip.at.el.getClientRects().length ? tip.at : find(focused()); // 配置を替えると，乗せていた項目が見えなくなることがある
@@ -1201,11 +1287,16 @@ function frame() {
   if (document.hidden) return;
   drawTools();
   drawStatus();
-  if (!APP.frozen || dirty) draw();
+  if (dirty || (!APP.frozen && due(now))) draw();
   if (tip.open && tip.at) { if (tip.at.fn || !tip.at.el.isConnected || !tip.at.el.getClientRects().length) hint(); }
 }
+/* 枠を描き直す時か．frame() は，ログの終わりや時計も見るので，いつも0.1秒ごとに呼び，描く回数だけを減らす．20回のときだけ，間にもう1回呼ぶ */
+let drewAt = -Infinity;
+const due = (now) => { const gap = 1000 / PREFS.get('look.rate'); return gap <= FRAME || now - drewAt >= gap - FRAME / 2; };
+function tick() { frame(); if (PREFS.get('look.rate') === 20) setTimeout(frame, FRAME / 2); }
 function draw() {
   dirty = false;
+  drewAt = performance.now();
   const { rx, t, link, corr } = frozenAt || APP, now = { mon: APP.mon, tc: APP.tc };
   APP.corrAt = corr;
   APP.diag = judge(rx, t, link, corr);
@@ -1224,7 +1315,7 @@ const ready = () => new Promise((done) => {
 });
 
 APP.boot = async ({ source, api } = {}) => {
-  PLOT.paint();
+  dress();
   APP.rx = new UM.Rx();
   APP.mon = new RTCM.Monitor();
   APP.t = APP.tc = lastPerf = performance.now();
@@ -1244,7 +1335,7 @@ APP.boot = async ({ source, api } = {}) => {
   root.addEventListener('blur', () => { altOnly = false; });
   useLayout();
   new ResizeObserver(place).observe($('w'));
-  setInterval(frame, FRAME);
+  setInterval(tick, FRAME);
   if (!api && location.hash.slice(1).split(/[&,]/).includes('app')) api = await ready();
   if (api) {
     APP.api = api;
