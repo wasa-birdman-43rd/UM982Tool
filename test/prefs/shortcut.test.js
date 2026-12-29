@@ -118,6 +118,18 @@ test('外したキー：働かず，ブラウザの読み直し，検索，印�
   A.equal(await ev(() => window.loaded), id);
 });
 
+test('修飾キーを付けたSpace：Shift，Ctrl+Shift，Ctrl+Altも，一時停止．選んでいるボタンは押さない', async () => {
+  await p.focus('[data-help="tool.connect"]');
+  for (const k of ['Shift+Space', 'Control+Shift+Space', 'Control+Alt+Space']) {
+    const was = await ev(() => APP.frozen);
+    await p.keyboard.press(k);
+    await sleep(120);
+    A.deepEqual(await ev(() => [APP.frozen, APP.link.state]), [!was, 'open'], k);
+  }
+  await p.keyboard.press('Space');
+  A.equal(await ev(() => APP.frozen), false);
+});
+
 test('文字の入力中：Spaceは字になる．ほかのキーは，入力中でも働く．Spaceを別の操作に付けても同じ', async () => {
   const value = () => p.inputValue('#cmd input');
   await p.fill('#cmd input', '');

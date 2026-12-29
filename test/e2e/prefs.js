@@ -4,6 +4,7 @@ const A = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { suite, scene, Ui } = require('./_kit.js');
+const { line, fill, to, reasons } = require('./_corr.js');
 
 const show = async (ui) => { await ui.press('Control+Comma'); await ui.page.locator('#prefs nav').getByText('診断').click(); };
 const put = async (ui, id, value) => {
@@ -111,5 +112,23 @@ suite(() => {
       await put(ui, 'diag.len', 4);
       await ui.until('保存', () => kept(ui), { 'diag.len': 4 });
     }
+  });
+
+  scene('補正データの「無音で切るまで」：つないでいる間に変えた値で，黙った配信局を切ってつなぎ直す', async (ui) => {
+    const c = await ui.caster({ version: 1 });
+    await fill(ui, to(c));
+    const why = await reasons(ui);
+    await line(ui, 'open').click();
+    await ui.until('受信', async () => (await c.data()).length > 0, true);
+    await show(ui);
+    await ui.page.locator('#prefs nav').getByText('補正データ').click();
+    await put(ui, 'corr.silence', 10); // はじめは30秒
+    await ui.until('保存', () => kept(ui), { 'corr.silence': 10 });
+    await c.hold(true);
+    const from = Date.now();
+    await ui.until('切る', why, (all) => all.includes('TESTから10秒データなし．再接続待ち'), 16);
+    const took = (Date.now() - from) / 1000;
+    A.ok(took > 8 && took < 14, `${took}秒`); // 最後の補正データから10秒．1秒ごとに届いていた
+    await ui.until('つなぎ直し', async () => (await c.requests()).length >= 2, true, 5);
   });
 });

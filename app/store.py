@@ -168,10 +168,12 @@ def _patient(work, errors=PermissionError):
             time.sleep(PAUSE)
 
 
-def _parse(data):
-    """設定のファイルの中身．壊れていれば None．"""
+def _parse(data, tidy=False):
+    """設定のファイルの中身．壊れていれば None．tidyなら，画面へ渡せる形（_finite）にする．深すぎる入れ子も，壊れているとみなす．"""
     try:
         settings = json.loads(data.decode('utf-8-sig'))  # メモ帳で直すと，先頭にBOMが付くことがある
+        if tidy:
+            settings = _finite(settings)  # ファイルの字は，その欄を変えるまで，そのまま残る
     except (ValueError, RecursionError):
         return None
     return settings if isinstance(settings, dict) else None
@@ -201,19 +203,19 @@ class Store:
             except OSError as error:
                 self._unread = file_error(error)
                 return {'error': f'前回の設定を読めません．{self._unread}．ツールの再起動'}
-            settings = _parse(data)
+            settings = _parse(data, True)
             if settings is not None:
-                return _finite(settings)  # ファイルの字は，その欄を変えるまで，そのまま残る
+                return settings
             try:
                 _patient(lambda: os.replace(self._file, self._folder / 'settings.broken.json'))
             except OSError:
                 pass  # もう1つのUM-centerが先に移した
             return {'error': '前回の設定を読めません．壊れたファイル'}
 
-    def _now(self):
+    def _now(self, tidy=False):
         """今のファイルの中身．ないときと壊れているときは {}．読めなければ OSError．"""
         try:
-            settings = _parse(_patient(self._file.read_bytes, OSError))
+            settings = _parse(_patient(self._file.read_bytes, OSError), tidy)
         except (FileNotFoundError, NotADirectoryError):
             settings = None
         return settings or {}
@@ -221,7 +223,7 @@ class Store:
     def peek(self):
         """窓を作る前に見る，今のファイルの中身．load() と違い，壊れたファイルを移さず，読めなかったことも覚えない．読めなければ {}．"""
         try:
-            return _finite(self._now())
+            return self._now(True)
         except OSError:
             return {}
 

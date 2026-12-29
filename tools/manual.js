@@ -18,7 +18,7 @@ const at = (name) => path.join(__dirname, '..', name), read = (name) => fs.readF
 const FRONT = [['tool', 'ツールバー'], ['menu', 'メニュー'], ['status', 'ステータスバー'], ['prefs', '環境設定']];
 /* 環境設定は，分類と part ごとに分ける．並びは web/prefs.js の表のまま */
 function prefsParts() {
-  const out = { 'win.pane': '窓の部品' };
+  const out = { 'win.pane': '窓の部品', 'win.resetAll': '下と見出しのボタン' };
   let last = null;
   for (const x of PREFS.ITEMS) {
     const name = [PREFS.GROUPS.find(([id]) => id === x.group)[1], x.part].filter(Boolean).join('，');

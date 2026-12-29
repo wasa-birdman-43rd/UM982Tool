@@ -180,3 +180,38 @@ test('描画の回数：時計を止めて数える．回数を減らしても�
   A.deepEqual([got[2], got[5], got[10], got[20], got.now], [4, 10, 20, 40, 1]);
   A.deepEqual(at.errors, []);
 });
+
+test('環境設定の窓：開いたまま文字の大きさを変えても，画面と「偽データ」の上の位置に収まる', async () => {
+  for (const [w, h] of [[1440, 860], [1366, 768], [1920, 1040]]) for (const px of [16, 18]) {
+    await sets({}); await size(w, h);
+    await p.evaluate(() => APP.act('prefs', 'look.text'));
+    const box = p.locator('#prefs tr[data-id="look.text"] input');
+    await box.fill(String(px));
+    await box.press('Enter');
+    await sleep(150);
+    const got = await p.evaluate(() => {
+      const top = (n) => { const r = n.getBoundingClientRect(); return n.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); };
+      const r = document.querySelector('#prefs').getBoundingClientRect();
+      return [Math.round(PLOT.scale * 12), document.querySelector('#fake').textContent, top(document.querySelector('#fake')), [...document.querySelectorAll('#prefs :is(h2, footer) button')].every(top), r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= document.querySelector('#sb').getBoundingClientRect().top + 1];
+    });
+    A.deepEqual(got, [px, '偽データ', true, true, true], `${w}×${h} ${px} px`);
+    await p.evaluate(() => APP.prefs.close());
+  }
+  await sets({}); await size(1440, 860);
+});
+test('主と副の色の見本：空のときも，使えない色のときも，今出ている色', async () => {
+  await sets({});
+  await p.evaluate(() => APP.act('prefs', 'look.main'));
+  const see = (id) => p.locator(`#prefs tr[data-id="look.${id}"]`).evaluate((n) => [getComputedStyle(n.querySelector('.chip')).backgroundColor, n.querySelector('input').value, n.querySelector('input').placeholder]);
+  A.deepEqual([await see('main'), await see('sub')], [['rgb(0, 80, 180)', '', '#0050b4'], ['rgb(208, 64, 0)', '', '#d04000']]);
+  await p.evaluate(() => PREFS.set('look.main', '#006400'));
+  A.deepEqual(await see('main'), ['rgb(0, 100, 0)', '#006400', '#006400']);
+  await p.evaluate(() => PREFS.set('look.main', '#ffff00')); // 白い地で読めない
+  A.deepEqual(await see('main'), ['rgb(0, 80, 180)', '#ffff00', '#0050b4']);
+  await sets({ 'look.theme': 'dark' });
+  const [chip, , hex] = await see('sub'), real = await p.evaluate(() => PLOT.COLOR.sub);
+  A.equal(hex, real);
+  A.notEqual(chip, 'rgb(208, 64, 0)');
+  await p.evaluate(() => APP.prefs.close());
+  await sets({});
+});

@@ -35,6 +35,25 @@ test('方位：±180°で書いても，170〜190の範囲は切れない．外�
   await run(ui, many(160));
   A.deepEqual(marks(await drawing(ui, 'series')), [[`下 ${main}`, true]]);
 });
+test('方位：片方の端だけを決めても，出ている値はまとまったまま．外は▼か▲', async () => {
+  await ui.set('graph.bands.std', ['hdg']);
+  const swing = Array.from({ length: 50 }, (_, i) => [heading({ hdg: 126 + 24 * Math.sin(i / 4) })]), main = await color(ui, 'main'); // 102〜150°
+  const see = async (all) => { await ui.ev(() => { for (const k of ['lo', 'hi']) PREFS.set(`graph.y.hdg.${k}`, null); }); await set(all); await run(ui, swing); const d = await drawing(ui, 'series'); return [d.texts.filter((t) => t.align === 'right').map((t) => +t.s), marks(d)]; };
+  let [ticks, out] = await see({ 'graph.y.hdg.lo': 104 });
+  A.ok(ticks.length > 1 && ticks.every((v, i) => v >= 104 && v <= 160 && (!i || v > ticks[i - 1])), `目盛り ${ticks}`);
+  A.deepEqual(out, [[`下 ${main}`, true]]);
+  [ticks, out] = await see({ 'graph.y.hdg.hi': 140 });
+  A.ok(ticks.length > 1 && ticks.every((v, i) => v >= 90 && v <= 140 && (!i || v > ticks[i - 1])), String(ticks));
+  A.deepEqual(out, [[`上 ${main}`, true]]);
+  // 離れた端：全部が上に入る．北をまたぐ値も切れない
+  A.deepEqual((await see({ 'graph.y.hdg.lo': 0 }))[1], []);
+  await ui.ev(() => PREFS.set('graph.y.hdg.lo', -20));
+  await run(ui, [355, 358, 2, 5].map((hdg) => [heading({ hdg })]));
+  const ys = (await drawing(ui, 'series')).lines.filter((l) => l.color === main).map((l) => l.y);
+  A.ok(ys.length === 4 && ys.every((y, i) => !i || y < ys[i - 1]), String(ys));
+  await ui.ev(() => { PREFS.set('graph.y.hdg.lo', null); PREFS.set('graph.y.hdg.hi', 350); }); // 350〜360と0〜10は，上端の上に出す
+  A.deepEqual(marks(await drawing(ui, 'series')).map(([k]) => k), [`上 ${main}`]);
+});
 test('縦軸の外：主と副は，それぞれの色の印．入っている線には付かない．決めなければ出ない', async () => {
   const sat = (cn) => [[1, 10, 40, cn], [2, 40, 160, cn]], sets = Array.from({ length: 40 }, () => [gsv('GSV', sat(45)), gsv('GSVH', sat(25))]), [main, sub] = [await color(ui, 'main'), await color(ui, 'sub')];
   await ui.set('graph.bands.std', ['cn']);

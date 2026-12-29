@@ -43,10 +43,11 @@ class SameNumbersTest(unittest.TestCase):
             def configure(self, values):
                 self.got = values
 
-        parts, values = [Part(), Part()], {'link.retry': False, 'link.retryGap': 2}
-        bridge = api.Api(parts[0], object(), object(), parts[1])
-        self.assertEqual(bridge.prefs(values), {'ok': True, 'error': ''})
-        self.assertEqual([part.got for part in parts], [values, values])
+        values = {'link.retry': False, 'corr.silence': 60, 'quit.ask': 'rec'}
+        parts = link, corr, window = Part(), Part(), Part()
+        self.assertEqual(api.Api(link, corr, object(), window).prefs(values), {'ok': True, 'error': ''})
+        self.assertEqual([part.got for part in parts], [values] * 3)
+        self.assertEqual(api.Api(Part(), object(), object()).prefs(values), {'ok': True, 'error': ''})
 
 
 if __name__ == '__main__':

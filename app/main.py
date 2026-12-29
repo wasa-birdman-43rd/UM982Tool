@@ -349,7 +349,7 @@ class WindowOps:
     def _pick(self, dialog, **options):
         """選んだファイルの場所．やめたら ''．最初に見せるのは，前に選んだフォルダか，記録のフォルダ．"""
         folders = [self._last, chosen_folder(self._values), log_folder(), documents_folder(), Path.home()]
-        start = next((str(folder) for folder in folders if folder and folder.is_dir()), '')
+        start = next((str(folder) for folder in folders if folder and os.path.isdir(folder)), '')  # Path.is_dir() は，権限のない場所などで例外を出す
         picked = self.window.create_file_dialog(dialog, directory=start, **options)
         if not picked:
             return ''
@@ -363,6 +363,20 @@ def logical(pixels, scale):
     value = pixels / scale
     whole = round(value)
     return whole if int(whole * scale) == pixels else round(value + math.copysign(0.001, value), 4)
+
+
+class Placement(ctypes.Structure):  # WINDOWPLACEMENT
+    _fields_ = [(name, ctypes.c_uint32) for name in ('length', 'flags', 'show')] + [('min', ctypes.c_int32 * 2), ('max', ctypes.c_int32 * 2), ('usual', Rect)]
+
+
+def was_maximized(form):
+    """最小化した窓が，元に戻すと最大化になるか．分からなければ偽．"""
+    try:
+        place = Placement(ctypes.sizeof(Placement))
+        known = ctypes.WinDLL('user32').GetWindowPlacement(ctypes.c_void_p(form.Handle.ToInt64()), ctypes.byref(place))
+        return bool(known) and place.flags & 2 != 0  # WPF_RESTORETOMAXIMIZED
+    except Exception:
+        return False
 
 
 class LastBox:
@@ -381,7 +395,7 @@ class LastBox:
         state, scale = str(form.WindowState), ctypes.WinDLL('user32').GetDpiForSystem() / 96
         box = form.Bounds if state == 'Normal' else form.RestoreBounds
         sides = zip('xywh', (box.X, box.Y, box.Width, box.Height))
-        self._box = {**{name: logical(v, scale) for name, v in sides}, 'max': state == 'Maximized'}
+        self._box = {**{name: logical(v, scale) for name, v in sides}, 'max': state == 'Maximized' or (state == 'Minimized' and was_maximized(form))}
 
     def close(self):
         """Endingが呼ぶ．今のファイルの値で決めるので，使っている間に切り替えた分も効く．壊れたファイルには書かない．"""

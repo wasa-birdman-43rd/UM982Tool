@@ -114,9 +114,31 @@ test('数：打つ間は変えない．Enterか離れたときに決める．範
   await lo.fill('20');
   await lo.press('Tab');
   A.deepEqual([await lo.inputValue(), await get('zz.lo')], ['10', 10]);
-  await n.fill('7'); // 閉じるときも決める
+  await n.fill('7'); // 「閉じる」でも決める
+  await p.locator('#prefs h2 button', { hasText: '閉じる' }).click();
+  A.deepEqual([await get('zz.number'), await p.locator('#prefs').count()], [7, 0]);
+});
+
+test('Esc：打ちかけの欄では，前の値に戻すだけ．もう一度で閉じる．打ちかけの値は入らない', async () => {
+  const there = () => p.locator('#prefs').count(), n = row('zz.number').locator('input'), color = row('zz.color').locator('input');
+  await n.fill('1'); // 15と打つ途中．範囲の中の値
   await p.keyboard.press('Escape');
-  A.equal(await get('zz.number'), 7);
+  A.deepEqual([await n.inputValue(), await get('zz.number'), await there(), await focus()], ['3', 3, 1, '数']);
+  await n.fill('99');
+  A.equal(await say(), '数　範囲外　1〜30 s');
+  await p.keyboard.press('Escape');
+  A.deepEqual([await say(), await n.evaluate((x) => x.classList.contains('bad')), await n.inputValue()], ['', false, '3']);
+  await color.fill('#ff8800');
+  await p.keyboard.press('Escape');
+  A.deepEqual([await color.inputValue(), await get('zz.color'), await there()], ['', null, 1]);
+  await row('zz.list').locator('.pick').click();
+  const box = p.locator('#prefs .more:not([hidden]) table input');
+  await ev(() => PREFS.set('zz.list', [{ name: '版', cmd: 'VERSIONA' }]));
+  await box.nth(1).fill('FRES');
+  await p.keyboard.press('Escape');
+  A.deepEqual([await box.nth(1).inputValue(), await there()], ['VERSIONA', 1]);
+  await p.keyboard.press('Escape');
+  A.deepEqual([await there(), await get('zz.list'), await get('zz.number')], [0, [{ name: '版', cmd: 'VERSIONA' }], 3]);
 });
 
 test('文字，色，場所', async () => {
@@ -189,6 +211,73 @@ test('小さな表：全部の欄がそろうまで，値にしない', async ()
   A.equal(await ev(() => calls.filter(([n]) => n === 'write').length), 0);
 });
 
+test('小さな表：書きかけのまま閉じたら，そろった行は残し，書きかけは捨てて知らせる', async () => {
+  const more = p.locator('#prefs .more:not([hidden])'), box = (i, k) => more.locator('table tr').nth(i + 1).locator('input').nth(k), add = more.getByText('追加'), close = () => p.locator('#prefs h2 button', { hasText: '閉じる' }).click();
+  const reopen = async () => { await p.keyboard.press('Control+Comma'); await group('試験'); await row('zz.list').locator('.pick').click(); };
+  await ev(() => PREFS.set('zz.list', [{ name: '版', cmd: 'VERSIONA' }]));
+  await row('zz.list').locator('.pick').click();
+  await add.click(); // 1行目：名前だけ．2行目：そろっている
+  await box(1, 0).fill('途中');
+  await add.click();
+  await box(2, 0).fill('二');
+  await box(2, 1).fill('MODE');
+  await close();
+  A.deepEqual([await get('zz.list'), await say()], [[{ name: '版', cmd: 'VERSIONA' }, { name: '二', cmd: 'MODE' }], '小さな表　書きかけの破棄 1行']);
+  await ev(() => APP.say(''));
+  await reopen(); // 前からある行を，だめな値に直して閉じる．前の値に戻る
+  await box(0, 1).fill('');
+  await close();
+  A.deepEqual([await get('zz.list'), await say()], [[{ name: '版', cmd: 'VERSIONA' }, { name: '二', cmd: 'MODE' }], '小さな表　書きかけの破棄 1行']);
+  await ev(() => APP.say(''));
+  await reopen(); // 空の行だけなら，何も言わない
+  await add.click();
+  await close();
+  A.deepEqual([(await get('zz.list')).length, await say()], [2, '']);
+});
+
+test('選んで決めるものは，だめな理由が，次に入ったときに消える', async () => {
+  const c = row('zz.color'), b = row('zz.key').locator('.pick');
+  await c.locator('input').fill('red');
+  A.equal(await say(), '色　#と16進の6桁');
+  await ev(() => PREFS.set('zz.color', '#123456'));
+  await c.locator('button', { hasText: '配色に合わせる' }).click();
+  A.equal(await say(), '');
+  await b.click();
+  await p.keyboard.press('F7');
+  A.equal(await say(), 'キー甲　キー乙と重なり');
+  await p.keyboard.press('F8');
+  A.deepEqual([await get('zz.key'), await say()], ['F8', '']);
+});
+
+test('初期値の列：並びは，はじめの2つと「…」．長い字は折り返し，全部が見える', async () => {
+  A.equal(await row('zz.order').locator('.i').textContent(), '時刻，緯度，…');
+  for (const name of await p.locator('#prefs nav button span').allTextContents()) {
+    await group(name);
+    A.deepEqual(await p.locator('#prefs .list .i').evaluateAll((a) => a.filter((n) => n.scrollWidth > n.clientWidth || n.scrollHeight > n.clientHeight + 1).map((n) => n.textContent)), [], name);
+    A.deepEqual(await p.locator('#prefs tr[data-id] .i').evaluateAll((a) => a.filter((n) => !n.textContent && !['console.macros', 'console.hide', 'zz.list'].includes(n.parentNode.dataset.id)).map((n) => n.parentNode.dataset.id)), [], name);
+  }
+});
+
+test('畳む：見出しだけにして，後ろの画面を見る．もう一度で戻り，項目から開くと広がる', async () => {
+  await p.setViewportSize({ width: 1024, height: 600 });
+  await sleep(100);
+  try {
+    const fold = p.locator('#prefs h2 button').first(), high = () => p.locator('#prefs').evaluate((n) => Math.round(n.getBoundingClientRect().height)), was = await high();
+    A.equal(await fold.textContent(), '畳む');
+    await fold.click();
+    A.deepEqual([await high() < 30, await fold.textContent(), await fold.getAttribute('aria-expanded'), await row('zz.number').isVisible()], [true, '広げる', 'false', false]);
+    await fold.click();
+    A.deepEqual([await high(), await row('zz.number').isVisible()], [was, true]);
+    await p.locator('#prefs h2 span').first().dblclick();
+    A.ok(await high() < 30);
+    await ev(() => APP.act('prefs', 'zz.number'));
+    A.deepEqual([await high(), await focus()], [was, '数']);
+    await fold.click();
+    await p.keyboard.press('Control+Comma'); // キーで開き直しても広がる
+    A.equal(await high(), was);
+  } finally { await p.setViewportSize({ width: 1440, height: 860 }); await sleep(100); }
+});
+
 test('キー：押したキーを受け，その働きはしない．使えないキーと重なりは理由を出す', async () => {
   const b = row('zz.key').locator('.pick'), state = () => ev(() => APP.link.state);
   await b.click();
@@ -247,6 +336,13 @@ test('検索と「変えた項目だけ」：全部の分類から，名前，�
   }
   await find.fill('大きいと遅い');
   A.deepEqual(await shown(), ['zz.number']);
+  for (const [s, ...ids] of [['フォント', 'look.font', 'look.mono'], ['文字サイズ', 'look.text'], ['ダーク', 'look.theme'], ['背景', 'look.theme'], ['ショートカット', 'key.connect', 'key.csv'], ['JST', 'fmt.time'], ['閾値', 'level.guide', 'diag.cnMain'],
+    ['115200', 'link.bauds'], ['衛星番号', 'level.numbers', 'sky.numbers'], ['定型', 'console.macros'], ['アラーム', 'diag.sound']]) { // 画面の字のほかの，よく使う呼び方
+    await find.fill(s);
+    const got = await shown();
+    for (const id of ids) A.ok(got.includes(id), `${s}：${id} がない．${got}`);
+    A.ok(got.length < 40, `${s}：${got.length}`);
+  }
   await find.fill('ありえない語');
   A.deepEqual([await shown(), await count()], [[], `0 / ${all}`]);
   await find.fill('');
@@ -363,7 +459,7 @@ test('使い方と環境設定は，あとから開いた方が出る．どち�
 
 test('Altのキー：メニューを開くものだけを「メニューのキー」として断る．窓の下にも書く', async () => {
   const at = {};
-  await p.locator('#prefs h2 button').focus();
+  await p.locator('#prefs h2 button').last().focus();
   for (const c of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') {
     await p.keyboard.press(`Alt+Key${c}`);
     at[c] = [await p.locator('.pop').count() > 0, await ev((v) => PREFS.check('zz.key', v), `Alt+Key${c}`)];
@@ -408,7 +504,7 @@ test('窓：つかんで動かしても，画面の外へ出ない．小さい�
 });
 
 test('キーだけで，全部の部品に届く', async () => {
-  await p.locator('#prefs h2 button').focus();
+  await p.locator('#prefs h2 button').first().focus();
   const want = await ev(() => [...document.querySelectorAll('#prefs :is(input, button):enabled')].filter((n) => n.getClientRects().length).length);
   const seen = await ev(() => { window.met = new Set([document.activeElement]); return 0; });
   for (let i = seen; i < want + 5; i++) { await p.keyboard.press('Tab'); await ev(() => { if (document.activeElement.closest('#prefs :is(input, button), #prefs input, #prefs button')) met.add(document.activeElement); }); }
@@ -437,6 +533,18 @@ test('書き出しと読み込み', async () => {
   await sleep(50);
   A.deepEqual(await ev(() => PREFS.saved()), { 'zz.onoff': true, 'zz.path': 'C:\\himitsu' });
   A.equal(await row('zz.onoff').locator('input').isChecked(), true);
+});
+
+test('読み込みの確認：自分で接続，送信，記録を始めるようになる項目は，名前を全部出す', async () => {
+  const bring = async (prefs) => { await ev((x) => { window.file = x; }, JSON.stringify({ kind: 'UM-center 環境設定', form: 1, version: '9', prefs })); await p.locator('#prefs footer button', { hasText: '読み込む' }).click(); await p.locator('#ask').waitFor(); return p.locator('#ask p').textContent(); };
+  const all = { 'start.connect': true, 'start.wait': true, 'start.basic': true, 'start.again': true, 'start.record': true };
+  A.equal(await bring({ ...all, 'zz.onoff': true }), '変わる項目 6\n自動になる項目　前回のポートへ自動で接続，前回のポートを待って接続，接続したら基本の出力を始める，再接続でも基本の出力を始める，接続したら記録を始める');
+  await p.keyboard.press('Escape');
+  await ev(() => { PREFS.set('start.basic', true); PREFS.set('start.record', true); }); // 前からオンのものと，オフになるものは，出さない
+  A.equal(await bring({ 'start.basic': true, 'start.connect': true }), '変わる項目 2\n自動になる項目　前回のポートへ自動で接続');
+  await p.keyboard.press('Escape');
+  A.equal(await bring({ 'zz.onoff': true }), '変わる項目 3');
+  await p.keyboard.press('Escape');
 });
 
 test('保存と，Pythonへの渡し方：変えた番号だけ．基板へは何も送らない．起動では，受信の前に渡す', async () => {

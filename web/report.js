@@ -13,13 +13,17 @@ const hidden = (x) => !!x.secret || ['text', 'list', 'path'].includes(x.type) ||
    知らせには，ファイルの場所，ログの名前，配信局，送った命令が入る．落とす字を並べるのでなく，残してよい字だけを残す */
 const HEADS = ['画面', 'ブラウザ', 'ポート', '補正データ', '設定', '前回の設定', '記録先のフォルダ', 'マウントポイント'];
 const TAIL = /^(.*?)((?:を(?:開けません|保存できません|使えません|閉じられません)|が(?:切れました|ありません)|から(?:応答なし|[\d.]+秒データなし)|へ送れません|にRTCMなし).*)$/;
-const WORD = /^(?:COM\d{1,3}|\d{1,6}(?:\.\d{1,2})?|OK|UM982|UM-center|NTRIP|RTCM|CRC|GGA|GGAなし|CSV|USB|UTF-8|TLS|Windows|MB|kB|B|s|cm|m|Hz|dB-Hz|bps|%|\+|-|\/|[A-Z][A-Za-z]*(?:Error|Exception))$/;
+const WORD = /^(?:COM\d{1,3}|OK|UM982|UM-center|NTRIP|RTCM|CRC|GGA|GGAなし|CSV|USB|UTF-8|TLS|Windows|MB|kB|B|s|cm|m|Hz|dB-Hz|bps|%|\+|-|\/|[A-Z][A-Za-z]*(?:Error|Exception))$/;
 const COMMANDS = new Set(['VERSIONA', 'MODE', 'CONFIG', 'UNILOGLIST', 'LOGLIST', 'MASK', 'UNMASK', 'LOG', 'UNLOG', 'SAVECONFIG', 'RESET', 'FRESET', 'GPGGA', 'GPGST', 'GPGSV', 'GPGSVH', 'GPRMC', 'UNIHEADINGA', 'AGCA', 'FREQJAMSTATUSA']);
+/* 命令．残すのは名前だけ．打ち間違えた命令の数（位置かもしれない）も残さないように，数は，前か後ろの言葉で，何の数か分かるものだけを残す */
+const ORDER = /(^|[\s　：])([A-Za-z]+)(?![A-Za-z])([^　：]*)/g, NUMBER = /^-?\d{1,6}(?:\.\d{1,2})?$/, AFTER = /^(?:〜| ?(?:件|秒|分|時間|行|文字|桁|機|点|回|倍|つ|個|項目|きざみ|°|(?:MB|kB|B|ms|s|cm|mm|m|Hz|dB-Hz|bps|px|%)(?![A-Za-z])))/, BEFORE = /(?:\d〜|(?:項目|値|行|エラー|番号|空き) )$/;
+const counts = (w, all, at) => NUMBER.test(w) && (AFTER.test(all.slice(at + w.length)) || BEFORE.test(all.slice(0, at)));
 /* knownは，そのままの字で落とすもの（つないでいる配信局，利用者が書いた設定の字，ログの名前など） */
 function clean(text, known = []) {
   let s = String(text).slice(0, 500);
   for (const k of [...new Set(known)].filter((k) => typeof k === 'string' && k.trim()).sort((a, b) => b.length - a.length)) s = s.replaceAll(k, DROP);
   s = s.replace(/(件失敗　)(.*)$/s, (_, head, rest) => { const word = (/^[A-Z]+/.exec(rest) || [''])[0]; return head + (COMMANDS.has(word) ? word : DROP); }); // 命令には，位置や，利用者が書いた字が入る
+  s = s.replace(ORDER, (all, edge, word) => (COMMANDS.has(word.toUpperCase()) ? edge + word.toUpperCase() : all));
   const parts = s.split(/(?<=[．　：])/), far = parts.map((p) => /[\\~@]|\/\S|\w:|[^\s（）]\.[A-Za-z_]|\d\.\d+\.\d/.test(p)); // 場所，アドレス，ファイルの名前
   const from = far.indexOf(true), to = far.lastIndexOf(true);
   s = parts.map((p, i) => {
@@ -28,7 +32,7 @@ function clean(text, known = []) {
     if (m && (name || far[i])) return `${DROP}${m[2]}${m[2].endsWith(end) ? '' : end}`;
     return from >= 0 && i >= from && i <= to ? DROP + end : p; // 場所の途中に，区切りと同じ字が入っていることがある
   }).join('');
-  return s.replace(/[!-~]+/g, (w) => (WORD.test(w) || COMMANDS.has(w) ? w : DROP)).replace(/(?:（省略）[\s　．：]*){2,}/g, DROP);
+  return s.replace(/[!-~]+/g, (w, at, all) => (WORD.test(w) || COMMANDS.has(w) || counts(w, all, at) ? w : DROP)).replace(/(?:（省略）[\s　．：]*){2,}/g, DROP);
 }
 
 const STATE = { ok: '正常', warn: '注意', bad: '異常', off: '—' };

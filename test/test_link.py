@@ -739,6 +739,95 @@ class RecordTest(LinkCase):
         self.assertEqual(link.record(False), {'ok': True, 'path': '', 'bytes': 0, 'error': ''})
         self.assertEqual(link.poll()['error'], '')
 
+    def test_receives_while_the_file_is_made(self):
+        """保存先が返事をしない間（ネットワークのフォルダなど）も，行は届く．できたら，その間に届いた分から書く．"""
+        board, link = self.connect()
+        gate, inside, real = threading.Event(), threading.Event(), link_module._new_log
+        self.addCleanup(gate.set)
+        self.set('_new_log', lambda place: inside.set() or gate.wait(20) and real(place))
+        result = self.background(lambda: link.record(True, self.folder))
+        self.assertTrue(inside.wait(20))
+        for number in range(1, 4):
+            board.send(f'${number}\r\n')
+            self.until(link, lambda lines, _, number=number: f'${number}' in lines, 2)
+        gate.set()
+        path = result()['path']
+        self.until(link, lambda _, state: state['rec']['bytes'] == 12)
+        self.assertEqual(link.record(False)['bytes'], 12)
+        self.assertEqual(Path(path).read_bytes(), b'$1\r\n$2\r\n$3\r\n')
+
+    def test_stop_while_the_file_is_made(self):
+        """保存先が返事をしない間に，止めても閉じても，待ち続けない．あとからできたファイルには書かない．"""
+        for finish in (lambda link: link.record(False), Link.close):
+            _, link = self.connect()
+            gate, inside, real = threading.Event(), threading.Event(), link_module._new_log
+            self.addCleanup(gate.set)
+            with mock.patch.object(link_module, '_new_log', lambda place, gate=gate, inside=inside: inside.set() or gate.wait(20) and real(place)):
+                result = self.background(lambda link=link: link.record(True, self.folder))
+                self.assertTrue(inside.wait(20))
+                started = time.monotonic()
+                self.assertTrue(finish(link)['ok'])
+                self.assertLess(time.monotonic() - started, 1)
+                gate.set()
+                self.assertFalse(result()['ok'])
+            self.assertFalse(link.poll()['rec']['on'])
+            link.close()
+
+    def test_receives_while_writing_does_not_return(self):
+        """書き込みが戻らない間も，行は届く．遅れていると知らせ，戻ったら，1バイトも失わずに続きを書く．"""
+        self.set('SLOW', 0.1)
+        board, link = self.connect()
+        gate, written = threading.Event(), []
+        self.addCleanup(gate.set)
+        self.record_to(link, lambda data: gate.wait(20) and written.append(bytes(data)) or len(data))
+        for number in range(1, 6):
+            board.send(f'${number}\r\n')
+            self.until(link, lambda lines, _, number=number: f'${number}' in lines, 2)
+        state = self.until(link, lambda _, state: state['error'], 5)[2]
+        self.assertEqual((state['state'], state['error'], state['rec']['bytes']), ('open', '記録の書き込み待ち', 0))
+        gate.set()
+        state = self.until(link, lambda _, state: state['rec']['bytes'] == 20)[2]
+        self.assertEqual((state['error'], link.poll()['dropped']), ('', 0))
+        self.assertEqual(link.record(False)['bytes'], 20)
+        self.assertEqual(b''.join(written), b'$1\r\n$2\r\n$3\r\n$4\r\n$5\r\n')
+
+    def test_stop_while_writing_does_not_return(self):
+        """書き込みが戻らないとき，止めるのは待ちきらない．戻ったら，残りを書いて閉じる．その間は，次の記録を始めない．"""
+        self.set('DRAIN', 0.2)
+        board, link = self.connect()
+        gate, written = threading.Event(), []
+        self.addCleanup(gate.set)
+        file = self.record_to(link, lambda data: gate.wait(20) and written.append(bytes(data)) or len(data))
+        for line in ('$1\r\n', '$2\r\n'):
+            board.send(line)
+            self.until(link, lambda lines, _, line=line: line.strip() in lines, 2)
+        started = time.monotonic()
+        self.assertEqual(link.record(False), {'ok': True, 'path': 'x.log', 'bytes': 0, 'error': '記録の終わりを書き込み中　x.log'})
+        self.assertLess(time.monotonic() - started, 2)
+        board.send('$3\r\n')  # 止めたあとの行は，書かない
+        self.until(link, lambda lines, _: '$3' in lines, 2)
+        self.assertEqual(link.record(True, self.folder)['error'], '記録できません．前の記録を書き込み中')
+        gate.set()
+        self.wait(lambda: file.close.called)
+        self.assertEqual(b''.join(written), b'$1\r\n$2\r\n')
+        self.wait(lambda: not link.poll()['rec']['on'])
+        self.assertTrue(link.record(True, self.folder)['ok'])
+
+    def test_too_much_to_write(self):
+        """書くのが追いつかず，待たせた分が上限を超えたら，記録を止めて知らせる．それまでの分は，続いたまま残る．"""
+        self.set('HELD', 10)
+        board, link = self.connect()
+        gate, written = threading.Event(), []
+        self.addCleanup(gate.set)
+        self.record_to(link, lambda data: gate.wait(20) and written.append(bytes(data)) or len(data))
+        for number in range(1, 6):
+            board.send(f'${number}\r\n')
+            self.until(link, lambda lines, _, number=number: f'${number}' in lines, 2)
+        gate.set()
+        state = self.until(link, lambda _, state: not state['rec']['on'])[2]
+        self.assertEqual((state['state'], state['error']), ('open', '記録を止めました．書き込みの遅れ'))
+        self.assertEqual(b''.join(written), b'$1\r\n$2\r\n')
+
     def test_lost_and_closed(self):
         board, link = self.connect()
         path = link.record(True, self.folder)['path']
@@ -1885,6 +1974,24 @@ class WindowsTest(LinkCase):
         link = self.link()
         self.assertEqual(link.open('COM3', 921600)['error'], 'COM3を開けません．この通信速度に非対応')
         self.assertEqual(link.open('COM3', 'auto')['baud'], 57600)
+
+    def test_first_speed_the_chip_does_not_have(self):
+        """自動判定の並びの1番目に変換ICが対応していなくても，残りを試す．全部だめなら，その理由．"""
+        self.set('TRY', 0.06)
+        self.set('ASK', 0.01)
+        device = self.win.plug('COM3', number='A1')
+        device.speeds = {115200}
+        device.answer = lambda device, data: b'$x*00\r\n'
+        link = self.link()
+        link.configure({'link.bauds': [921600, 460800, 115200]})
+        self.assertEqual(link.open('COM3', 'auto'), {'ok': True, 'baud': 115200, 'error': ''})
+        link.close()
+        link.configure({'link.bauds': [921600, 460800]})
+        self.assertEqual(link.open('COM3', 'auto')['error'], 'COM3を開けません．この通信速度に非対応')
+        self.win.unplug('COM3')
+        self.win.calls.clear()
+        self.assertEqual(link.open('COM3', 'auto')['error'], 'COM3がありません')
+        self.assertEqual(len(self.win.calls), 1)  # 速度のせいでなければ，くり返さない
 
     def test_line_from_the_speed_before(self):
         """速度を変える間際に届いた行を，次の速度のものと間違えない．"""

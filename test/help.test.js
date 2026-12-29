@@ -231,9 +231,19 @@ test('番号と文が，過不足なく合う', () => {
   A.deepEqual(ITEMS.filter((id) => !seen.has(id)), [], '画面にない番号の文');
   // 動かして集めた番号に漏れがないか，コードの中の番号とも比べる
   const files = ['web/shell.js', ...fs.readdirSync(path.join(__dirname, '../web/panes')).map((f) => `web/panes/${f}`)], re = new RegExp(`['"\`]((?:tool|menu|status|${PANES.join('|')})\\.[a-zA-Z]\\w*)['"\`]`, 'g');
-  const written = files.flatMap((f) => [...read(f).matchAll(re)].map((m) => m[1]));
+  const written = files.flatMap((f) => [...read(f).replace(/\b(?:PREFS\.\w+|has|get)\('[\w.]+'/g, '').matchAll(re)].map((m) => m[1])); // 環境設定の番号を引くところは，ヘルプの番号ではない
   A.ok(new Set(written).size > 50 && written.includes('message.rtcmRow'), '読み取れていない');
-  A.deepEqual(written.filter((id) => !seen.has(id) && !seen.has(`prefs.${id}`)), [], '集められていない番号');
+  A.deepEqual(written.filter((id) => !seen.has(id)), [], '集められていない番号');
+});
+
+test('コンソールの絞り込みの文は，残す行数と，はじめの絞り込みの，今の値', () => {
+  const PREFS = require('../web/prefs.js');
+  A.match(HELP['console.filter'].change, /新しい2000行まで.*次の起動では「すべて」に戻る/);
+  try {
+    A.ok(PREFS.set('console.keep', 500).ok && PREFS.set('console.filter', 'er').ok);
+    HELP.fill();
+    A.match(HELP['console.filter'].change, /新しい500行まで.*次の起動では「エラー」に戻る/);
+  } finally { PREFS.resetAll(); HELP.fill(); }
 });
 
 /* ---- 文の形 ---- */

@@ -8,6 +8,7 @@ Windowsで動かすときも，本物の窓，「ドキュメント」，設定�
 import base64
 import contextlib
 import ctypes
+import errno
 import io
 import json
 import logging
@@ -440,6 +441,24 @@ class WindowPrefsTest(MainCase):
         main.LastBox(kept).close()  # 窓が出なかった
         self.assertFalse(file.exists())
 
+    def test_keep_maximized_then_minimized(self):
+        """最大化した窓を最小化して，タスクバーから閉じたとき．最大化していたことを，Windowsに聞く．"""
+        (self.folder / 'settings.json').write_text(json.dumps({'prefs': {'window.restore': True}}))
+        kept = store.Store(self.folder)
+        for flags, expected in ((2, True), (0, False)):
+            def ask(hwnd, place):
+                self.assertEqual((hwnd.value, place._obj.length, ctypes.sizeof(place._obj)), (0x1234, 44, 44))
+                place._obj.flags = flags
+                return 1
+
+            self.windows(GetWindowPlacement=ask)
+            box = main.LastBox(kept)
+            box.window = self.form('Minimized', (0, 0, 0, 0), (10, 20, 1250, 875))
+            box.window.native.Handle = mock.Mock(ToInt64=lambda: 0x1234)
+            box.take()
+            box.close()
+            self.assertEqual(kept.peek()['window'], {'x': 8, 'y': 16, 'w': 1000, 'h': 700, 'max': expected})
+
     def test_keep_and_restore(self):
         """画面が環境設定を保存し，閉じると場所も残り，次の起動で同じ場所になる．本物の run() を2回通す．"""
         self.patch(main, 'work_area', lambda: MAIN)
@@ -612,6 +631,28 @@ class DialogTest(MainCase):
             (open_, str(other), False, '', ('ログ (*.log;*.txt;*.nmea)', every)),
             (open_, str(other), False, '', ('RTCM (*.rtcm;*.rtcm3;*.bin;*.dat)', every)),
         ])  # fmt: skip
+
+    def test_folder_that_cannot_be_seen(self):
+        """保存先が，権限のないフォルダや，届かないネットワークの場所でも，窓は開く．"""
+        real = os.stat
+
+        def stat(path, *args, **options):
+            if '届かない' in str(path):
+                raise OSError(code, 'x')
+            return real(path, *args, **options)
+
+        for code in (errno.EACCES, errno.EINVAL, errno.EIO, errno.ENOENT):
+            window = mock.Mock()
+            window.create_file_dialog.return_value = None
+            ops = main.WindowOps(webview.FileDialog)
+            ops.window = window
+            ops.configure({'rec.folder': str(self.folder / '届かない')})
+            ops._last = self.folder / '届かない' / '前'
+            with mock.patch.object(os, 'stat', stat):
+                self.assertEqual([ops.save('a.csv'), ops.open('log'), ops.open('folder')], ['', '', ''])
+            self.assertEqual(window.create_file_dialog.call_count, 3)
+            for call in window.create_file_dialog.call_args_list:
+                self.assertNotIn('届かない', call.kwargs['directory'])
 
     def test_folder(self):
         """記録の保存先を選ぶ窓．選んだ保存先は，次に開く窓の，はじめの場所にもなる．"""
@@ -942,15 +983,16 @@ class ProcessTest(unittest.TestCase):
         self.assertEqual(kept, data[: len(kept)])
 
     def test_stuck(self):
-        """記録先の書き込みが戻らず，link.close() が止まるとき．最大3秒で終わる．"""
+        """記録先の書き込みが戻らず，link.close() が止まるとき．最大3秒で終わる．ポートは，待たずに閉じる．"""
         board = Board()
         self.addCleanup(board.close)
         process = self.start('stuck', board.url)
         board._server.settimeout(30)
         board.accept()
-        for _ in range(20):
-            board.send(GGA + '\r\n')
-            time.sleep(0.02)
+        with contextlib.suppress(BrokenPipeError, ConnectionResetError):  # 閉じ始めると，ポートが先に閉じる
+            for _ in range(20):
+                board.send(GGA + '\r\n')
+                time.sleep(0.02)
         self.assertTrue(2.5 < self.ended(process) < 4)
         (log,) = (self.folder / 'Documents' / 'UM-center').iterdir()
         kept = log.read_bytes()

@@ -98,10 +98,11 @@ function macros() {
   APP.popup(opt('macros').map(({ name, cmd }) => ({ label: name, key: short(cmd), help: 'prefs.console.macros', run: () => { input.value = cmd; picked = true; input.focus(); } })), list);
 }
 PREFS.item('console.macros').note = (get) => { const names = get('console.macros').filter((m) => UM.danger(m.cmd)).map((m) => m.name); return names.length ? `送る前に確認　${short(names.join('，'))}` : ''; };
+const allow = () => { const block = !APP.canSend(); if (send.disabled !== block) send.disabled = block; };
 async function submit() {
   const s = input.value.trim();
   if (!s) return;
-  if (send.disabled) { APP.send(s); return; } // 送れない理由がステータスバーに出る
+  if (!APP.canSend()) { APP.send(s); return; } // 送れない理由がステータスバーに出る．ボタンの灰色は，止めている間は前のままのことがあるので，見ない
   const danger = UM.danger(s), listed = picked || chosen.has(norm(s)) || opt('macros').some((m) => norm(m.cmd) === norm(s));
   if (danger && listed && !(await APP.risk(s))) return; // 直接打った命令には確認を出さない
   if (picked) chosen.add(norm(s));
@@ -121,7 +122,7 @@ function answer(name) {
 }
 function key(e) {
   if (e.isComposing) return;
-  if (e.key === 'Enter') { e.preventDefault(); submit(); return; }
+  if (e.key === 'Enter') { e.preventDefault(); if (!e.repeat) submit(); return; } // 登録を選んだEnterを押し続けても，送らない
   const d = { ArrowUp: -1, ArrowDown: 1 }[e.key];
   if (!d) return;
   e.preventDefault();
@@ -148,13 +149,13 @@ APP.pane({
     APP.on('load', () => apply());
     APP.on('prefs', apply);
     APP.on('line', answer);
+    APP.on('status', allow); // 表示を止めている間も
     APP.on('reset', () => { waiting.clear(); drawn = above = null; stop(false); last = 0; box.replaceChildren(); });
   },
   draw(rx) {
     const h = Math.max(1, Math.floor((body.clientHeight - 27) / 15)) * 15; // 行の途中で切れない高さ
     if (tall !== h) { tall = h; box.style.height = `${h}px`; if (!held) box.scrollTop = box.scrollHeight; } // 横に送るつまみが出ると，clientHeight は決めた高さより小さい
-    const block = !APP.src || APP.link.state !== 'open' || APP.link.kind === 'log';
-    if (send.disabled !== block) send.disabled = block;
+    allow();
     drawn = rx;
     if (!held && put(rx, false) && opt('stopOnError')) halt();
   },

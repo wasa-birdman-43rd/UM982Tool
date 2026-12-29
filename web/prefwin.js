@@ -12,9 +12,11 @@ let find, only, count, side, page, head, group = '', rows = [], opened = null, c
 let pressed = false, late = false; // 行のどこかを押している間と，その間に待たせた書き直し
 let going = null; // 欄を離れて値を決める間の，フォーカスの移り先
 let left = 0, top = 0, focusBack = null;
+let folded = false, fold = null; // 見出しだけにしているか．そのボタン
 const drafts = new Map(); // 表（list）の，まだ値にできない書きかけ
+const origin = new WeakMap(); // 書きかけの行 → 直す前の，値になっていた行
 
-const norm = (s) => String(s).normalize('NFKC').toLowerCase();
+const norm = (s) => String(s).normalize('NFKC').toLowerCase().replaceAll('閾値', 'しきい値');
 const title = (x) => PREFS.GROUPS.find(([id]) => id === x.group)[1];
 const groups = () => PREFS.GROUPS.filter(([id]) => PREFS.ITEMS.some((x) => x.group === id)); // 項目のない分類は出さない
 const say = (x, why) => (!why ? APP.unsay(`${x.name}　`) : x.type === 'number' && why === PREFS.range(x) ? APP.limit(x.name, why) : APP.say(`${x.name}　${why}`));
@@ -56,6 +58,7 @@ function field(x, { read, show, cls = '', commit = (v) => PREFS.set(x.id, v), ch
       input.value = last = show();
       input.classList.remove('bad');
     } });
+  input.undo = () => { if (input.value === last) return false; input.value = last; input.classList.remove('bad'); say(x, ''); return true; };
   return { node: input, sync() { const s = show(), busy = document.activeElement === input && input.value !== last; last = s; if (!busy) input.value = s; } };
 }
 const toNumber = (x) => (s) => {
@@ -83,7 +86,7 @@ const MAKE = {
   color(x) {
     const f = field(x, { read: (s) => s.normalize('NFKC').trim().toLowerCase() || (x.empty === undefined ? undefined : null), show: () => PREFS.get(x.id) || '', placeholder: x.empty, cls: 'hex' });
     const chip = el('i', { class: 'chip' }), auto = x.empty !== undefined && button(x.empty, () => put(x, null));
-    return { node: [chip, f.node, auto], sync(v) { f.sync(); chip.style.background = v || 'transparent'; if (auto) auto.disabled = v === null || auto.dataset.idle === 'y'; } };
+    return { node: [chip, f.node, auto], sync(v) { const now = x.now ? x.now() : v; f.sync(); if (x.now) f.node.placeholder = now; chip.style.background = now || 'transparent'; if (auto) auto.disabled = v === null || auto.dataset.idle === 'y'; } };
   },
   path(x) {
     const shown = el('input', { class: 'fd', readonly: true, 'aria-label': x.name }), pick = button('参照', async () => { const r = await APP.openFile('folder'); if (r.ok && r.path) put(x, r.path); });
@@ -123,7 +126,8 @@ const MAKE = {
     const change = (v) => { drafts.set(x.id, v); if (PREFS.fits(x.id, v).ok) { drafts.delete(x.id); PREFS.set(x.id, v); } sync(); };
     const build = (v) => body.replaceChildren(el('tr', null, x.cols.map((c) => el('th', null, c.name)), el('th')), ...v.map((r, i) => el('tr', null, x.cols.map((c) => {
       const input = el('input', { class: 'fd', value: r[c.key], maxlength: String(c.max), autocomplete: 'off', spellcheck: 'false', 'aria-label': `${i + 1}行目　${c.name}`, onkeydown: (e) => { if (e.key === 'Enter' && !e.isComposing) input.blur(); },
-        onblur: () => { const s = input.value.normalize('NFKC').trim(); if (now()[i] && s !== now()[i][c.key]) change(now().map((q, k) => (k === i ? { ...q, [c.key]: s } : q))); } });
+        onblur: () => { const s = input.value.normalize('NFKC').trim(); if (now()[i] && s !== now()[i][c.key]) change(now().map((q, k) => { if (k !== i) return q; const to = { ...q, [c.key]: s }, was = origin.get(q) || (PREFS.get(x.id).includes(q) && q); if (was) origin.set(to, was); return to; })); } });
+      input.undo = () => { const r = now()[i]; if (!r || input.value === r[c.key]) return false; input.value = r[c.key]; return true; };
       return el('td', null, input);
     }), el('td', null, button('削除', () => change(now().filter((_, k) => k !== i)))))));
     box.append(body, add);
@@ -140,7 +144,8 @@ const MAKE = {
 /* 選んで決めるもの．合わなければ，値は替えずに理由を出す */
 function put(x, v) {
   const r = PREFS.set(x.id, v);
-  if (!r.ok) { say(x, r.why); sync(); }
+  say(x, r.why); // 入ったら，前のだめな理由を消す
+  if (!r.ok) sync();
 }
 
 /* ---- キー入力待ち ---- */
@@ -173,10 +178,12 @@ function onCatch(e) {
 }
 
 /* ---- 表 ---- */
+/* 初期値の列の字．並びは長いので，はじめの2つ */
+const first = (x) => (x.type === 'order' ? `${x.init.slice(0, 2).map((k) => x.choices.find(([c]) => c === k)[1]).join('，')}${x.init.length > 2 ? '，…' : ''}` : PREFS.text(x.id, x.init)) || 'なし';
 function row(x) {
   const part = MAKE[x.type](x), note = el('span', { class: 'why' }), back = button('戻す', () => { const r = PREFS.reset(x.id); drafts.delete(x.id); if (!r.ok) say(x, r.why); sync(); tr.querySelector('input,button')?.focus(); }, { 'aria-label': `${x.name}　戻す` });
   const tr = el('tr', { 'data-help': `prefs.${x.id}`, 'data-id': x.id }, el('td', { class: 'n' }, x.name), el('td', { class: 'v' }, el('div', { class: `box ${x.type}` }, part.node), note),
-    el('td', null, x.unit || ''), el('td', { class: 'i' }, x.type === 'order' ? '' : PREFS.text(x.id, x.init)), el('td', { class: 'b' }, back));
+    el('td', null, x.unit || ''), el('td', { class: 'i' }, first(x)), el('td', { class: 'b' }, back));
   const more = part.more && el('tr', { class: 'more', 'data-help': `prefs.${x.id}`, hidden: true }, el('td', { colspan: 5 }, part.more));
   return { x, tr, more, note, back, part, sync() {
     const why = idle(x), v = PREFS.get(x.id), stop = !!why, own = [part.node].flat().filter(Boolean);
@@ -193,7 +200,7 @@ function row(x) {
 }
 function wanted() {
   const words = norm(find.value).split(/\s+/).filter(Boolean), all = words.length > 0 || only.checked;
-  const text = (x) => norm([x.name, x.unit, x.part, title(x), ...['what', 'change'].map((k) => (HELP[`prefs.${x.id}`] || {})[k])].filter(Boolean).join('\n').replaceAll('`', ''));
+  const text = (x) => norm([x.name, x.unit, x.part, title(x), x.also, ...(x.choices || []).map(([, name]) => name), ...['what', 'change'].map((k) => (HELP[`prefs.${x.id}`] || {})[k])].filter(Boolean).join('\n').replaceAll('`', ''));
   return { all, list: PREFS.ITEMS.filter((x) => (all ? (!only.checked || PREFS.changed(x.id) || drafts.has(x.id)) && words.every((w) => text(x).includes(w)) : x.group === group)) };
 }
 /* 分類の最後に出す1行．[字, 注意か] */
@@ -260,10 +267,21 @@ for (const type of ['pointerup', 'pointercancel']) document.addEventListener(typ
 /* 置ける所．ステータスバーには重ねない．「偽データ」の字を隠さないため */
 const room = () => ({ width: APP.rect().width, height: APP.rect(document.getElementById('sb')).top });
 function place() {
-  const all = room(), w = Math.min(WIDTH, all.width - EDGE), h = Math.min(HEIGHT, all.height - EDGE);
-  left = Math.max(0, Math.min(left, all.width - w));
-  top = Math.max(0, Math.min(top, all.height - h));
+  const all = room(), w = Math.min(WIDTH, all.width - EDGE), h = folded ? win.firstChild.offsetHeight + 2 : Math.min(HEIGHT, all.height - EDGE);
+  left = Math.max(0, Math.min(left, Math.floor(all.width - w)));
+  top = Math.max(0, Math.min(top, Math.floor(all.height - h)));
   Object.assign(win.style, { left: `${Math.round(left)}px`, top: `${Math.round(top)}px`, width: `${Math.floor(w)}px`, height: `${Math.floor(h)}px` });
+}
+APP.on('prefs', () => { if (win) place(); }); // 文字の大きさを変えると，画面に入る大きさも変わる
+/* 見出しだけにする，戻す */
+function turn(on) {
+  folded = on;
+  release();
+  if (on && page.parentNode.parentNode.contains(document.activeElement)) fold.focus();
+  win.classList.toggle('fold', on);
+  text(fold, on ? '広げる' : '畳む');
+  fold.setAttribute('aria-expanded', String(!on));
+  place();
 }
 function drag(e) {
   if (e.button || e.target.closest('button')) return;
@@ -284,9 +302,10 @@ function build() {
   count = el('span', { class: 'count', 'data-help': 'prefs.win.count' });
   side = el('nav', { 'aria-label': '分類' }, groups().map(([id, name]) => el('button', { 'data-group': id, 'data-help': 'prefs.win.group', onclick: () => choose(id) }, el('span', null, name), el('em'))));
   head = el('tr', null, col('name', '項目', 218), col('value', '値'), col('unit', '単位', 52), col('init', '初期値', 118), col('resetOne', '戻す', 58));
+  fold = el('button', { class: 'lk', 'data-help': 'prefs.win.fold', 'aria-expanded': 'true', onclick: () => turn(!folded) }, '畳む');
   page = el('div', { class: 'page', tabindex: -1 }, el('table', { class: 'list' }, el('tbody', null, head)));
   win = el('div', { id: 'prefs', role: 'dialog', 'aria-label': '環境設定' },
-    el('h2', { 'data-help': 'prefs.win.pane', onpointerdown: drag }, el('span', null, '環境設定'), el('button', { class: 'lk', 'data-help': 'prefs.win.close', onclick: close }, '閉じる')),
+    el('h2', { 'data-help': 'prefs.win.pane', onpointerdown: drag, ondblclick: (e) => { if (!e.target.closest('button')) turn(!folded); } }, el('span', null, '環境設定'), fold, el('button', { class: 'lk', 'data-help': 'prefs.win.close', onclick: close }, '閉じる')),
     el('div', { class: 'top' }, el('label', { for: 'prefs-find', 'data-help': 'prefs.win.find' }, '検索'), find, el('label', { 'data-help': 'prefs.win.only' }, only, el('span', null, '変えた項目だけ表示')), count),
     el('div', { class: 'mid' }, side, page),
     el('div', { class: 'fixed', 'data-help': 'prefs.win.fixed' }, FIXED),
@@ -302,7 +321,7 @@ function open(id) {
     drawn = '';
     rows = [];
     made.clear();
-    pressed = late = false;
+    pressed = late = folded = false;
     if (!group) [[group]] = groups();
     build();
     const all = room();
@@ -312,12 +331,20 @@ function open(id) {
     place();
     sync();
   }
+  if (folded) turn(false);
   if (x) { choose(x.group); const r = rows.find((q) => q.x === x); r.tr.scrollIntoView({ block: 'center' }); (r.tr.querySelector('input:enabled,button:enabled') || find).focus({ preventScroll: true }); } else find.focus();
+}
+/* 書きかけのまま閉じるとき．そろった行だけを値にし，だめな値に直した行は前の値に戻す．字のある行を捨てたら知らせる */
+function leave(x, list) {
+  const good = (r) => PREFS.check(x.id, [r]).ok, lost = list.filter((r) => !good(r) && Object.values(r).some((s) => s.trim())).length, r = PREFS.set(x.id, list.map((q) => (good(q) ? q : origin.get(q))).filter(Boolean));
+  if (lost || !r.ok) APP.say(`${x.name}　書きかけの破棄 ${lost || list.length}行`);
 }
 function close() {
   if (!win || win.hidden) return false;
   if (win.contains(document.activeElement)) document.activeElement.blur(); // 打ちかけの値を決める
   release();
+  for (const [id, list] of drafts) leave(PREFS.item(id), list);
+  drafts.clear();
   const node = win;
   win = null;
   node.remove();
@@ -356,7 +383,8 @@ async function load() {
   const r = PREFS.importText(f.text), lost = r.bad.length ? `使えない項目 ${r.bad.length}（${some(r.bad)}）` : '';
   if (!r.ok) { APP.say(r.why); return; }
   if (!r.changes.length) { APP.say(['環境設定　変わる項目 0', lost].filter(Boolean).join('　')); return; }
-  if (!(await APP.ask([`変わる項目 ${r.changes.length}`, lost].filter(Boolean).join('，'), '読み込む'))) return;
+  const start = r.changes.filter((id) => PREFS.item(id).auto && !PREFS.get(id)).map((id) => PREFS.item(id).name); // ツールが自分で動くようになるものは，全部の名前を出す
+  if (!(await APP.ask([`変わる項目 ${r.changes.length}`, lost].filter(Boolean).join('，') + (start.length ? `\n自動になる項目　${start.join('，')}` : ''), '読み込む'))) return;
   drafts.clear();
   r.apply();
   sync();
@@ -366,6 +394,11 @@ APP.prefs = {
   open, close, some,
   has: (n) => !!win && win.contains(n),
   /* 一覧とメニューのあと，ほかのキーより先に呼ばれる．受けたら真 */
-  key(e) { if (!catching || !win || win.hidden) return false; onCatch(e); return true; },
+  key(e) {
+    if (!win || win.hidden) return false;
+    if (catching) { onCatch(e); return true; }
+    const n = document.activeElement;
+    return e.key === 'Escape' && !!n.undo && win.contains(n) && n.undo(); // 打ちかけの欄では，前の値に戻すだけ．閉じるのは，もう一度押したとき
+  },
 };
 })();

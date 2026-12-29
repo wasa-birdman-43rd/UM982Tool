@@ -12,6 +12,8 @@
           needs: 'app'              exeでだけ有効
           py: true                  Pythonへ渡す
           local: true               書き出さない
+          auto: true                入れると，ツールが自分で接続，送信，記録を始める．読み込みの確認に名前を出す
+          also: '…'                 検索だけに使う，ほかの呼び方．下の ALSO で付ける
           with: [{ id, is:[値] }]   どれか1つが合えば効く
           secret: true              報告用の情報に，値を出さない（report.js）
           note: (get) => ''         行に出す注意 }
@@ -30,15 +32,15 @@ const GROUPS = [['start', '起動と接続'], ['out', '基本の出力'], ['look
 const startOn = (id, part, name, help, more) => ({ id, group: 'start', part, name, type: 'onoff', init: false, help, ...more });
 const startRetry = [{ id: 'link.retry', is: [true] }];
 const start = [
-  startOn('start.connect', '起動', '前回のポートへ自動で接続', { what: 'ツールを開いたとき，前にツールバーで選んだポートにつなぐ．そのポートがなければ，つながない．' }, { restart: true, needs: 'app' }),
-  startOn('start.wait', '起動', '前回のポートを待って接続', { what: 'ツールを開いたときに前回のポートがなければ，現れるまで1秒ごとに探してつなぐ．つながらなかったときも，やり直す．', change: '接続のボタンを押すか，ポートを選ぶか，ログを開くとやめる' }, { restart: true, needs: 'app', with: [{ id: 'start.connect', is: [true] }] }),
+  startOn('start.connect', '起動', '前回のポートへ自動で接続', { what: 'ツールを開いたとき，前にツールバーで選んだポートにつなぐ．そのポートがなければ，つながない．' }, { restart: true, needs: 'app', auto: true }),
+  startOn('start.wait', '起動', '前回のポートを待って接続', { what: 'ツールを開いたときに前回のポートがなければ，現れるまで1秒ごとに探してつなぐ．つながらなかったときも，やり直す．', change: '接続のボタンを押すか，ポートを選ぶか，ログを開くとやめる' }, { restart: true, needs: 'app', auto: true, with: [{ id: 'start.connect', is: [true] }] }),
   { id: 'start.layout', group: 'start', part: '起動', name: '起動時の配置', type: 'choice', init: 'last', choices: [['last', '前回'], ['std', '標準'], ['head', '方位'], ['corr', '補正'], ['conf', '設定']], restart: true, needs: 'app',
     help: { what: 'ツールを開いたときに出す，枠の配置．「前回」は，前に使っていた配置．' } },
   startOn('window.restore', '起動', '窓の大きさと位置の復元', { what: '閉じたときの窓の大きさと位置で開く．画面を外していて見えない所になるときは，見える所に戻す．', change: '入れてから閉じたときの大きさと位置を，次に開くときに使う' }, { restart: true, needs: 'app' }),
   startOn('window.max', '起動', '最大化で起動', { what: 'いつも，窓を画面いっぱいにして開く．' }, { restart: true, needs: 'app' }),
-  startOn('start.basic', '接続したとき', '接続したら基本の出力を始める', { what: 'つないで，基板の版が分かったら，「基本の出力」で選んだ出力を1回だけ頼む．基板に前からあった周期は，この値になる．保存はしない．', change: '「再起動」や「初期化」のあとでは送らない' }, { needs: 'app', when: '次の接続' }),
-  startOn('start.again', '接続したとき', '再接続でも基本の出力を始める', { what: '線が抜けて，自動でつなぎ直したときも，基本の出力を頼む．その間に基板が起動し直して，出力が消えていても，また始まる．' }, { needs: 'app', when: '次の再接続', with: [{ id: 'start.basic', is: [true] }] }),
-  startOn('start.record', '接続したとき', '接続したら記録を始める', { what: 'つないだら，自動で記録を始める．止めるときは，記録のボタンを押す．' }, { needs: 'app', when: '次の接続' }),
+  startOn('start.basic', '接続したとき', '接続したら基本の出力を始める', { what: 'つないで，基板の版が分かったら，「基本の出力」で選んだ出力を1回だけ頼む．基板に前からあった周期は，この値になる．保存はしない．', change: '「再起動」や「初期化」のあとでは送らない' }, { needs: 'app', auto: true, when: '次の接続' }),
+  startOn('start.again', '接続したとき', '再接続でも基本の出力を始める', { what: '線が抜けて，自動でつなぎ直したときも，基本の出力を頼む．その間に基板が起動し直して，出力が消えていても，また始まる．' }, { needs: 'app', auto: true, when: '次の再接続', with: [{ id: 'start.basic', is: [true] }] }),
+  startOn('start.record', '接続したとき', '接続したら記録を始める', { what: 'つないだら，自動で記録を始める．止めるときは，記録のボタンを押す．' }, { needs: 'app', auto: true, when: '次の接続' }),
   { id: 'link.bauds', group: 'start', part: '通信', name: '自動判定で試す速度と順番', type: 'order', init: [115200, 460800, 230400, 921600, 57600, 38400, 19200, 9600], least: 1, unit: 'bps', needs: 'app', py: true, when: '次の自動判定',
     choices: [9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600].map((v) => [v, String(v)]),
     help: { what: '通信速度が「自動」のとき，上から順に試す．1つに約1秒かかる．', change: '外した速度の基板には，つながらない' } },
@@ -351,6 +353,16 @@ const testRules = [];
 /* ==== 表はここまで ==== */
 const ITEMS = [start, out, look, fmt, graph, diag, rec, consoles, corr, key, test].flat();
 const RULES = [startRules, outRules, lookRules, fmtRules, graphRules, diagRules, recRules, consoleRules, corrRules, keyRules, testRules].flat();
+/* 画面に出ていない，ほかの呼び方．番号の始まりで付ける．検索だけに使う */
+const ALSO = {
+  'start.connect': '自動接続', 'start.basic': '自動送信', 'start.record': '自動記録', 'link.bauds': 'ボーレート 通信速度', 'link.retry': 'リトライ 自動再接続', 'link.play': '再生速度',
+  'look.theme': 'テーマ ダークモード ライト 夜 背景 黒 白', 'look.main': 'カラー', 'look.sub': 'カラー', 'look.text': '文字サイズ フォントサイズ 拡大 縮小 ズーム', 'look.row': '行間', 'look.font': 'フォント 文字の形', 'look.mono': 'フォント 文字の形 等幅',
+  'look.rate': '更新 リフレッシュ FPS', 'look.hints': 'ツールチップ', 'look.delay': 'ツールチップ', 'look.say': '通知 メッセージ', 'look.toolbar': 'ボタン',
+  'fmt.time': 'JST 日本標準時 タイムゾーン', 'fmt.height': 'ジオイド', 'fmt.sigmaDigits': '標準偏差', 'graph.span': '横軸 時間軸', 'graph.y': 'Y軸 スケール', 'graph.width': '線幅', 'graph.sigma': '標準偏差',
+  'level.numbers': '衛星番号 PRN', 'level.max': 'Y軸 スケール', 'sky.numbers': '衛星番号 PRN', 'sky.mask': 'マスク', 'scatter.center': '原点 中心', 'diag.sound': 'アラーム 警報', 'diag.volume': 'アラーム 警報 音量', 'diag.repeat': 'アラーム 警報', 'diag.flash': 'アラーム 警報 通知', 'diag.hold': 'アラーム 警報',
+  rec: 'ログ', 'csv.cols': '項目 並び順', 'csv.sep': 'TSV 区切り文字 カンマ', console: '端末', 'console.macros': 'マクロ 定型 コマンド', corr: 'NTRIP RTCM', key: 'ショートカット ホットキー キーボード', test: 'タイマー',
+};
+for (const x of ITEMS) x.also = Object.keys(ALSO).filter((k) => x.id === k || x.id.startsWith(`${k}.`)).map((k) => ALSO[k]).join(' ');
 const table = new Map(ITEMS.map((x) => [x.id, x]));
 const item = (id) => table.get(id); // Mapなので，'__proto__' などで，ほかの物を拾わない
 

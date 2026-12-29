@@ -148,6 +148,16 @@ class LoadTest(StoreCase):
                 self.assertEqual(Store(self.folder).save({'version': 1}), OK)
                 self.assertEqual(Store(self.folder).load(), {'version': 1})
 
+    def test_deep(self):
+        """とても深い入れ子．Pythonは読めても，画面へ渡せない．壊れたファイルとして扱い，起動は止めない．"""
+        for depth in (1500, 5000, 200000):
+            self.file.parent.mkdir(parents=True, exist_ok=True)
+            self.file.write_text('{"x": ' + '[' * depth + ']' * depth + '}')
+            self.assertEqual(Store(self.file.parent).peek(), {}, depth)
+            self.assertTrue(self.file.exists())
+            self.assertEqual(Store(self.file.parent).load(), {'error': '前回の設定を読めません．壊れたファイル'}, depth)
+            self.assertFalse(self.file.exists())
+
     def test_refused_once(self):
         """Windowsで，もう1つのUM-centerが置き換えている最中．"""
         self.write(b'{"baud": 9600}')

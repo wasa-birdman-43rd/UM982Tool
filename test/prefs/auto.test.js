@@ -50,9 +50,43 @@ test('初期化と再起動のあとは，基本の出力を送らず，記録�
   }
 }));
 
+test('115200のほかの速度で初期化したとき，115200で開き直しても，基本の出力を送らない．そのあとの再接続では送る', async () => with_({ baud: 460800, prefs: { 'start.basic': true, 'start.again': true, 'start.record': true } }, async ({ ev, page, opened }) => {
+  A.deepEqual(await ev(() => rig.join()), ['VERSIONA', '記録', 'VERSIONA', ...BASIC]);
+  await ev(() => { rig.log.length = 0; rig.run(); APP.act('factory'); });
+  await page.locator('#ask').getByText('初期化', { exact: true }).click();
+  await page.waitForFunction(() => /^初期化　(?!送信中)/.test(document.querySelector('#s-say').textContent), null, { timeout: 20000 });
+  A.deepEqual(await opened(), [['COM3', 460800], ['COM3', 115200]]);
+  const sent = await ev(() => rig.log);
+  A.deepEqual(sent.filter((c) => BASIC.includes(c) || c === '記録'), []);
+  await ev(async () => { await rig.drop(); rig.log.length = 0; await rig.back(); });
+  A.deepEqual((await ev(() => rig.log)).filter((c) => BASIC.includes(c)), BASIC); // 線が抜けたときは，選んだとおり
+}));
+
+test('一時停止の間につながり直した基板へも，登録した危険な命令は，確認してから送る', async () => with_({ prefs: { 'console.macros': [{ name: '消す', cmd: 'FRESET' }] } }, async ({ ev, page }) => {
+  await ev(async () => { await rig.join(); await rig.drop(); });
+  await ev(() => APP.act('pause'));
+  await sleep(200); // 止めたときの描き直しが済むまで
+  await ev(async () => { await rig.back(); rig.log.length = 0; });
+  await page.locator('#cmd .macros').click();
+  await page.locator('.pop [role=menuitem]', { hasText: '消す' }).click();
+  await page.keyboard.press('Enter');
+  await sleep(200);
+  A.deepEqual([await ev(() => rig.log), await page.locator('#ask').count()], [[], 1]);
+  await page.keyboard.press('Enter'); // はじめは「やめる」
+  await sleep(200);
+  A.deepEqual([await ev(() => rig.log), await page.locator('#cmd button', { hasText: '送信' }).isEnabled()], [[], true]); // つながっていれば，止めている間も押せる
+}));
+
 test('記録を始められなかった理由は，基本の出力の知らせで隠れない', async () => with_({ prefs: { 'start.basic': true, 'start.record': true } }, async ({ ev, say }) => {
   A.deepEqual(await ev(() => { rig.full = true; return rig.join(); }), ['VERSIONA', '記録', ...BASIC]);
   A.equal(await say(), '記録できません．空き容量なし');
+}));
+
+test('記録を止めたとき，保存先が書き終わっていなければ，保存した知らせの代わりに，そのことを出す', async () => with_({}, async ({ ev, say }) => {
+  await ev(async () => { await rig.join(); await APP.act('record'); rig.tell(); });
+  await ev(() => { answers.record = () => ({ ok: true, path: 'C:\\a1.log', bytes: 1234, error: '記録の終わりを書き込み中　C:\\a1.log' }); return APP.act('record'); });
+  await sleep(150);
+  A.deepEqual([await say(), await ev(() => APP.rec.on)], ['記録の終わりを書き込み中　C:\\a1.log', false]);
 }));
 
 test('頼む出力が1つもなければ，何も送らない', async () => with_({ prefs: { 'start.basic': true, ...Object.fromEntries(['gga', 'rmc', 'gst', 'heading', 'gsv', 'gsvh', 'agc', 'jam'].map((k) => [`out.${k}`, 0])) } }, async ({ ev, say, page }) => {
@@ -69,6 +103,20 @@ test('自動の接続：つなぐのは前回のポートだけ．なければ�
     [{ ports: [{ ...COM3, device: 'COM7' }, other], baud: 230400 }, [['COM7', 230400]], ''], // 番号だけが変わった，同じ基板
     [{ ports: [COM3], prefs: {} }, [], ''],
   ]) await with_({ prefs: { 'start.connect': true }, ...more }, async (at) => { await sleep(500); A.deepEqual([await at.opened(), await at.say()], [opened, said], JSON.stringify(more)); });
+});
+
+test('自動の接続：名前が変わったポートには，製造番号まで同じときだけ．同じ型の別の物には，つながない', async () => {
+  const at = (id, device) => ({ prefs: { 'start.connect': true }, port: { device: 'COM3', id }, ports: [{ device, name: 'CH340', id }] });
+  for (const [id, device, opened, said] of [
+    ['1A86:7523:', 'COM3', [['COM3', 'auto']], ''], ['1A86:7523:', 'COM7', [], '前回のポートなし　COM3'], ['1A86:7523:5&2F', 'COM7', [['COM7', 'auto']], ''],
+  ]) await with_(at(id, device), async (p) => {
+    await sleep(500);
+    A.deepEqual([await p.opened(), await p.say(), await p.ev(() => document.querySelector('#port').textContent.startsWith(APP.set.port.device) || document.querySelector('#port').textContent)], [opened, said, device === 'COM7' && !opened.length ? 'COM7　CH340' : true], `${id} ${device}`);
+  });
+  await with_({ ...at('1A86:7523:', 'COM7'), prefs: { 'start.connect': true, 'start.wait': true }, later: [{ device: 'COM3', name: 'CH340', id: '1A86:7523:' }], shows: 900 }, async (p) => { // 待てば，前回の名前のポートにだけ
+    await sleep(3000);
+    A.deepEqual(await p.opened(), [['COM3', 'auto']]);
+  });
 });
 
 test('前回のポートを待つ間：知らせを出し，つながらなければやり直し，利用者が触ったらやめる', async () => {

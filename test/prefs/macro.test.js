@@ -225,3 +225,19 @@ for (const [width, height] of [[1440, 860], [1024, 600], [911, 512]]) test(`${wi
 });
 
 test('画面の例外がない', () => A.deepEqual(ui.errors, []));
+
+test('登録から選ぶEnterを押し続けても，入力欄に入るだけで，送らない．直接打った命令も1回だけ', async () => {
+  await register(['版', 'VERSIONA']);
+  await p.locator('#cmd .macros').focus();
+  await p.keyboard.press('Enter');
+  await p.keyboard.press('ArrowDown');
+  if (!(await p.locator('.pop [role=menuitem]').first().evaluate((n) => n === document.activeElement || n.classList.contains('on')))) await p.keyboard.press('ArrowUp');
+  for (let i = 0; i < 4; i++) await p.keyboard.down('Enter');
+  await quiet();
+  A.deepEqual([await sent(), await input().inputValue()], [[], 'VERSIONA']);
+  await p.keyboard.up('Enter');
+  for (let i = 0; i < 4; i++) await p.keyboard.down('Enter');
+  await p.keyboard.up('Enter');
+  await quiet();
+  A.deepEqual([await sent(), await input().inputValue()], [['VERSIONA'], '']);
+});

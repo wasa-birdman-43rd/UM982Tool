@@ -245,6 +245,7 @@ for (const [id, note] of Object.entries({
   'look.sub': () => PREFS.get('look.sub') && !colors[1] && 'この配色では使えない色．配色の色で表示',
   'look.font': () => lacks('look.font'), 'look.mono': () => lacks('look.mono'),
 })) PREFS.item(id).note = () => note() || '';
+for (const [id, name] of [['look.main', '--main'], ['look.sub', '--slave']]) PREFS.item(id).now = () => getComputedStyle(document.documentElement).getPropertyValue(name).trim(); // 今出ている色．環境設定の見本に使う
 
 let telling = Promise.resolve();
 /* 前の返事を待ってから，今の値の全部を渡す */
@@ -306,7 +307,7 @@ let opens = null; // poll() で最後に見た，開いた回数
 let polls = 0; // poll() の結果が来た回数
 let logged = '', bare = null; // 版を聞いた記録のファイルと，まだ版の行が入っていないときの，聞いた時刻
 const live = () => APP.src && APP.link.state === 'open';
-const canSend = () => live() && APP.link.kind !== 'log';
+const canSend = APP.canSend = () => !!live() && APP.link.kind !== 'log';
 const isLog = () => !!APP.src && APP.link.kind === 'log';
 const playing = () => isLog() && APP.src.state.playing && !APP.src.state.ended;
 
@@ -402,10 +403,12 @@ async function rejoin() {
   if (!saved) return;
   let my = session, mine = port;
   const free = () => awaiting && my === session && closed() && port === mine, waits = `前回のポート待ち　${saved.device}`;
+  /* 自分でつなぐのは，同じ物と分かるときだけ．idの終わりの製造番号がなければ，名前が変わったポートは，同じ型の別の物かもしれない．ツールバーに出して，利用者が押すのを待つ */
+  const sure = () => port && port.id === saved.id && (port.device === saved.device || (!!saved.id && !saved.id.endsWith(':')));
   awaiting = true;
   await until(() => polls > 0, REPLY); // 初めの poll() より前に開くと，開いたことを見落とす
   while (free()) {
-    if (port) {
+    if (sure()) {
       const job = join();
       my = session;
       await job;
@@ -478,7 +481,7 @@ function onStatus(p) {
   if (p.state === 'closed') return; // 開く前と，閉じたあと．理由は start() の返り値
   if (p.state === 'open' && p.port && port && !port.demo && p.port !== port.device) moved(p.port);
   setLink({ state: p.state, port: p.port ?? link.port, baud: p.baud ?? link.baud, dropped: p.dropped || 0, error: p.error || '', opens: p.opens });
-  if (again) { APP.rx.renew(); seenVer = null; named = false; link.since = p.t && p.t.length ? p.t[0] : p.now; asked = 0; hello(); greet(); } // 行は，聞いた時刻より前に届いている
+  if (again) { APP.rx.renew(); seenVer = null; named = false; link.since = p.t && p.t.length ? p.t[0] : p.now; asked = 0; hello(); if (!wiping) greet(); } // 行は，聞いた時刻より前に届いている
 }
 
 /* つながったあとに，環境設定でオンにした分だけ，記録を始め，基本の出力を頼む．つなぎ直しと，初期化のあとの開き直しは，session が変わらないので見分けられる．
@@ -587,10 +590,15 @@ async function outputs(my) {
   const mark = APP.rx.replies.at(-1), refused = () => { const r = answer('LOGLIST', mark); return !!r && !r.ok; };
   if ((await APP.send('LOGLIST')).ok) await until(() => my !== session || refused() || (all() && portKnown()), 1000);
 }
-/* 再起動した基板が戻るまで待つ */
+/* 再起動した基板が戻るまで待つ．初期化すると115200になるので，ほかの速度なら開き直す．この開き直しは，線が抜けたときのつなぎ直しではない */
+let wiping = false;
 async function comeBack(danger, my) {
+  wiping = danger.name === 'FRESET' && APP.link.kind === 'serial' && APP.link.baud !== 115200;
+  try { return await returned(my); } finally { wiping = false; }
+}
+async function returned(my) {
   const end = performance.now() + BACK;
-  if (danger.name === 'FRESET' && APP.link.kind === 'serial' && APP.link.baud !== 115200) {
+  if (wiping) {
     const device = APP.link.port;
     await halt();
     if (my !== session) return false;
@@ -660,7 +668,7 @@ const ACTS = {
     const r = await call('record', on);
     halting = false;
     if (!on) { stopping = false; if (r.ok) { endRec(!!r.path, APP.rec.path, r.path); APP.rec = NOREC; } } // 次の poll() を待たない．待つ間に押した「記録」が，また「止める」になる．pathが空なら，止める前に終わっていた
-    if (!r.ok) APP.say(r.error); else if (on) { startRec(r.path); sign(r.path); if (r.error) APP.say(r.error); } else if (r.path) APP.say(timeUp ? `記録　自動停止　${most} 分　保存　${r.path}` : `保存　${r.path}`); // 始めたときの error は，保存先が使えず，ほかの場所に書いている知らせ
+    if (!r.ok) APP.say(r.error); else if (on) { startRec(r.path); sign(r.path); if (r.error) APP.say(r.error); } else if (r.path) APP.say(r.error ? r.error : timeUp ? `記録　自動停止　${most} 分　保存　${r.path}` : `保存　${r.path}`); // 始めたときの error は，保存先が使えず，ほかの場所に書いている知らせ
   } },
   csv: { label: 'CSVで書き出す', can: () => isLog() || APP.rx.rows.length > 0, run: async () => {
     const name = isLog() && APP.src.name, sim = isFake(fakeText()), rows = name ? await APP.src.rows() : APP.rx.rows;
@@ -1361,7 +1369,7 @@ const KEYS = { ...Object.fromEntries(['connect', 'record', 'basic', 'pause', 'lo
   manual: (at) => APP.act('manual', at), console: () => APP.act('console'), prefs: () => APP.act('prefs') };
 /* 押したキー．環境設定と同じ書き方 */
 function chord(e) {
-  if (e.key === ' ' && !e.ctrlKey && !e.altKey) return 'Space';
+  if (e.key === ' ' && (e.ctrlKey ? e.altKey || e.shiftKey : !e.altKey)) return 'Space'; // ShiftやCtrl+Shiftを付けても同じ．Ctrl+SpaceとAlt+Spaceは，Windowsが使う
   const code = /^F\d+$/.test(e.key) ? e.key : e.code.replace(/^Numpad(\d)$/, 'Digit$1');
   return `${e.ctrlKey ? 'Ctrl+' : ''}${e.altKey ? 'Alt+' : ''}${e.shiftKey ? 'Shift+' : ''}${code}`;
 }
