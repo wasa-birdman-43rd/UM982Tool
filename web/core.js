@@ -3,10 +3,11 @@
 (function (root) {
 'use strict';
 
+const node = typeof module !== 'undefined', PREFS = node ? require('./prefs.js') : root.PREFS, UNITS = node ? require('./units.js') : root.UNITS;
 const STALE = 3000; // ms．これ以上更新がない値は古い
 const SAT_STALE = 4000; // ms．衛星だけ
 const MAXLINE = 16384; // 文字．これを超える行は読まない（観測値の行は数千文字になる）
-const MAXRAW = 2000, MAXPOS = 3600, MAXREPLY = 200, SERIES_MS = 600e3, WINDOW = 300;
+const MAXRAW = 2000, MAXPOS = 3600, MAXREPLY = 200, SERIES_MS = 600e3, WINDOW = 3000; // WINDOWは，読めない行の割合を数えられる行数の上限（環境設定の diag.badLines）
 const DAY = 86400e3;
 const SLACK = 1000; // ためる配列は，これだけ余分にたまってから，古い分をまとめて捨てる（1つずつ捨てると遅い）
 
@@ -179,6 +180,16 @@ const HZ = [[0, '出さない'], [1, '1 Hz'], [0.2, '5 Hz'], [0.1, '10 Hz'], [0.
 const OUTPUTS = [['GPGGA', '位置', 0.2], ['GPRMC', '速度，日付', 1], ['GPGST', '位置のσ', 1], ['UNIHEADINGA', '方位，ピッチ', 0.1],
   ['GPGSV', '衛星（主）', 1], ['GPGSVH', '衛星（副）', 1], ['AGCA', '増幅度', 1], ['FREQJAMSTATUSA', '妨害電波', 1]];
 const BASIC = OUTPUTS.map(([name, , period]) => `${name} ${period}`); // 「基本の出力を始める」で送る
+/* 環境設定の「基本の出力」の番号と，1回に出る長さ[バイト]．擬似UM982の行から数えた目安．衛星の2つは，受けている数で変わる */
+const ASK = { GPGGA: ['gga', 85], GPRMC: ['rmc', 47], GPGST: ['gst', 57], UNIHEADINGA: ['heading', 152], GPGSV: ['gsv', 603], GPGSVH: ['gsvh', 613], AGCA: ['agc', 79], FREQJAMSTATUSA: ['jam', 85] };
+const hertz = (name) => PREFS.get(`out.${ASK[name][0]}`); // 0は，頼まない
+/* 「基本の出力を始める」で送る命令．環境設定の値から．「頼まない」ものは入れず，止める命令も送らない */
+const basic = () => OUTPUTS.filter(([name]) => hertz(name)).map(([name]) => `${name} ${1 / hertz(name)}`);
+/* その出力の量の目安[バイト/秒]と，一番細かい間隔[秒]（何も頼まなければ null） */
+const flow = () => {
+  const most = Math.max(...OUTPUTS.map(([name]) => hertz(name)));
+  return { bytes: OUTPUTS.reduce((sum, [name]) => sum + hertz(name) * ASK[name][1], 0), gap: most ? 1 / most : null };
+};
 const READ = ['VERSIONA', 'MODE', 'CONFIG', 'UNILOGLIST']; // 「今の設定を読む」で送る
 const SETTINGS = [
   ...OUTPUTS.map(([name, label]) => ({ key: 'OUT.' + name, group: '出力', label, unit: '', type: 'select', options: name === 'FREQJAMSTATUSA' ? HZ.slice(0, 2) : HZ })),
@@ -300,13 +311,13 @@ function degrees(v, side, [form, max, plus, minus]) {
   return d > max ? null : side === minus && d ? -d : d;
 }
 const signal = (f) => (f.length % 4 === 0 ? f[f.length - 1] : ''); // GSVの信号ID．古い形の行にはない
-const COLUMNS = [ // CSVの列．[rowsの欄, 列名, 小数の桁]
-  ['utc', 'UTC'], ['q', '解（0なし 1単独 2DGNSS 4Fix 5Float）', 0], ['lat', '緯度 [°]', 9], ['lon', '経度 [°]', 9], ['alt', '標高 [m]', 4],
-  ['n', '使用衛星 [機]', 0], ['hdop', 'HDOP', 2], ['sn', '緯度σ [m]', 4], ['se', '経度σ [m]', 4], ['su', '標高σ [m]', 4],
-  ['v', '対地速度 [m/s]', 3], ['crs', '進路 [°]', 2], ['age', '補正の古さ [s]', 1],
-  ['hdg', '方位 [°]', 4], ['pitch', 'ピッチ [°]', 4], ['hs', '方位σ [°]', 4], ['ps', 'ピッチσ [°]', 4], ['len', '基線長 [m]', 4], ['type', '方位の解'],
+const COLUMNS = [ // CSVの列．[rowsの欄, 列名, 小数の桁, 単位を替えられるものの種類（units.js）]
+  ['utc', 'UTC', undefined, 'time'], ['q', '解（0なし 1単独 2DGNSS 4Fix 5Float）', 0], ['lat', '緯度 [°]', 9], ['lon', '経度 [°]', 9], ['alt', '標高 [m]', 4, 'height'],
+  ['n', '使用衛星 [機]', 0], ['hdop', 'HDOP', 2], ['sn', '緯度σ [m]', 4, 'length'], ['se', '経度σ [m]', 4, 'length'], ['su', '標高σ [m]', 4, 'height'],
+  ['v', '対地速度 [m/s]', 3, 'speed'], ['crs', '進路 [°]', 2, 'heading'], ['age', '補正の古さ [s]', 1],
+  ['hdg', '方位 [°]', 4, 'heading'], ['pitch', 'ピッチ [°]', 4], ['hs', '方位σ [°]', 4], ['ps', 'ピッチσ [°]', 4], ['len', '基線長 [m]', 4, 'length'], ['type', '方位の解'],
   ['cm', '主 平均受信強度 [dB-Hz]', 1], ['cs', '副 平均受信強度 [dB-Hz]', 1],
-  ['date', '日付（UTC）'],
+  ['date', '日付（UTC）', undefined, 'date'],
 ];
 const LIST_ROW = /^<?\s*([A-Z]\w+)\s+(COM\d)\s+([\d.]+|ON[A-Z]+)$/i, LIST_COUNT = /^<?\s*(\d{1,3})$/; // <とONCHANGEDは推測の形
 /* 命令LOGLISTの返事の1行目．今つないでいるポートが入る．検査の値がないので，形が全部そろったものだけを読む */
@@ -316,17 +327,17 @@ const period = (a) => (a.length < 2 ? 0 : (a[a.length - 1] - a[0]) / (a.length -
 const pause = (ms) => Math.max(STALE, 2.5 * ms); // これだけあいたら，止まったとみなす[ms]
 const keep = (a, max) => { if (a.length > max) a.splice(0, a.length - max); return a; }; // 新しい方からmax個だけ残す
 /* CSVの1行．はじめから全部の欄を作っておくと，速くて小さい */
-const newRow = (utc) => ({ utc, q: undefined, lat: undefined, lon: undefined, alt: undefined, n: undefined, hdop: undefined, sn: undefined, se: undefined, su: undefined,
+const newRow = (utc) => ({ utc, q: undefined, lat: undefined, lon: undefined, alt: undefined, ell: undefined, n: undefined, hdop: undefined, sn: undefined, se: undefined, su: undefined,
   v: undefined, crs: undefined, age: undefined, hdg: undefined, pitch: undefined, hs: undefined, ps: undefined, len: undefined, type: undefined, cm: undefined, cs: undefined, date: undefined });
 
 class Rx {
-  constructor({ maxRows = 72000 } = {}) {
-    this.maxRows = maxRows;
+  constructor({ maxRows = 72000, maxRaw = MAXRAW, maxPos = MAXPOS } = {}) {
+    Object.assign(this, { maxRows, maxRaw, maxPos });
     this._seq = 0;
     this.reset();
   }
   reset() {
-    Object.assign(this, { last: null, _from: null, gga: null, rmc: null, gst: null, hdg: null, agc: null, jam: null, ver: null, port: null,
+    Object.assign(this, { last: null, _from: null, gga: null, ell: null, rmc: null, gst: null, hdg: null, agc: null, jam: null, ver: null, port: null,
       msgs: Object.create(null), cfg: {}, replies: [], _raw: [], _rows: [], _rowT: [], _sats: { m: new Map(), s: new Map() }, _list: null, _clocks: [], _types: new Map() });
     this.clear();
   }
@@ -334,15 +345,22 @@ class Rx {
   renew() { Object.assign(this, { last: null, cfg: {}, ver: null, port: null, _list: null }); }
   /* 「統計を消去」．今の値，設定，CSVの行は残す */
   clear() {
-    Object.assign(this, { lines: 0, bad: 0, bytes: 0, _pos: [], _series: {}, _win: new Uint8Array(WINDOW), _winBad: 0 });
+    Object.assign(this, { lines: 0, bad: 0, bytes: 0, _pos: [], _ell: [], _first: {}, _series: {}, _win: new Uint8Array(WINDOW) });
   }
   /* 余分にたまった分は，読むときに捨てる */
-  get raw() { return keep(this._raw, MAXRAW); }
-  get pos() { return keep(this._pos, MAXPOS); }
+  get raw() { return keep(this._raw, this.maxRaw); }
+  get pos() { return keep(this._pos, this.maxPos); }
+  /* posの高さを，key（標高の alt か，楕円体高の ell）で選んだもの．どちらでも alt の名前で返す */
+  positions(key) {
+    const { pos } = this, d = this._ell.length - pos.length;
+    return key === 'ell' ? pos.map((p, i) => ({ ...p, alt: this._ell[d + i] })) : pos;
+  }
+  /* 「統計を消去」のあとの，はじめの位置．古い点を捨てても変わらない．okは，使う解の種類を選ぶ関数 */
+  first(ok = () => true) { return Object.entries(this._first).filter(([q]) => ok(+q)).map(([, p]) => p).sort((a, b) => a.t - b.t)[0] || null; }
   get rows() { this._oldRows(); return this._rows; }
   note(kind, text, t) {
     this._raw.push({ seq: ++this._seq, kind, text, t });
-    if (this._raw.length > MAXRAW + SLACK) keep(this._raw, MAXRAW);
+    if (this._raw.length > this.maxRaw + SLACK) keep(this._raw, this.maxRaw);
   }
   feed(line, t) {
     const s = trim(line);
@@ -359,13 +377,16 @@ class Rx {
       if (p.kind === 'rs') this._reply(p, t);
       else this._message(p, t);
     }
-    const i = this.lines++ % WINDOW; // 直近300行の輪
+    this._win[this.lines++ % WINDOW] = broken; // 新しい3000行の輪
     this.bad += broken;
-    this._winBad += broken - this._win[i];
-    this._win[i] = broken;
     return name;
   }
-  badRate() { return this.lines ? this._winBad / Math.min(this.lines, WINDOW) : 0; }
+  badRate() {
+    const n = Math.min(this.lines, PREFS.get('diag.badLines'));
+    let bad = 0;
+    for (let i = this.lines - n; i < this.lines; i++) bad += this._win[i % WINDOW];
+    return n ? bad / n : 0;
+  }
   fresh(x, t) { return x && t - x.t < STALE ? x : null; }
   rate(name, t) {
     const m = this.msgs[name], ms = m ? period(m.t) : 0;
@@ -462,17 +483,21 @@ class Rx {
   }
   _gga(f, t, utc) {
     const q = int(f[5], 0, 8) || 0, is = (v) => (q ? v : null);
-    const lat = is(degrees(f[1], f[2], LAT)), lon = is(degrees(f[3], f[4], LON)), n = int(f[6], 0), hdop = is(num(f[7], 0)), alt = is(num(f[8])), age = num(f[12], 0);
+    const lat = is(degrees(f[1], f[2], LAT)), lon = is(degrees(f[3], f[4], LON)), n = int(f[6], 0), hdop = is(num(f[7], 0)), alt = is(num(f[8])), geo = is(num(f[10])), age = num(f[12], 0);
     this.gga = { t, utc: utc === null ? null : f[0], lat, lon, q, n, hdop, alt, age, stn: f[13] || null };
+    const ell = this.ell = alt === null || geo === null ? null : alt + geo; // このggaの楕円体高．標高＋ジオイド高．どちらかが届かなければ，ない（標高で代わりにしない）
     this._add('alt', t, alt);
+    this._add('ell', t, ell);
     this._add('q', t, q);
     this._add('age', t, age);
     if (lat !== null && lon !== null) {
       this._pos.push({ t, lat, lon, alt, q });
-      if (this._pos.length > MAXPOS + SLACK) keep(this._pos, MAXPOS);
+      this._first[q] ||= { t, lat, lon }; // 解の種類ごとの，はじめの点
+      this._ell.push(ell);
+      for (const a of [this._pos, this._ell]) if (a.length > this.maxPos + SLACK) keep(a, this.maxPos);
     }
     const r = this._row(utc, t);
-    r.q = q; r.lat = lat; r.lon = lon; r.alt = alt; r.n = n; r.hdop = hdop; r.age = age;
+    r.q = q; r.lat = lat; r.lon = lon; r.alt = alt; r.ell = ell; r.n = n; r.hdop = hdop; r.age = age;
   }
   _rmc(f, t, utc) {
     const ok = f[1] === 'A', kt = ok ? num(f[6], 0) : null, ms = kt === null ? null : kt * (1852 / 3600), crs = ok ? circle(f[7]) : null;
@@ -599,7 +624,7 @@ function dayOf(v, more) {
   const m = /^(\d\d)(\d\d)(\d\d)$/.exec(v), at = m ? Date.UTC(2000 + +m[3], m[2] - 1, +m[1]) : NaN;
   return m && new Date(at).getUTCDate() === +m[1] ? at + more : undefined;
 }
-/* 行ごとの日付．RMCの日付から前と後ろへ広げ，0時をまたいだら1日ずらす．前からと後ろからで違えば，決められない */
+/* 行ごとの日付（UTCのその日の0時．決められなければ null）．RMCの日付から前と後ろへ広げ，0時をまたいだら1日ずらす．前からと後ろからで違えば，決められない */
 function days(rows) {
   const spread = (from, to, by) => {
     const out = [];
@@ -610,24 +635,29 @@ function days(rows) {
     return out;
   };
   const a = spread(0, rows.length, 1), b = spread(rows.length - 1, -1, -1);
-  return rows.map((_, i) => { const day = a[i] ?? b[i]; return day === null || day !== (b[i] ?? day) ? '' : new Date(day).toISOString().slice(0, 10); });
+  return rows.map((_, i) => { const day = a[i] ?? b[i]; return day === null || day !== (b[i] ?? day) ? null : day; });
 }
-const cell = (v, digits) => {
-  const s = v == null ? '' : typeof v === 'number' && digits != null ? v.toFixed(digits) : String(v);
-  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-};
-const turn = (v, digits) => (+v.toFixed(digits) === 360 ? 0 : v).toFixed(digits); // 359.96°を360.0°と書かない
-const clock = (ms) => new Date(ms).toISOString().slice(11, 23);
-const hms = (ms) => (ms == null ? '—' : clock(Math.min(Math.round(ms / 100) * 100, DAY - 100)).slice(0, 10)); // 14:18:49.3．届くまでの数msの差で，0.1秒前にならないように丸める
+const { cell, hms } = UNITS;
 /* 先頭のBOMは，Excelで日本語が化けないようにするため */
-function csv(rows) {
-  const lines = [COLUMNS.map(([, label]) => cell(label))], date = days(rows);
-  for (const [i, r] of rows.entries()) lines.push(COLUMNS.map(([key, , digits]) => (key === 'utc' ? clock(r.utc) : key === 'date' ? date[i] : (key === 'crs' || key === 'hdg') && r[key] != null ? turn(r[key], digits) : cell(r[key], digits))));
-  return '\ufeff' + lines.map((a) => a.join(',')).join('\r\n') + '\r\n';
-}
+const csv = (rows) => UNITS.forCsv(() => {
+  const sep = UNITS.separator(), columns = PREFS.get('csv.cols').map((id) => COLUMNS.find(([key]) => key === id));
+  const lines = [columns.map(([, label, , kind]) => cell(UNITS.column(kind, label), undefined, sep))], date = days(rows), height = UNITS.heightKey();
+  for (const [i, r] of rows.entries()) lines.push(columns.map(([key, , digits, kind]) => {
+    if (kind === 'time') return UNITS.time(r.utc, 3);
+    if (kind === 'date') return date[i] === null ? '' : UNITS.date(date[i], r.utc); // 日本時間の日付は，その行の時刻で決まる
+    return kind ? UNITS.value(kind, r[key === 'alt' ? height : key], digits) : cell(r[key], digits, sep);
+  }));
+  return '\ufeff' + lines.map((a) => a.join(sep)).join('\r\n') + '\r\n';
+});
 
 /* ---- 診断．しきい値は仮（docs/SPEC.md） ---- */
-const TH = { cn: 35, sat: 10, hs: 1.0, len: 0.03, bad: 0.02, age: 15 };
+/* 単位は，比べる値と同じ（m，割合）．環境設定で変わるので，写しておかずに，使うときに読む */
+const TH = {
+  get cn() { return PREFS.get('diag.cnMain'); }, get cnSub() { return PREFS.get('diag.cnSub'); }, get sat() { return PREFS.get('diag.satMain'); }, get satSub() { return PREFS.get('diag.satSub'); },
+  get hs() { return PREFS.get('diag.sigma'); }, get len() { return Math.round(PREFS.get('diag.len') * 100) / 1e4; }, get bad() { return PREFS.get('diag.bad') / 100; }, get age() { return PREFS.get('diag.age'); } };
+const RANK = { 1: 1, 2: 2, 5: 3, 4: 4 }, NEED = { any: 0, dgnss: 2, float: 3, fix: 4 }; // 解の種類の細かさの順．ほかの種類は0
+const reach = (q, need) => (RANK[q] || 0) >= NEED[need]; // 解の種類qが，needに届いているか
+const USE = { main: 'diag.useMain', fix: 'diag.useFix', sub: 'diag.useSub', heading: 'diag.useHeading', corr: 'diag.useCorr' }; // 通信は外せない．外すと「受信なし」が隠れる
 const TITLES = { link: '通信', main: '主アンテナ', fix: '測位', sub: '副アンテナ', heading: '方位', corr: '補正データ' };
 
 /* 基線長の差[m]．受信機の計算値 − ツールバーの値．0.1 mmに丸めてから比べる（小数の誤差で境目がずれるため） */
@@ -637,11 +667,15 @@ function baseDiff(h, base) {
   return { diff, over: Math.abs(diff) > TH.len };
 }
 
-function diagnose(rx, { now, state, since = null, base = null, corr = null, ended = false }) {
+/* 届いた補正データが古いか（補正データの枠）．解に使われている補正の古さ（TH.age）とは別．ageは最後に届いてからの秒 */
+const lateCorr = (state, age) => { const most = PREFS.get('corr.old'); return most > 0 && state === 'open' && age != null && age > most; };
+/* 見ない項目は，全部を計算してから「対象外」に替える．方位の処置が，主アンテナの結果を使うため */
+const diagnose = (rx, at) => check(rx, at).map((r) => (USE[r.key] && !PREFS.get(USE[r.key]) ? { ...r, st: 'off', text: '対象外', fix: null, note: null } : r));
+function check(rx, { now, state, since = null, base = null, corr = null, ended = false }) {
   const out = [];
   const add = (key, st, text = '', fix = null, note = null) =>
     out.push({ key, title: TITLES[key], st, text, fix, note: note && `${TITLES[key]}：${note}` });
-  const rest = () => { for (const key of Object.keys(TITLES)) if (!out.some((r) => r.key === key)) add(key, 'off'); return out; };
+  const rest = (text) => { for (const key of Object.keys(TITLES)) if (!out.some((r) => r.key === key)) add(key, 'off', text); return out; };
 
   if (state === 'lost') { add('link', 'bad', '切断', 'ケーブル，電源', '切断'); return rest(); }
   if (state === 'opening') { add('link', 'off', '接続中'); return rest(); }
@@ -650,7 +684,7 @@ function diagnose(rx, { now, state, since = null, base = null, corr = null, ende
     return rest();
   }
   const from = rx.last ?? since;
-  if (from === null || now - from >= STALE) {
+  if (from === null || now - from >= PREFS.get('diag.silent') * 1000) {
     const { ver } = rx, talks = ver && ver.t >= rx._from && !Object.entries(rx.msgs).some(([name, m]) => m.last >= rx._from && !name.startsWith('VERSION'));
     add('link', 'bad', '受信なし', talks ? '基本の出力' : '出力の設定，通信速度，ケーブル，電源', '受信なし'); // 版の返事だけが届いたなら，通信速度とケーブルは合っている
     return rest();
@@ -659,33 +693,36 @@ function diagnose(rx, { now, state, since = null, base = null, corr = null, ende
   const br = rx.badRate();
   if (br > TH.bad) add('link', 'warn', `文字化け ${(br * 100).toFixed(1)}%`, '通信速度，ケーブル，出力の量', '文字化け');
   else add('link', 'ok', `${rx.bad} / ${rx.lines}`);
+  if (now - rx.last >= STALE) return rest('受信待ち'); // 受信なしとみなす時間を3秒より長くしたとき．値はもう古いので，「衛星なし」などを先に出さない
 
   // 受信が始まったばかりで，まだ届いていない項目は，悪いと言わない
   const soon = (ms) => now - rx._from < ms, wait = (key) => add(key, 'off', '受信待ち');
-  const antenna = (key, ant, cmd) => {
+  const antenna = (key, ant, cmd, least, few) => {
     const n = rx.live(ant, now).length, v = rx.avg(ant, now), name = TITLES[key];
     if (!n && soon(SAT_STALE) && !Object.entries(rx.msgs).some(([m, x]) => m.endsWith(cmd.slice(2)) && x.last >= rx._from)) return wait(key);
     if (!n) return add(key, 'bad', '衛星なし', `${name}の接続，給電，${cmd}の出力`, '衛星なし');
-    const text = `${n} 機　${v.toFixed(0)} dB-Hz`, fix = `${name}の接続，上空の見通し`;
-    if (v < TH.cn) add(key, 'warn', text, fix, '受信が弱い');
-    else if (n < TH.sat) add(key, 'warn', text, fix, '衛星が少ない');
+    const text = `${n} 機　${UNITS.cn(v)} dB-Hz`, fix = `${name}の接続，上空の見通し`;
+    if (v < least) add(key, 'warn', text, fix, '受信が弱い');
+    else if (n < few) add(key, 'warn', text, fix, '衛星が少ない');
     else add(key, 'ok', text);
   };
-  antenna('main', 'm', 'GPGSV');
+  antenna('main', 'm', 'GPGSV', TH.cn, TH.sat);
   const g = rx.fresh(rx.gga, now);
   if (!g && soon(STALE)) wait('fix');
   else if (!g) add('fix', 'warn', 'GGAなし', '基本の出力', 'GGAなし');
   else if (!g.q) add('fix', 'bad', '測位なし', '主アンテナの接続，上空の見通し', '測位なし');
+  else if (!reach(g.q, PREFS.get('diag.fixLevel'))) add('fix', 'warn', QUAL[g.q], '補正データ，上空の見通し', '解の種類');
   else add('fix', 'ok', QUAL[g.q]);
-  antenna('sub', 's', 'GPGSVH');
+  antenna('sub', 's', 'GPGSVH', TH.cnSub, TH.satSub);
 
   const h = rx.fresh(rx.hdg, now), gap = baseDiff(h, base);
   if (!h && soon(STALE)) wait('heading');
   else if (!h) add('heading', 'warn', 'UNIHEADINGAなし', '基本の出力', 'UNIHEADINGAなし');
   else if (!h.ok) add('heading', 'bad', h.sol === 'INSUFFICIENT_OBS' ? '解なし　観測不足' : '解なし', `${TITLES[out[1].st === 'bad' && !(g && g.q) ? 'main' : 'sub']}の接続，上空の見通し`, '解なし');
   else if (gap && gap.over) add('heading', 'warn', `基線長 ${gap.diff > 0 ? '+' : ''}${(gap.diff * 100).toFixed(1)} cm`, '巻尺の値，両アンテナの受信', '基線長の差');
-  else if (h.hs > TH.hs) add('heading', 'warn', `σ ${h.hs.toFixed(2)}°`, '両アンテナの受信，基線長の設定', 'σが大きい');
-  else add('heading', 'ok', `${turn(h.hdg, 1)}°　σ ${h.hs.toFixed(2)}°`);
+  else if (PREFS.get('diag.headingInt') && !/_INT$/.test(h.type)) add('heading', 'warn', '整数解なし', '両アンテナの受信，基線長の設定', '整数解なし');
+  else if (h.hs > TH.hs) add('heading', 'warn', `σ ${UNITS.sigma(h.hs)}°`, '両アンテナの受信，基線長の設定', 'σが大きい');
+  else add('heading', 'ok', `${UNITS.heading(h.hdg)}°　σ ${UNITS.sigma(h.hs)}°`);
 
   const link = corr ? corr.state : 'closed', source = `補正データの接続先${corr && corr.kind === 'ntrip' ? '，位置の送信間隔' : ''}`;
   if (link === 'lost') add('corr', 'bad', '切断', '補正データの接続先，ネット接続', '切断');
@@ -843,7 +880,7 @@ class Demo {
   }
 }
 
-const api = { Rx, Demo, diagnose, baseDiff, lineTime, hms, csv, SETTINGS, OUTPUTS, BASIC, READ, values, commands, valid, danger, exportConfig, importConfig,
-  fieldNames, FIELDS, COLUMNS, QUAL, SYS, ST, TH, STALE, SAT_STALE, SCENARIOS, nmea, uni, reply, nmeaSum, crc32 };
+const api = { Rx, Demo, diagnose, baseDiff, lateCorr, lineTime, hms, csv, SETTINGS, OUTPUTS, BASIC, basic, flow, READ, values, commands, valid, danger, exportConfig, importConfig,
+  fieldNames, FIELDS, COLUMNS, QUAL, reach, SYS, ST, TH, STALE, SAT_STALE, SCENARIOS, nmea, uni, reply, nmeaSum, crc32 };
 if (typeof module !== 'undefined') module.exports = api; else root.UM = api;
 })(this);

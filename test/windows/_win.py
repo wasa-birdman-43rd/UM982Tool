@@ -23,7 +23,7 @@ class Processes:
 
     def __init__(self):
         self._runs = []  # 追っているもの．[{pid: 作られた時刻}, …]．番号は使い回されるので，時刻と組で見分ける
-        self._strangers = set()  # 親の番号は合うが，その番号を使い回した別のものの子．[(pid, 作られた時刻)]
+        self._strangers = set()  # 親の番号は合うが，その番号を使い回した別のものの子．[(何番目に追ったか, pid, 作られた時刻)]．前に追ったものの番号を，次のものが使い回すので，分けて覚える
         self._names = {}  # 追っているものの名前．{(pid, 作られた時刻): 名前}．終わったあとに，何だったかを書くため
         self._missed = []  # _keep が一覧を読めなかった訳
         self._lock = threading.Lock()
@@ -41,7 +41,7 @@ class Processes:
     def _look(self):
         """子孫を足す．返すのは，今あるもの全部 {pid: (親, 名前)}．"""
         now = self._snapshot()
-        for run in self._runs:
+        for number, run in enumerate(self._runs):
             more = True
             while more:
                 more = {}
@@ -49,12 +49,12 @@ class Processes:
                     if pid in run or parent not in run:
                         continue
                     born, holder = self._born(pid), self._born(parent) if parent in now else None
-                    if born is None or (pid, born) in self._strangers:
+                    if born is None or (number, pid, born) in self._strangers:
                         continue
                     if born >= run[parent] and holder in (None, run[parent]):
                         more[pid] = born
                     else:
-                        self._strangers.add((pid, born))
+                        self._strangers.add((number, pid, born))
                 run.update(more)
             for pid, born in run.items():
                 if pid in now:
@@ -209,6 +209,9 @@ if os.name == 'nt':
             ('compression', w.DWORD), ('image', w.DWORD), ('x', w.LONG), ('y', w.LONG), ('used', w.DWORD), ('important', w.DWORD),
         ]
 
+    class Placement(ctypes.Structure):  # WINDOWPLACEMENT
+        _fields_ = [('length', w.UINT), ('flags', w.UINT), ('show', w.UINT), ('min', w.POINT), ('max', w.POINT), ('usual', w.RECT)]
+
     class IconInfo(ctypes.Structure):  # ICONINFO
         _fields_ = [('icon', w.BOOL), ('x', w.DWORD), ('y', w.DWORD), ('mask', w.HANDLE), ('color', w.HANDLE)]
 
@@ -248,6 +251,7 @@ if os.name == 'nt':
         (user32, 'GetWindow', w.HWND, w.HWND, w.UINT),
         (user32, 'GetDlgCtrlID', ctypes.c_int, w.HWND),
         (user32, 'GetWindowRect', w.BOOL, w.HWND, P),
+        (user32, 'GetWindowPlacement', w.BOOL, w.HWND, P),
         (user32, 'GetClientRect', w.BOOL, w.HWND, P),
         (user32, 'ClientToScreen', w.BOOL, w.HWND, P),
         (user32, 'WindowFromPoint', w.HWND, w.POINT),
@@ -289,7 +293,7 @@ if os.name == 'nt':
 
     KEYS = {
         'Enter': 0x0D, 'Esc': 0x1B, 'Tab': 0x09, 'Space': 0x20, 'Backspace': 0x08, 'Delete': 0x2E, 'Home': 0x24, 'End': 0x23,
-        'Left': 0x25, 'Up': 0x26, 'Right': 0x27, 'Down': 0x28, 'PageUp': 0x21, 'PageDown': 0x22, 'Shift': 0x10, 'Ctrl': 0x11, 'Alt': 0x12,
+        'Left': 0x25, 'Up': 0x26, 'Right': 0x27, 'Down': 0x28, 'PageUp': 0x21, 'PageDown': 0x22, 'Shift': 0x10, 'Ctrl': 0x11, 'Alt': 0x12, ',': 0xBC,
         **{f'F{n}': 0x6F + n for n in range(1, 13)},
     }
 
@@ -524,6 +528,13 @@ if os.name == 'nt':
 
         def maximize(self, hwnd=None):
             user32.ShowWindowAsync(hwnd or self._main(), 3)
+
+        def placement(self, hwnd=None):
+            """GetWindowPlacementの答え．{ok, flags, show, usual:[左,上,右,下]}．app/main.py の window_box が見るものと同じ．usualは，タスクバーを除いた場所から数えた値．flagsの2は，元に戻すと最大化．"""
+            place = Placement(ctypes.sizeof(Placement))
+            ok = user32.GetWindowPlacement(hwnd or self._main(), ctypes.byref(place))
+            box = place.usual
+            return {'ok': bool(ok), 'flags': place.flags, 'show': place.show, 'usual': [box.left, box.top, box.right, box.bottom]}
 
         def close(self, hwnd=None):
             """右上の×と同じ．返すのは，その前に見た answer()．返事をしない窓にも，×はあとで届く．"""

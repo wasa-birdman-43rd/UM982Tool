@@ -128,6 +128,17 @@ class LoadTest(StoreCase):
         self.write(b'\xef\xbb\xbf{"baud": 9600}')
         self.assertEqual(Store(self.folder).load(), {'baud': 9600})
 
+    def test_not_finite(self):
+        """無限大とNaNは None にして渡す．画面のJSON.parseが読めない字を渡すと，起動が止まる．ファイルの値は，その欄を変えるまで残る．"""
+        self.write(b'{"base": 1e999, "prefs": {"diag.len": 1e999, "diag.sigma": NaN, "diag.age": 20, "a": [1, -Infinity, {"b": NaN}]}}')
+        got = Store(self.folder).load()
+        self.assertEqual(got, {'base': None, 'prefs': {'diag.len': None, 'diag.sigma': None, 'diag.age': 20, 'a': [1, None, {'b': None}]}})
+        json.dumps(got, allow_nan=False)  # 画面に渡せる形
+        self.assertEqual(Store(self.folder).save({**got, 'baud': 9600, 'prefs': {**got['prefs'], 'diag.sigma': 2}}, got), OK)
+        kept = json.loads(self.file.read_bytes())
+        self.assertEqual((kept['base'], kept['prefs']['diag.len'], kept['prefs']['diag.sigma'], kept['baud']), (float('inf'), float('inf'), 2, 9600))
+        self.assertEqual(Store(self.folder).load()['prefs']['diag.len'], None)
+
     def test_broken(self):
         for data in (b'', b'\0' * 300, b'\xff\xfe{', '{"基線長": 1}'.encode('cp932'), b'[' * 200000, b'null', b'"a"'):
             with self.subTest(data=data[:10]):
@@ -136,6 +147,16 @@ class LoadTest(StoreCase):
                 self.assertEqual((self.folder / 'settings.broken.json').read_bytes(), data)
                 self.assertEqual(Store(self.folder).save({'version': 1}), OK)
                 self.assertEqual(Store(self.folder).load(), {'version': 1})
+
+    def test_deep(self):
+        """とても深い入れ子．Pythonは読めても，画面へ渡せない．壊れたファイルとして扱い，起動は止めない．"""
+        for depth in (1500, 5000, 200000):
+            self.file.parent.mkdir(parents=True, exist_ok=True)
+            self.file.write_text('{"x": ' + '[' * depth + ']' * depth + '}')
+            self.assertEqual(Store(self.file.parent).peek(), {}, depth)
+            self.assertTrue(self.file.exists())
+            self.assertEqual(Store(self.file.parent).load(), {'error': '前回の設定を読めません．壊れたファイル'}, depth)
+            self.assertFalse(self.file.exists())
 
     def test_refused_once(self):
         """Windowsで，もう1つのUM-centerが置き換えている最中．"""
@@ -190,6 +211,32 @@ class LoadTest(StoreCase):
         self.patch(store, 'PAUSE', 0.001)
         self.patch(os, 'replace', side_effect=PermissionError(errno.EACCES, SECRET))
         self.assertEqual(Store(self.folder).load(), {'error': '前回の設定を読めません．壊れたファイル'})
+
+
+class PeekTest(StoreCase):
+    def test_peek(self):
+        """窓を作る前に見るだけ．壊れたファイルを移さず，そのあとの load() と save() を変えない．"""
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            file = folder / 'settings.json'
+            self.assertEqual((Store(folder).peek(), list(folder.iterdir())), ({}, []))
+            file.write_text('{"a": 1, "b": 1e999}', encoding='utf-8')
+            self.assertEqual(Store(folder).peek(), {'a': 1, 'b': None})
+            for text in ('{"a": 1', '[]', '', '\0' * 100):
+                file.write_text(text, encoding='utf-8')
+                kept = Store(folder)
+                self.assertEqual(kept.peek(), {}, text)
+                self.assertEqual(file.read_text(encoding='utf-8'), text)
+            self.assertRegex(kept.load()['error'], '壊れたファイル')
+            self.assertTrue((folder / 'settings.broken.json').exists())
+
+    def test_peek_refused(self):
+        """読めなくても，例外を出さず，save() を止めない．"""
+        with tempfile.TemporaryDirectory() as name, mock.patch.object(store, 'PAUSE', 0):
+            kept = Store(name)
+            with mock.patch.object(Path, 'read_bytes', side_effect=PermissionError(13, '')):
+                self.assertEqual(kept.peek(), {})
+            self.assertEqual(kept.save({'a': 1}), OK)
 
 
 class SaveTest(StoreCase):
@@ -329,6 +376,29 @@ class TwoToolsTest(StoreCase):
         one(layouts={})  # 配置を初期状態に戻す
         two(base=0.4)  # 同じ欄は，あとの方
         self.assertEqual(Store(self.folder).load(), {**self.START, 'base': 0.4, 'layout': 'corr', 'corr': {**corr, 'gga': 30}, 'layouts': {'std': {'span': 300}}, 'hints': False})
+
+    def test_prefs(self):
+        """環境設定は，番号ごとに重ねる．"""
+        self.START = {**self.START, 'prefs': {}}  # 画面は，はじめから空の表を持つ
+        one, two = self.both()
+        one(prefs={'diag.bad': 5})
+        two(prefs={'diag.len': 2})
+        self.assertEqual(Store(self.folder).load()['prefs'], {'diag.bad': 5, 'diag.len': 2})  # 別々の番号は，両方残る
+        one(prefs={'diag.bad': 5, 'diag.len': 4})  # 同じ番号は，あとの方
+        self.assertEqual(Store(self.folder).load()['prefs'], {'diag.bad': 5, 'diag.len': 4})
+        one(prefs={'diag.len': 4})  # 片方が初期値に戻すと，その番号だけが消える
+        self.assertEqual(Store(self.folder).load()['prefs'], {'diag.len': 4})
+        two(base=0.4)
+        self.assertEqual(Store(self.folder).load()['prefs'], {'diag.len': 4})
+
+    def test_prefs_and_an_older_version(self):
+        """環境設定を知らない前の版が保存しても，消えない．"""
+        old = {'version': 1, 'port': None, 'base': None, 'layouts': {}, 'corr': {}}
+        self.assertEqual(Store(self.folder).save({**old, 'prefs': {'diag.len': 4, 'new.one': [1]}}), OK)
+        store = Store(self.folder)
+        store.load()
+        self.assertEqual(store.save({**old, 'base': 0.5}, old), OK)
+        self.assertEqual(Store(self.folder).load(), {**old, 'base': 0.5, 'prefs': {'diag.len': 4, 'new.one': [1]}})
 
     def test_port_is_one_thing(self):
         one, two = self.both()

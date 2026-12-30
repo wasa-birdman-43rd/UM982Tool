@@ -35,6 +35,21 @@ test('ticks：1刻みを数えられないほど大きい値や，数でない�
   A.ok(PLOT.ticks(-1e300, 1e300, {}).list.length <= 5); // 大きくても，間隔も大きければ数えられる
   A.equal(labels(PLOT.ticks(0, 9e14, { digits: 0 })), '0 500000000000000 1000000000000000');
 });
+test('ticks：決めた端は，そのまま図の端．目盛りは，間に入るものだけ', () => {
+  const show = (...a) => { const r = PLOT.ticks(...a); return [r.lo, r.hi, labels(r)]; };
+  A.deepEqual(show(100, 100, { fix: [87, 113], digits: 1, wrap: 360 }), [87, 113, '90 100 110']); // 幅26を3つ以下に：10刻み
+  A.deepEqual(show(0, 7, { fix: [1, null], digits: 1 }), [1, 8, '2 4 6 8']); // 上は自動
+  A.deepEqual(show(0, 7, { fix: [null, 5], digits: 1 }), [0, 5, '0 2 4']);
+  A.deepEqual(show(0, 7, { fix: [10, null], least: 1, digits: 1 }), [10, 11, '10.0 10.5 11.0']); // 値が全部，下の端より下でも，幅を持つ
+  A.deepEqual(show(5, 7, { fix: [null, 2], least: 1, digits: 1 }), [1, 2, '1.0 1.5 2.0']);
+  A.deepEqual(show(3, 3, { fix: [0, 0.3], floor: 0, digits: 1 }), [0, 0.3, '0.0 0.1 0.2 0.3']);
+  A.deepEqual(show(0, 1, { fix: [10.21, 10.29], digits: 2, most: 1 }), [10.21, 10.29, '10.21 10.29']); // 間に目盛りがなければ，端の値
+  A.deepEqual(show(0, 0, { fix: [-10, 10], digits: 0, wrap: 360 }), [-10, 10, '350 0 10']);
+});
+test('ticks：flat は，値が1つだけのときの幅．端を決めないときの標準は1', () => {
+  A.equal(labels(PLOT.ticks(5, 5, { digits: 2 })), labels(PLOT.ticks(5, 5, { digits: 2, flat: 1 })));
+  A.equal(labels(PLOT.ticks(5, 5, { digits: 3, flat: 0.01 })), '4.995 5.000 5.005');
+});
 test('window と near：間の点，離れた点，nullの点', () => {
   const p = [[0, 1], [1000, 2], [2000, null], [6000, 4]];
   A.deepEqual(PLOT.window(p, 1000, 5000), [[0, 1], [1000, 2], [2000, null]]); // 前の1点を含む

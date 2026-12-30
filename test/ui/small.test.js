@@ -91,7 +91,7 @@ test('RTCM：狭い枠でも，5つの列が全部見える．見出しも切れ
       APP.act('layoutReset');
       return out;
     }, [l, id]);
-    A.deepEqual(got, { head: ['番号', '内容', '周期 [s]', '最後に届いた時刻', 'CRCエラー [回]'], rows: [5, 5, 5], cut: [] }, l);
+    A.deepEqual(got, { head: ['番号', '内容', '周期 [s]', '最後に届いた時刻 [UTC]', 'CRCエラー [回]'], rows: [5, 5, 5], cut: [] }, l);
   }
 });
 test('RTCM：一番狭い形でも，見出しの升と，下の値の升の，左端と幅がそろう', async () => {

@@ -3,6 +3,7 @@
 (function (root) {
 'use strict';
 
+const UNITS = typeof module !== 'undefined' ? require('./units.js') : root.UNITS;
 const A = 6378137, E2 = 0.0066943799901413165; // WGS84の長半径[m]と離心率の2乗
 const RAD = Math.PI / 180;
 
@@ -76,19 +77,20 @@ function level(ref) {
 const up = (ref, p) => (p.alt == null || ref.alt == null ? null : p.alt - ref.alt);
 const enu = (ref, p) => ({ ...level(ref)(p.lat, p.lon), u: up(ref, p) });
 
-/* 平均位置と，そこからのずれ．経度180°をまたいでもよい．lonとlatは同じ長さで，nullを含まない */
-function around(lat, lon) {
+/* 平均位置と，そこからのずれ．refがあれば，refからのずれ．経度180°をまたいでもよい．lonとlatは同じ長さで，nullを含まない */
+function around(lat, lon, ref) {
   const at = { lat: mean(lat), lon: diffDeg(circMean(lon), 0) };
   if (at.lon == null) return null;
-  const f = level(at), e = new Float64Array(lat.length), n = new Float64Array(lat.length);
+  const f = level(ref || at), e = new Float64Array(lat.length), n = new Float64Array(lat.length);
   for (let i = 0; i < lat.length; i++) { const d = f(lat[i], lon[i]); e[i] = d.e; n[i] = d.n; }
   return { at, e, n };
 }
 const placed = (pos) => pos.filter((p) => p.lat != null && p.lon != null);
 const column = (pos, key) => pos.map((p) => p[key]);
 
-function scatter(pos) {
-  const p = placed(pos), a = around(column(p, 'lat'), column(p, 'lon'));
+/* refは，図の中心にする位置 {lat, lon}．なければ平均の位置 */
+function scatter(pos, ref = null) {
+  const p = placed(pos), a = around(column(p, 'lat'), column(p, 'lon'), ref);
   if (!a) return null;
   const c = { ...a.at, alt: mean(column(p, 'alt')) }, pts = p.map((x, i) => ({ t: x.t, e: a.e[i], n: a.n[i], u: up(c, x), q: x.q }));
   const h = pts.map(({ e, n }) => Math.hypot(e, n));
@@ -152,7 +154,7 @@ class Static {
   constructor() { this._clear(null); }
   /* 値は項目ごとの数の列でためる（1時間20 Hzで約6 MB） */
   _clear(t) {
-    Object.assign(this, { on: false, _from: t, _to: t, _gga: null, _hdg: null, _tg: [], _ug: [], _th: [], _uh: [], _q: new Set(), _v: { hdg: [], pitch: [], len: [], lat: [], lon: [], alt: [] } });
+    Object.assign(this, { on: false, _from: t, _to: t, _gga: null, _hdg: null, _tg: [], _ug: [], _th: [], _uh: [], _q: new Set(), _v: { hdg: [], pitch: [], len: [], lat: [], lon: [], alt: [], ell: [] } }); // 高さは，途中で基準を替えても混ざらないように，両方をためる
   }
   start(t) { this._clear(t); this.on = true; }
   stop(t) { if (this.on) { this.on = false; this._to = t; } }
@@ -168,6 +170,7 @@ class Static {
         v.lon.push(gga.lon);
         this._q.add(gga.q);
         if (gga.alt != null) v.alt.push(gga.alt);
+        if (rx.ell != null) v.ell.push(rx.ell);
       }
     }
     if (hdg && hdg !== this._hdg && hdg.t >= this._from) {
@@ -178,9 +181,9 @@ class Static {
     this._gga = gga;
     this._hdg = hdg;
   }
-  result(t) {
-    const to = this.on ? t : this._to, { hdg, pitch, len, lat, lon, alt } = this._v, a = around(lat, lon);
-    const v = { hdg, pitch, len, e: a ? a.e : [], n: a ? a.n : [], u: alt };
+  result(t, height = 'alt') {
+    const to = this.on ? t : this._to, { hdg, pitch, len, lat, lon } = this._v, a = around(lat, lon);
+    const v = { hdg, pitch, len, e: a ? a.e : [], n: a ? a.n : [], u: this._v[height] };
     const lost = [[this._th, this._uh], [this._tg, this._ug]].map(([times, clocks]) => times.length + gaps(times, clocks, this._from, to)); // 届くはずだった回数
     const items = ITEMS.map(([key, label, unit], i) => {
       const s = spread(v[key], key === 'hdg'), n = v[key].length;
@@ -193,26 +196,33 @@ class Static {
 
 /* ---- CSV ---- */
 const fix = (v, digits) => (v == null ? '' : v.toFixed(digits));
-const turn = (v) => v && wrap(Math.round(v * 1e4) / 1e4); // 359.99996°を360.0000と書かない
+const angle = (v) => (v == null ? '' : UNITS.value('heading', Math.round(v * 1e4) / 1e4, 4)); // 小数4桁へは四捨五入．359.99996°を360.0000と書かない
+const length = (v) => UNITS.value('length', v, 4);
 const KIND = '解（0なし 1単独 2DGNSS 4Fix 5Float）';
-/* 先頭のBOMは，Excelで日本語が化けないようにするため．カンマや引用符が入りうるのは，受信元の名前（ログの名前）だけ */
-const csv = (rows) => '\ufeff' + rows.map((r) => r.join(',') + '\r\n').join('');
-const from = (source) => (source ? [['受信元', /[",\r\n]/.test(source) ? `"${source.replace(/"/g, '""')}"` : source]] : []);
+/* 先頭のBOMは，Excelで日本語が化けないようにするため．区切りや引用符が入りうるのは，受信元の名前（ログの名前）だけ */
+const csv = (rows) => '\ufeff' + rows.map((r) => r.join(UNITS.separator()) + '\r\n').join('');
+const from = (source) => (source ? [['受信元', UNITS.cell(source, null, UNITS.separator())]] : []);
+/* どちらのCSVも，単位と高さの基準は，UNITS.forCsv の中のもの．高さは，結果を作るときに同じ基準（UNITS.heightKey）を渡しておく */
+const KINDS = { hdg: ['heading', '°'], pitch: ['pitch', '°'], u: ['height', 'm'] }; // 項目の種類と，はじめの単位．ほかは長さ
 /* 項目ごとに1行．緯度と経度は平均位置．解は，位置を出したGGAのもので，途中で変わったら「混在」 */
-function staticCsv(r, source) {
+const staticCsv = (r, source) => UNITS.forCsv(() => {
   const row = (label, unit, x, digits) => [label, unit, x.n, fix(x.mean, digits), fix(x.sd, digits), fix(x.max, digits), fix(x.miss, 0), fix(r.dur, 1)];
+  const item = (x) => {
+    const [kind, unit] = KINDS[x.key] || ['length', 'm'], put = kind === 'length' ? length : (v) => fix(v, 4);
+    return [kind === 'height' && UNITS.heightKey() === 'ell' ? UNITS.name('height') : x.label, UNITS.column(kind, `[${unit}]`).slice(1, -1), x.n, kind === 'heading' ? angle(x.mean) : put(x.mean), put(x.sd), put(x.max), fix(x.miss, 0), fix(r.dur, 1)];
+  };
   const { n } = r.items.find((x) => x.key === 'e');
   return csv([...from(source), ['項目', '単位', '点数', '平均', 'σ', '最大の偏り', '欠落 [回]', '経過時間 [s]'],
-    ...r.items.map((x) => row(x.label, x.unit, x.key === 'hdg' ? { ...x, mean: turn(x.mean) } : x, 4)), row('緯度', '°', { n, mean: r.lat }, 9), row('経度', '°', { n, mean: r.lon }, 9), [KIND, '', n, r.q ?? (n ? '混在' : ''), '', '', '', fix(r.dur, 1)]]);
-}
-const TWO = [['e', '東西 [m]'], ['n', '南北 [m]'], ['u', '高さ [m]'], ['h', '水平距離 [m]'], ['d', '距離 [m]'], ['az', '方位 [°]'], ['sh', '水平σ [m]']];
-const POINT = ['点', '点数', KIND, '緯度 [°]', '経度 [°]', '標高 [m]', '東西σ [m]', '南北σ [m]', '高さσ [m]'];
+    ...r.items.map(item), row('緯度', '°', { n, mean: r.lat }, 9), row('経度', '°', { n, mean: r.lon }, 9), [KIND, '', n, r.q ?? (n ? '混在' : ''), '', '', '', fix(r.dur, 1)]]);
+});
+const TWO = [['e', '東西 [m]', 'length'], ['n', '南北 [m]', 'length'], ['u', '高さ [m]'], ['h', '水平距離 [m]', 'length'], ['d', '距離 [m]', 'length'], ['az', '方位 [°]', 'heading'], ['sh', '水平σ [m]', 'length']];
+const POINT = [['点'], ['点数'], [KIND], ['緯度 [°]'], ['経度 [°]'], ['標高 [m]', 'height'], ['東西σ [m]', 'length'], ['南北σ [m]', 'length'], ['高さσ [m]']];
 /* pointsは，2点の平均位置 {a, b} */
-function twoPointCsv(r, source, points) {
-  const row = (name, p) => [name, p.n, p.q ?? '混在', fix(p.lat, 9), fix(p.lon, 9), fix(p.alt, 4), fix(p.se, 4), fix(p.sn, 4), fix(p.su, 4)];
-  return csv([...from(source), TWO.map(([, label]) => label), TWO.map(([key]) => fix(key === 'az' ? turn(r[key]) : r[key], 4)),
-    ...(points ? [[], POINT, row('A', points.a), row('B', points.b)] : [])]);
-}
+const twoPointCsv = (r, source, points) => UNITS.forCsv(() => {
+  const row = (name, p) => [name, p.n, p.q ?? '混在', fix(p.lat, 9), fix(p.lon, 9), fix(p.alt, 4), length(p.se), length(p.sn), fix(p.su, 4)];
+  return csv([...from(source), TWO.map(([, label, kind]) => UNITS.column(kind, label)), TWO.map(([key, , kind]) => (kind === 'heading' ? angle(r[key]) : kind ? length(r[key]) : fix(r[key], 4))),
+    ...(points ? [[], POINT.map(([label, kind]) => UNITS.column(kind, label)), row('A', points.a), row('B', points.b)] : [])]);
+});
 
 const api = { mean, sd, circMean, circSd, unwrap, diffDeg, percentile, enu, scatter, avgPos, twoPoint, Static, staticCsv, twoPointCsv };
 if (typeof module !== 'undefined') module.exports = api; else root.STATS = api;

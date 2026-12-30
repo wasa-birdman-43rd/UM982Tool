@@ -34,7 +34,7 @@ function config() {
 }
 function changed(save = true) {
   APP.corrConfig = lack() ? null : config();
-  if (save) { APP.set.corr = { ...set }; APP.save(); }
+  if (save) { APP.set.corr = { ...set, ...(usual !== START.gga && { ggaUsual: usual }) }; APP.save(); }
   update();
 }
 function put(id, v, save = true) {
@@ -42,13 +42,25 @@ function put(id, v, save = true) {
   set[id] = v;
   changed(save);
 }
+/* 「位置の送信間隔」の初期値（環境設定）が変わったら，欄が前の初期値のままのときだけ替える．つないでいる間は替えず，切ったあとに．
+   欄に入れた初期値も覚えておく（ggaUsual）．つないだまま終わったときは，次の起動で替える */
+let usual = START.gga;
+function follow() {
+  const next = PREFS.get('corr.gga');
+  if (next === usual || APP.corr.state !== 'closed') return;
+  const mine = set.gga !== usual;
+  usual = next;
+  if (mine) changed(); else put('gga', next);
+}
 /* 保存してあった設定を入れる．形の合わない欄は使わない */
 function restore() {
   const s = APP.set.corr || {};
   for (const [k, v] of Object.entries(START)) if (typeof s[k] === typeof v) set[k] = s[k];
   if (!KINDS.some(([k]) => k === set.kind)) set.kind = START.kind;
   for (const id of ['host', 'port', 'mount', 'user', 'path', 'rate']) inputs[id].value = String(set[id] || '');
+  usual = GGA.some(([v]) => v === s.ggaUsual) ? s.ggaUsual : START.gga;
   changed(false);
+  follow();
 }
 function field([id, title, unit, , type]) {
   const attrs = { 'aria-label': title };
@@ -175,13 +187,16 @@ APP.pane({
     restore();
     drawList();
     APP.on('load', restore);
+    APP.on('prefs', (ids) => { if (ids.includes('corr.gga')) follow(); });
+    APP.on('corr', follow);
     APP.on('corr', (what) => { if (what === 'setup') focus('kind'); else if (what === 'lack') missing(); else if (what === 'list') fetchList(); else update(); });
   },
   draw(rx, t) {
     const { corrAt: corr, mon, tc } = APP, board = APP.link.kind === 'serial', g = board || corr.state === 'closed' ? rx.fresh(rx.gga, t) : null, nothing = !mon.frames && !mon.bad, rest = corr.state === 'open' && corr.rate ? '' : 'O'; // 今は流れていないところは灰色．ログやデモの位置は配信局へ行かず，その解に，今つないでいる補正データは効いていない
-    stage('caster', source(corr, g), corr.state === 'closed' ? null : num(corr.rate, 0), corr.age, corr.state === 'lost' ? 'B' : corr.state === 'closed' ? 'O' : '');
+    stage('caster', source(corr, g), corr.state === 'closed' ? null : num(corr.rate, 0), corr.age, corr.state === 'lost' ? 'B' : corr.state === 'closed' ? 'O' : UM.lateCorr(corr.state, corr.age) ? 'W' : '');
     const other = corr.state === 'open' && corr.rtcm === false; // 通信速度の間違い，RTCMではない形式
-    stage('pc', other ? 'RTCMなし' : nothing ? '—' : mon.bad ? `CRCエラー ${mon.bad}` : '正常', nothing ? null : mon.frames, mon.last == null ? null : (tc - mon.last) / 1000, other || mon.bad ? 'W' : rest);
+    const last = mon.last == null ? null : (tc - mon.last) / 1000;
+    stage('pc', other ? 'RTCMなし' : nothing ? '—' : mon.bad ? `CRCエラー ${mon.bad}` : '正常', nothing ? null : mon.frames, last, other || mon.bad || UM.lateCorr(corr.state, last) ? 'W' : rest);
     const stuck = !!corr.error && corr.state === 'open' && !other; // 送るものがないときは，基板のせいではない
     stage('um982', stuck ? '送れない' : corr.state === 'open' && corr.sent ? '送信中' : '—', corr.sent || null, corr.sent_age, stuck ? 'B' : rest);
     stage('fix', g ? UM.QUAL[g.q] || '—' : '—', g && g.n, g && g.age, g ? '' : 'O');

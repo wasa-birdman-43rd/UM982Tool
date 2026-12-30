@@ -13,10 +13,12 @@ Windowsの振る舞いは，serialwin32.py とエラー番号の表から写し�
 import ctypes
 import errno
 import importlib.util
+import json
 import os
 import random
 import re
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -38,6 +40,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import serial  # noqa: E402
 from serial.urlhandler import protocol_socket  # noqa: E402
 
+import app.awake as awake_module  # noqa: E402
 import app.link as link_module  # noqa: E402
 from app.link import BAUDS, MAX_LINE, Link, _Splitter  # noqa: E402
 from test.contract.test_link import GGA, GPS, HDG, Board  # noqa: E402
@@ -138,6 +141,160 @@ class NumbersTest(unittest.TestCase):
         self.assertLessEqual(link_module.AUTO_LIMIT + link_module.LEAVE, 12)
         self.assertLess(link_module.WAIT + link_module.LEAVE, 1)  # 判定中のclose()
         self.assertLess(link_module.WRITE_WAIT + link_module.WAIT, link_module.CLOSE_WAIT)
+
+
+# ---- 環境設定 ----
+
+
+class LinkPrefsTest(LinkCase):
+    """環境設定の値で，本当に動きが変わるか．値の番号と初期値は web/prefs.js．"""
+
+    def tried(self, values):
+        """自動判定で，開いた速度と，試した速度の並び．返事をしない基板で見る．時計は，読むたびに0.3秒進める．"""
+        tried, now = [], [0.0]
+
+        class Port:
+            timeout, in_waiting = 0, 0
+
+            def __setattr__(self, name, value):
+                if name == 'baudrate':
+                    tried.append(value)
+                super().__setattr__(name, value)
+
+            def write(self, data):
+                now[0] += 0.1
+
+            reset_input_buffer = close = lambda self: None
+
+        def opening(name, baud):
+            port = Port()
+            port.baudrate = baud
+            return port
+
+        def read(port):
+            now[0] += 0.3
+            return b''
+
+        self.set('_open_port', opening)
+        self.set('_read', read)
+        self.set('_read_now', lambda port: b'')
+        self.set('time', types.SimpleNamespace(monotonic=lambda: now[0], perf_counter=time.perf_counter, sleep=time.sleep))
+        link = self.link()
+        link.configure(values)
+        self.assertFalse(link.open('COM3', 'auto')['ok'])
+        return tried
+
+    def test_bauds(self):
+        self.assertEqual(self.tried({'link.bauds': [57600, 921600, 9600]}), [57600, 921600, 9600])
+        self.assertEqual(self.tried({'link.bauds': [460800]}), [460800])
+        self.assertEqual(self.tried({}), [115200, 460800, 230400, 921600, 57600, 38400, 19200, 9600])
+
+    def attempts(self, values, times=3):
+        """切れたあとに，待った長さと，開こうとした印の並び．待つ所は，本当には待たない．"""
+        log = []
+
+        class Event(threading.Event):
+            def wait(self, timeout=None):
+                if threading.current_thread().name != 'link':
+                    return super().wait(timeout)
+                log.append(timeout)
+                return super().wait(0.001)
+
+        def opening(name, baud):
+            log.append('開く')
+            raise serial.SerialException('x')  # 本当につなぐと，Windowsでは断られるまでに2秒かかり，その間は閉じても終わらない
+
+        self.set('threading', types.SimpleNamespace(**{**vars(threading), 'Event': Event}))
+        board, link = self.connect()
+        link.configure(values)
+        with mock.patch.object(link_module, '_open_port', opening):
+            board.close()
+            self.wait(lambda: log.count('開く') >= times)
+            link.close()
+        return ' '.join(map(str, log)).split('開く')[:times]
+
+    def test_retry_gap(self):
+        self.set('RETRY', REAL['RETRY'])
+        self.assertEqual(self.attempts({'link.retryGap': 2.5}), ['1.0 1.0 0.5 ', ' 1.0 1.0 0.5 ', ' 1.0 1.0 0.5 '])
+        self.assertEqual(self.attempts({'link.retryGap': 0.5}), ['0.5 ', ' 0.5 ', ' 0.5 '])
+        self.assertEqual(self.attempts({}), ['1.0 ', ' 1.0 ', ' 1.0 '])
+
+    def test_retry_gap_in_seconds(self):
+        """本当の時計で．0.5秒より早くは開かず，初期値の1秒より早い．"""
+        self.set('RETRY', REAL['RETRY'])
+        times = []
+
+        def opening(name, baud):
+            times.append(time.monotonic())
+            raise serial.SerialException('x')
+
+        board, link = self.connect()
+        link.configure({'link.retryGap': 0.5})
+        self.set('_open_port', opening)
+        board.close()
+        self.wait(lambda: len(times) >= 4)
+        gaps = [b - a for a, b in zip(times, times[1:])]
+        self.assertGreaterEqual(min(gaps), 0.47 if WINDOWS else 0.49)  # Windowsの時計の刻みは，約16 ms
+        self.assertLess(min(gaps), 0.9)
+
+    def test_retry(self):
+        """切にすると，切れたまま待つ．開かず，closedにもならない．入に戻すと，つなぎ直す．"""
+        self.set('LOOK', 0.02)
+        board, link = self.connect()
+        link.configure({'link.retry': False})
+        board.close()
+        state = self.state(link, 'lost')[2]
+        self.assertEqual(state['error'], f'{board.url}が切れました')  # 「再接続待ち」とは書かない
+        board = Board(board.port)
+        self.addCleanup(board.close)
+        time.sleep(0.6)  # 入のときは，0.1秒ごとに試す
+        state = link.poll()
+        self.assertEqual((state['state'], state['opens'], self.tries), ('lost', 1, 0))
+        self.assertEqual(link.write(b'x'), {'ok': False, 'error': state['error']})
+        link.configure({})
+        self.assertEqual(link.poll()['error'], f'{board.url}が切れました．再接続待ち')
+        board.accept()
+        self.assertEqual(self.state(link, 'open')[2]['opens'], 2)
+
+    def test_close_while_waiting(self):
+        """切れたまま待っている間も，すぐに閉じられ，つなぎ直せる．"""
+        board, link = self.connect()
+        link.configure({'link.retry': False})
+        board.close()
+        self.state(link, 'lost')
+        started = time.monotonic()
+        self.assertEqual(link.close(), OK)
+        self.assertLess(time.monotonic() - started, 0.5)
+        self.assertEqual(link.poll()['state'], 'closed')
+
+    def test_strange_values(self):
+        """使えない値は，初期値とみなす．落ちない．"""
+        link = self.link()
+        for value in (None, 'x', 3, True, {}, [], [1], ['115200'], [115200.5], [None, [], {}], float('nan')):
+            link.configure({'link.bauds': value})
+            self.assertEqual(link.bauds(), BAUDS, value)
+        link.configure({'link.bauds': [9600, 1, 9600, True, 57600]})
+        self.assertEqual(link.bauds(), (9600, 57600))
+        for value in (None, 'x', True, {}, [], 0, 0.4, -1, 10.5, float('nan'), float('inf')):
+            link.configure({'link.retryGap': value, 'link.retry': value})
+            self.assertEqual((link.retry_gap(), link.retries()), (link_module.RETRY, True), value)
+
+    def test_status(self):
+        """窓を閉じるときに聞く状態．行を取り出さず，読む側が記録の錠を持っていても待たない．"""
+        link = self.link()
+        self.assertEqual(link.status(), {'state': 'closed', 'port': None, 'path': ''})
+        board, link = self.connect()
+        self.assertEqual(link.status(), {'state': 'open', 'port': board.url, 'path': ''})
+        with tempfile.TemporaryDirectory() as folder:
+            path = link.record(True, folder)['path']
+            board.send('$1\r\n')
+            self.arrived(link, '$1')
+            with link._session.tape._turn:
+                self.assertEqual(link.status(), {'state': 'open', 'port': board.url, 'path': path})
+            self.assertEqual(link.poll()['lines'], ['$1'])
+            link.record(False)
+            self.assertEqual(link.status()['path'], '')
+            link.close()
 
 
 # ---- 行に分ける ----
@@ -586,6 +743,357 @@ class RecordTest(LinkCase):
         self.assertEqual(link.record(False), {'ok': True, 'path': '', 'bytes': 0, 'error': ''})
         self.assertEqual(link.poll()['error'], '')
 
+    def test_receives_while_the_file_is_made(self):
+        """保存先が返事をしない間（ネットワークのフォルダなど）も，行は届く．できたら，その間に届いた分から書く．"""
+        board, link = self.connect()
+        gate, inside, real = threading.Event(), threading.Event(), link_module._new_log
+        self.addCleanup(gate.set)
+        self.set('_new_log', lambda place: inside.set() or gate.wait(20) and real(place))
+        result = self.background(lambda: link.record(True, self.folder))
+        self.assertTrue(inside.wait(20))
+        self.wait(lambda: link._session.tape)  # 書くスレッドは，記録が始まるより一瞬早く動き出す．その間に届いた行は，記録の前の行
+        for number in range(1, 4):
+            board.send(f'${number}\r\n')
+            self.until(link, lambda lines, _, number=number: f'${number}' in lines, 2)
+        gate.set()
+        path = result()['path']
+        self.until(link, lambda _, state: state['rec']['bytes'] == 12)
+        self.assertEqual(link.record(False)['bytes'], 12)
+        self.assertEqual(Path(path).read_bytes(), b'$1\r\n$2\r\n$3\r\n')
+
+    def test_stop_while_the_file_is_made(self):
+        """保存先が返事をしない間に，止めても閉じても，待ち続けない．あとからできたファイルには書かない．"""
+        for finish in (lambda link: link.record(False), Link.close):
+            _, link = self.connect()
+            gate, inside, real = threading.Event(), threading.Event(), link_module._new_log
+            self.addCleanup(gate.set)
+            with mock.patch.object(link_module, '_new_log', lambda place, gate=gate, inside=inside: inside.set() or gate.wait(20) and real(place)):
+                result = self.background(lambda link=link: link.record(True, self.folder))
+                self.assertTrue(inside.wait(20))
+                self.wait(lambda link=link: link._session.tape)  # 書くスレッドは，記録が始まるより一瞬早く動き出す．その間に届いた行は，記録の前の行
+                started = time.monotonic()
+                self.assertTrue(finish(link)['ok'])
+                self.assertLess(time.monotonic() - started, 1)
+                gate.set()
+                self.assertFalse(result()['ok'])
+            self.assertFalse(link.poll()['rec']['on'])
+            link.close()
+
+    def test_receives_while_writing_does_not_return(self):
+        """書き込みが戻らない間も，行は届く．遅れていると知らせ，戻ったら，1バイトも失わずに続きを書く．"""
+        self.set('SLOW', 0.1)
+        board, link = self.connect()
+        gate, written = threading.Event(), []
+        self.addCleanup(gate.set)
+        self.record_to(link, lambda data: gate.wait(20) and written.append(bytes(data)) or len(data))
+        for number in range(1, 6):
+            board.send(f'${number}\r\n')
+            self.until(link, lambda lines, _, number=number: f'${number}' in lines, 2)
+        state = self.until(link, lambda _, state: state['error'], 5)[2]
+        self.assertEqual((state['state'], state['error'], state['rec']['bytes']), ('open', '記録の書き込み待ち', 0))
+        gate.set()
+        state = self.until(link, lambda _, state: state['rec']['bytes'] == 20)[2]
+        self.assertEqual((state['error'], link.poll()['dropped']), ('', 0))
+        self.assertEqual(link.record(False)['bytes'], 20)
+        self.assertEqual(b''.join(written), b'$1\r\n$2\r\n$3\r\n$4\r\n$5\r\n')
+
+    def test_stop_while_writing_does_not_return(self):
+        """書き込みが戻らないとき，止めるのは待ちきらない．戻ったら，残りを書いて閉じる．その間は，次の記録を始めない．"""
+        self.set('DRAIN', 0.2)
+        board, link = self.connect()
+        gate, written = threading.Event(), []
+        self.addCleanup(gate.set)
+        file = self.record_to(link, lambda data: gate.wait(20) and written.append(bytes(data)) or len(data))
+        for line in ('$1\r\n', '$2\r\n'):
+            board.send(line)
+            self.until(link, lambda lines, _, line=line: line.strip() in lines, 2)
+        started = time.monotonic()
+        self.assertEqual(link.record(False), {'ok': True, 'path': 'x.log', 'bytes': 0, 'error': '記録の終わりを書き込み中　x.log'})
+        self.assertLess(time.monotonic() - started, 2)
+        board.send('$3\r\n')  # 止めたあとの行は，書かない
+        self.until(link, lambda lines, _: '$3' in lines, 2)
+        self.assertEqual(link.record(True, self.folder)['error'], '記録できません．前の記録を書き込み中')
+        gate.set()
+        self.wait(lambda: file.close.called)
+        self.assertEqual(b''.join(written), b'$1\r\n$2\r\n')
+        self.wait(lambda: not link.poll()['rec']['on'])
+        self.assertTrue(link.record(True, self.folder)['ok'])
+
+    def test_too_much_to_write(self):
+        """書くのが追いつかず，待たせた分が上限を超えたら，記録を止めて知らせる．それまでの分は，続いたまま残る．"""
+        self.set('HELD', 10)
+        board, link = self.connect()
+        gate, written = threading.Event(), []
+        self.addCleanup(gate.set)
+        self.record_to(link, lambda data: gate.wait(20) and written.append(bytes(data)) or len(data))
+        for number in range(1, 6):
+            board.send(f'${number}\r\n')
+            self.until(link, lambda lines, _, number=number: f'${number}' in lines, 2)
+        gate.set()
+        state = self.until(link, lambda _, state: not state['rec']['on'])[2]
+        self.assertEqual((state['state'], state['error']), ('open', '記録を止めました．書き込みの遅れ'))
+        self.assertEqual(b''.join(written), b'$1\r\n$2\r\n')
+
+    def test_catches_up_after_a_stall(self):
+        """保存先が一度詰まっても，たまった分をまとめて書いて，追いつく．1塊ずつ書くと，1回に数msかかる場所では，遅れが増え続ける．"""
+        _, link = self.connect()
+        gate, sizes, sent = threading.Event(), [], []
+        self.addCleanup(gate.set)
+        self.record_to(link, lambda data: gate.wait(20) and sizes.append(len(data)) or time.sleep(0.003) or len(data))
+        session, splitter = link._session, link_module._Splitter()
+
+        def feed(seconds):  # 1 msごとに46バイト．460800 bpsの速さ
+            end = time.monotonic() + seconds
+            while time.monotonic() < end:
+                sent.append(b'$' + b'x' * 43 + b'\r\n')
+                session._take(sent[-1], splitter)
+                time.sleep(0.001)
+
+        feed(0.7)
+        stuck = len(sent)
+        self.assertGreater(stuck, 50)
+        gate.set()
+        feed(0.7)
+        self.assertLess(46 * len(sent) - link.poll()['rec']['bytes'], 46 * 5)  # 遅れは，もうない
+        self.assertGreater(max(sizes), 46 * (stuck - 5))
+        self.assertEqual(link.record(False)['bytes'], 46 * len(sent))
+
+    def test_lines_are_in_the_file_again_after_a_stall(self):
+        """追いついたら，画面に出た行は，また，もうファイルにある．"""
+        board, link = self.connect()
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        path = link.record(True, self.folder)['path']
+        line = f'{GGA}\r\n'
+        self.swap(link, lambda file, data: gate.wait(20) and time.sleep(0.003) or file.write(data))
+        for _ in range(3):
+            board.send(line)
+            self.until(link, lambda lines, _: lines, 2)
+        gate.set()
+        self.until(link, lambda _, state: state['rec']['bytes'] == 3 * len(line))
+        for number in range(4, 40):
+            board.send(line)
+            self.until(link, lambda lines, _: lines)
+            self.assertEqual(os.path.getsize(path), number * len(line))
+
+    def swap(self, link, write):
+        """記録中のファイルの書き方を替える．write(本物のファイル, バイト列)"""
+        tape = link._session.tape
+        real = tape._file
+        file = mock.Mock(write=lambda data: write(real, data), close=real.close)
+        file.name = real.name
+        tape._file = file
+
+    def test_waiting_is_judged_by_the_oldest(self):
+        """1回の書き込みは速くても，届いてから長く書けていない分があれば，知らせる．追いついたら消える．"""
+        self.set('SLOW', 0.15)
+        self.set('HAND', 0.01)
+        patch = mock.patch.object(link_module, 'BATCH', 1, create=True)  # まとめない
+        patch.start()
+        self.addCleanup(patch.stop)
+        _, link = self.connect()
+        self.record_to(link, lambda data: time.sleep(0.05) or len(data))
+        splitter = link_module._Splitter()
+        for _ in range(12):
+            link._session._take(b'$1\r\n', splitter)
+        self.assertEqual(self.until(link, lambda _, state: state['error'], 2)[2]['error'], '記録の書き込み待ち')
+        self.assertEqual(self.until(link, lambda _, state: state['rec']['bytes'] == 48)[2]['error'], '')
+
+    def leaving(self, finish, after):
+        """書き込みが戻らないまま，finish(link) で接続を閉じる．戻ったら，after を書き込みの結果にする．"""
+        board, link = self.connect()
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+
+        def write(data):
+            gate.wait(20)
+            if after:
+                raise after
+            return len(data)
+
+        file = self.record_to(link, write)
+        board.send('$1\r\n')
+        self.until(link, lambda lines, _: lines, 2)
+        finish(link)
+        return link, gate, file
+
+    def test_leaving_before_the_end_is_written(self):
+        """書き終わらないまま，切断するか，別のポートを開くか，開くのに失敗しても，そのことを出す．書き終わったら消える．"""
+        self.set('DRAIN', 0.2)
+        self.set('SLOW', 0.1)
+        other = Board()
+        self.addCleanup(other.close)
+        for finish, state in ((Link.close, 'closed'), (lambda link: link.open(other.url, 115200), 'open'), (lambda link: link.open('', 1), 'closed')):
+            link, gate, file = self.leaving(finish, None)
+            now = link.poll()
+            self.assertEqual((now['state'], now['error']), (state, ''))
+            self.assertEqual(now['rec'], {'on': False, 'path': '', 'bytes': 0, 'left': 'x.log', 'error': '記録の終わりを書き込み中　x.log'})
+            self.assertEqual(link.unsaved(), '記録の終わりを書き込み中　x.log\n閉じると，残りは失われる')
+            gate.set()
+            self.wait(lambda file=file: file.close.called)
+            self.wait(lambda link=link: link.poll()['rec'] == {'on': False, 'path': '', 'bytes': 0})
+            self.assertEqual(link.unsaved(), '')
+            link.close()
+
+    def test_leaving_and_the_end_cannot_be_written(self):
+        """閉じたあとに，残りの書き込みが失敗したら，そのことを出す．次に開くか，閉じるか，記録するまで残る．"""
+        self.set('DRAIN', 0.2)
+        lost = {'on': False, 'path': '', 'bytes': 0, 'error': '記録の終わりを書けません．空き容量なし　x.log'}
+        link, gate, _ = self.leaving(Link.close, OSError(errno.ENOSPC, 'x'))
+        self.assertEqual(link.poll()['rec']['left'], 'x.log')
+        gate.set()
+        self.wait(lambda: 'left' not in link.poll()['rec'])
+        self.assertEqual([link.poll()['rec'], link.poll()['rec']], [lost, lost])
+        self.assertEqual(link.unsaved(), '')  # もう出した
+        link.close()
+        self.assertEqual(link.poll()['rec'], {'on': False, 'path': '', 'bytes': 0})
+        # poll() で返す前に閉じても，なくならない
+        link, gate, _ = self.leaving(lambda link: None, OSError(errno.ENOSPC, 'x'))
+        gate.set()
+        self.wait(lambda: link._session.tape.over)
+        self.assertEqual(link.unsaved(), '記録を止めました．空き容量なし')
+        link.close()
+        self.assertEqual(link.poll()['rec'], {**lost, 'error': '記録を止めました．空き容量なし'})
+
+    def test_the_end_cannot_be_written(self):
+        """止めたときの残りの書き込みが失敗したら，止めた返事にも，poll() にも出る．"""
+        board, link = self.connect()
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+
+        def write(data):
+            gate.wait(20)
+            raise OSError(errno.ENOSPC, 'x')
+
+        self.record_to(link, write)
+        board.send('$1\r\n')
+        self.until(link, lambda lines, _: lines, 2)
+        threading.Timer(0.2, gate.set).start()
+        text = '記録の終わりを書けません．空き容量なし　x.log'
+        self.assertEqual(link.record(False), {'ok': True, 'path': '', 'bytes': 0, 'error': text})
+        self.assertEqual(link.poll()['error'], text)
+        self.assertEqual(link.record(False), {'ok': True, 'path': '', 'bytes': 0, 'error': ''})
+        self.assertEqual(link.poll()['error'], '')
+
+    def test_the_end_cannot_be_written_while_lost(self):
+        """基板が切れている間に，残りの書き込みが失敗したら，切れた訳とは別に，recで渡す．画面が「保存」と出さないため．つながれば，errorにも出る．"""
+        board, link = self.connect()
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+
+        def write(data):
+            gate.wait(20)
+            raise OSError(errno.ENOSPC, 'x')
+
+        self.record_to(link, write)
+        board.send('$1\r\n')
+        self.until(link, lambda lines, _: lines, 2)
+        board.close()
+        state = self.state(link, 'lost')[2]
+        self.assertNotIn('error', state['rec'])
+        gate.set()
+        self.wait(lambda: 'error' in link.poll()['rec'])
+        state = link.poll()
+        self.assertEqual((state['state'], state['rec']['error']), ('lost', '記録を止めました．空き容量なし'))
+        self.assertIn('切れました', state['error'])
+
+    def test_failure_on_closing_the_file(self):
+        """ファイルを閉じるときに分かった失敗も出す．"""
+        board, link = self.connect()
+        self.record_to(link, len).close.side_effect = OSError(errno.ENOSPC, 'x')
+        board.send('$1\r\n')
+        self.until(link, lambda lines, _: lines, 2)
+        self.assertEqual(link.record(False)['error'], '記録の終わりを書けません．空き容量なし　x.log')
+        self.assertFalse(link.poll()['rec']['on'])
+
+    def test_nothing_is_left_from_a_record_that_never_began(self):
+        """ファイルを作っている間に止めたら，その間に届いた分は捨てたと知らせる．待たせたままにしないし，次の記録にも混ぜない．"""
+        self.set('SLOW', 0.1)
+        self.set('HAND', 0.01)
+        board, link = self.connect()
+        gate, inside, real = threading.Event(), threading.Event(), link_module._new_log
+        self.addCleanup(gate.set)
+        with mock.patch.object(link_module, '_new_log', lambda place: inside.set() or gate.wait(20) and real(place)):
+            result = self.background(lambda: link.record(True, self.folder))
+            self.assertTrue(inside.wait(20))
+            self.wait(lambda: link._session.tape)  # 書くスレッドは，記録が始まるより一瞬早く動き出す．その間に届いた行は，記録の前の行
+            board.send('$OLD\r\n')
+            self.until(link, lambda lines, _: lines)
+            link.record(False)
+            gate.set()
+            self.assertEqual(result()['error'], '記録できません．作る前に停止')
+        time.sleep(0.2)
+        self.assertNotIn('書き込み待ち', link.poll()['error'])
+        path = link.record(True, self.folder)['path']
+        self.assertEqual(link.poll()['error'], '')
+        board.send('$NEW\r\n')
+        self.until(link, lambda _, state: state['rec']['bytes'])
+        link.record(False)
+        self.assertEqual(Path(path).read_bytes(), b'$NEW\r\n')
+
+    def test_moved_after_too_much_to_write(self):
+        """上限を超えて止めたあと，残りを別の場所に書いても，止めたことは消えない．"""
+        self.set('HELD', 10)
+        board, link = self.connect()
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        spare, broken = self.folder / '代わり', mock.Mock()
+
+        def write(data):
+            gate.wait(20)
+            raise OSError(errno.EIO, 'x')
+
+        broken.configure_mock(write=write, name=str(self.folder / 'x.log'))
+        real = link_module._new_log
+        self.set('_new_log', lambda place: real(place) if place.parent == spare else broken)
+        self.assertTrue(link.record(True, self.folder, spare)['ok'])
+        for number in range(1, 5):
+            board.send(f'${number}\r\n')
+            self.until(link, lambda lines, _, number=number: f'${number}' in lines, 2)
+        gate.set()
+        state = self.until(link, lambda _, state: not state['rec']['on'])[2]
+        self.assertEqual(state['error'], f'記録を止めました．書き込みの遅れ．保存先　{spare}')
+        self.assertEqual([path.read_bytes() for path in spare.iterdir()], [b'$1\r\n$2\r\n'])
+
+    def test_next_record_begins_while_the_last_one_fails(self):
+        """前の記録が失敗して終わるのと，次の記録の始まりが重なっても，書くスレッドは1つずつ．行は重ならず，順番も変わらない．"""
+        self.set('HAND', 0)
+        _, link = self.connect()
+        usual = sys.getswitchinterval()
+        self.addCleanup(sys.setswitchinterval, usual)
+        for turn in range(60):
+            gate, written, splitter = threading.Event(), [], link_module._Splitter()
+
+            def fail(data, gate=gate):
+                gate.wait(20)
+                raise OSError(errno.EIO, 'x')
+
+            session = link._session
+            self.record_to(link, fail)
+            session._take(b'$0\r\n', splitter)
+            self.wait(lambda: not link.poll()['lines'])
+            stop = self.background(lambda: link.record(False))
+            self.wait(lambda session=session: not session.path)
+            file = mock.Mock(write=lambda data, written=written: written.append(bytes(data)) or len(data))
+            file.name = 'y.log'
+            lines, began = [], []
+            with mock.patch.object(link_module, '_new_log', lambda place, file=file: file):
+                start = self.background(lambda began=began: began.append(link.record(True, self.folder)['ok']))
+                sys.setswitchinterval(1e-6)
+                gate.set()
+                more = 60
+                while more:  # 始まるまで続け，始まってからも，しばらく
+                    lines.append(b'$%d\r\n' % len(lines))
+                    session._take(lines[-1], splitter)
+                    more -= bool(began)
+                start()
+                self.assertEqual(began, [True])
+            sys.setswitchinterval(usual)
+            stop()
+            link.record(False)
+            got = b''.join(written)
+            self.assertTrue(got and b''.join(lines).endswith(got), (turn, got))
+
     def test_lost_and_closed(self):
         board, link = self.connect()
         path = link.record(True, self.folder)['path']
@@ -596,6 +1104,196 @@ class RecordTest(LinkCase):
         self.assertEqual(link.poll()['rec']['path'], path)  # 前からの記録は続いている
         self.assertEqual(link.record(False)['path'], path)  # 途切れている間も止められる
         self.assertEqual(link.record(True, self.folder), refused)
+
+
+class RecordPrefsTest(LinkCase):
+    """環境設定の「記録」．値は Link.configure() で渡す．"""
+
+    SHAPES = (
+        'um982_{date}_{time}', '電装班 {port}_{date}{time}', '{date}{time}', '{time}.{date}', 'CONx_{date}{time}', 'a.CON.{date}{time}',
+        '', 'a', '{date}', 'a/{date}{time}', 'a\\{date}{time}', 'a:{date}{time}', 'a*{date}{time}', 'a?{date}{time}', 'a"{date}{time}', 'a<{date}{time}', 'a>{date}{time}', 'a|{date}{time}',
+        'a\n{date}{time}', 'a\x7f{date}{time}', '{date}{time}{x}', '{date}{time}{', '}{date}{time}', '{date}{time} ', '{date}{time}.', ' {date}{time}', '.{date}{time}',
+        'CON.{date}{time}', 'nul .{date}{time}', 'com1.{date}{time}', 'LPT¹.{date}{time}', '{port}.{date}{time}', 'conin$.{date}{time}', None, 3, ['{date}{time}'],
+    )  # fmt: skip
+
+    def setUp(self):
+        super().setUp()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+
+    def parts(self):
+        return [path.read_bytes() for path in sorted(self.folder.iterdir())]
+
+    def send(self, board, link, data):
+        """送って，全部がファイルに書かれるまで待つ．"""
+        size = link.poll()['rec']['bytes'] + len(data)
+        board.send(data)
+        return self.until(link, lambda _, state: state['rec']['bytes'] == size, 20)[2]['rec']
+
+    def test_name(self):
+        board, link = self.connect()
+        port = 'socket___127_0_0_1_%s' % board.url.rsplit(':', 1)[1]
+        for shape, want in (
+            ('電装 {port}_{date}-{time}', rf'電装 {port[:20]}_\d{{8}}-\d{{6}}\.log'),
+            ('a/{date}{time}', r'um982_\d{8}_\d{6}\.log'),  # 使えない形は，初期の形
+        ):
+            link.configure({'rec.name': shape})
+            names = [Path(link.record(True, self.folder)['path']).name for _ in range(2) if link.record(False)]  # 同じ秒でも，上書きしない
+            self.assertEqual(len(set(names)), 2)
+            for name in names:
+                self.assertRegex(name, f'^{want}$')
+        link.record(False)
+        self.assertEqual(link_module._log_name('{port}_{date}_{time}', 'COM3'), 'COM3_{date}_{time}')
+
+    def test_names_that_cannot_be_used(self):
+        """画面（web/prefs.js）が受け付ける形と，ここで使う形が同じ．どの形でも，Windowsで使える名前になる．"""
+        script = "const P = require('./web/prefs.js'); console.log(JSON.stringify(JSON.parse(process.argv[1]).map((v) => P.check('rec.name', v).ok)))"
+        out = subprocess.run(['node', '-e', script, json.dumps(self.SHAPES)], cwd=Path(__file__).parents[1], capture_output=True, text=True, check=True).stdout
+        used = [link_module._log_name(shape, 'COM3') != link_module.LOG_NAME or shape == link_module.LOG_NAME for shape in self.SHAPES]
+        self.assertEqual(json.loads(out), used)
+        self.assertEqual(sum(used), 6)
+        long = link_module._log_name('{port}' * 8 + '{date}{time}', 'socket://' + 'x' * 300)
+        self.assertLess(len(long), 200)
+
+    def test_split(self):
+        """記録中に小さくすると，次の行から分かれる．つなげると，届いたバイト列と同じ．"""
+        board, link = self.connect()
+        link.record(True, self.folder)
+        line = f'{GGA}\r\n'.encode()
+        sent = [line * 20000 + b'$half']  # 1.6 MBほど
+        self.send(board, link, sent[0])
+        self.assertEqual(len(self.parts()), 1)
+        link.configure({'rec.split': 1})
+        for part in (b'\r\n$next', b'\r\n' + line * 30000):
+            sent.append(part)
+            self.send(board, link, part)
+        parts = self.parts()
+        self.assertEqual(b''.join(parts), b''.join(sent))
+        self.assertEqual(parts[0], sent[0] + b'\r\n')
+        self.assertGreaterEqual(len(parts), 3)
+        for part in parts[1:-1]:
+            self.assertTrue(part.endswith(b'\n') and 1_000_000 <= len(part) < 1_200_000, len(part))
+        for value in (1000, 0, -1, 'x', None, float('nan'), True):  # 範囲の外と，数でない値では，初期の大きさ
+            link.configure({'rec.split': value})
+            self.assertFalse(link._session.tape._full(), value)
+
+    def test_split_time(self):
+        """時間でも分かれる．切れ目は行の終わり．何も届かない間は，空のファイルを作らない．"""
+        jump = [0.0]
+        self.set('time', types.SimpleNamespace(monotonic=lambda: time.monotonic() + jump[0], perf_counter=time.perf_counter, sleep=time.sleep))
+        board, link = self.connect()
+        link.configure({'rec.splitTime': 10})
+        link.record(True, self.folder)
+        jump[0] += 3600  # 始めてから1時間，何も届かない
+        self.send(board, link, b'$1\r\n')
+        jump[0] += 590
+        self.send(board, link, b'$2\r\n$2')
+        jump[0] += 20
+        self.send(board, link, b'half')  # 行の途中では分けない
+        self.send(board, link, b'\r\n$3\r\n')
+        jump[0] += 1210
+        self.send(board, link, b'$4\r\n')
+        self.send(board, link, b'$5\r\n')
+        self.assertEqual(self.parts(), [b'$1\r\n$2\r\n$2half\r\n', b'$3\r\n$4\r\n', b'$5\r\n'])
+
+    def test_room(self):
+        """空きを見るのは，記録中で，警告の値があるときだけ．見られなければ，空きは返さない．"""
+        self.set('ROOM', 0.02)
+        asked = []
+
+        def usage(path):
+            asked.append(Path(path))
+            if broken:
+                raise OSError(errno.EIO, 'x')
+            return types.SimpleNamespace(free=480_000_000)
+
+        broken = False
+        self.set('shutil', types.SimpleNamespace(disk_usage=usage))
+        _, link = self.connect()
+        link.record(True, self.folder)
+        time.sleep(0.1)
+        self.assertEqual((asked, set(link.poll()['rec'])), ([], {'on', 'path', 'bytes'}))
+        link.configure({'rec.free': 500})
+        rec = self.until(link, lambda _, state: 'free' in state['rec'])[2]['rec']
+        self.assertEqual((rec['free'], asked[0]), (480_000_000, self.folder))
+        broken = True
+        self.until(link, lambda _, state: 'free' not in state['rec'])
+        broken = False
+        self.until(link, lambda _, state: 'free' in state['rec'])
+        link.record(False)
+        self.assertEqual(link.poll()['rec'], {'on': False, 'path': '', 'bytes': 0})
+        link.configure({})
+        end = time.monotonic() + 5
+        while any(t.name == 'room' for t in threading.enumerate()):
+            self.assertLess(time.monotonic(), end)
+            time.sleep(0.01)
+
+    def test_awake(self):
+        """専用の1つのスレッドから頼み，終わったら必ず戻す．"""
+        calls, results = [], []
+
+        def tell(flags):
+            calls.append((flags, threading.current_thread().name))
+            return results.pop() if results else 0x80000000
+
+        def wait(count):
+            end = time.monotonic() + 5
+            while len(calls) < count:
+                self.assertLess(time.monotonic(), end, calls)
+                time.sleep(0.005)
+            time.sleep(0.08)
+            self.assertEqual(len(calls), count, calls)
+            return [flags for flags, _ in calls]
+
+        on, off = 0x80000001, 0x80000000
+        for name, value in (('LOOK', 0.01), ('sys', types.SimpleNamespace(platform='win32')),
+                            ('ctypes', types.SimpleNamespace(c_uint32=ctypes.c_uint32, WinDLL=lambda _: types.SimpleNamespace(SetThreadExecutionState=Tell(tell))))):  # fmt: skip
+            patch = mock.patch.object(awake_module, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        _, link = self.connect()
+        link.record(True, self.folder)
+        wait(0)  # 「なし」では，何も頼まない
+        link.record(False)
+        link.configure({'rec.awake': 'rec'})
+        wait(0)  # つないだだけ
+        results.append(0)  # 1回目は断られる
+        link.record(True, self.folder)
+        self.assertEqual(wait(2), [on, on])
+        link.record(False)
+        self.assertEqual(wait(3)[2:], [off])
+        link.configure({'rec.awake': 'link'})
+        self.assertEqual(wait(4)[3:], [on])
+        link.close()  # 切断しても，終了しても，ここを通る
+        self.assertEqual(wait(5)[4:], [off])
+        _, link = self.connect()
+        link.configure({'rec.awake': 'link'})
+        self.assertEqual(wait(6)[5:], [on])
+        link.configure({})  # 「なし」に戻した
+        self.assertEqual(wait(7)[6:], [off])
+        self.assertEqual({name for _, name in calls}, {'awake'})
+
+    def test_strange_values(self):
+        """おかしな値では，初期の動き．"""
+        board, link = self.connect()
+        for value in (None, 'x', -1, 0, [], {}, float('inf'), True, 10**400):
+            link.configure({name: value for name in ('rec.name', 'rec.split', 'rec.splitTime', 'rec.free', 'rec.awake')})
+            path = link.record(True, self.folder)['path']
+            self.assertRegex(Path(path).name, r'^um982_\d{8}_\d{6}\.log$')
+            self.send(board, link, b'$1\r\n$2\r\n')
+            self.assertEqual(link.record(False)['path'], path)
+
+
+class Tell:
+    """SetThreadExecutionState の代わり．引数の型を決められる．"""
+
+    def __init__(self, work):
+        self._work = work
+
+    def __call__(self, flags):
+        assert self.argtypes == [ctypes.c_uint32]
+        return self._work(flags)
 
 
 # ---- 同時に呼ぶ ----
@@ -1542,6 +2240,24 @@ class WindowsTest(LinkCase):
         link = self.link()
         self.assertEqual(link.open('COM3', 921600)['error'], 'COM3を開けません．この通信速度に非対応')
         self.assertEqual(link.open('COM3', 'auto')['baud'], 57600)
+
+    def test_first_speed_the_chip_does_not_have(self):
+        """自動判定の並びの1番目に変換ICが対応していなくても，残りを試す．全部だめなら，その理由．"""
+        self.set('TRY', 0.06)
+        self.set('ASK', 0.01)
+        device = self.win.plug('COM3', number='A1')
+        device.speeds = {115200}
+        device.answer = lambda device, data: b'$x*00\r\n'
+        link = self.link()
+        link.configure({'link.bauds': [921600, 460800, 115200]})
+        self.assertEqual(link.open('COM3', 'auto'), {'ok': True, 'baud': 115200, 'error': ''})
+        link.close()
+        link.configure({'link.bauds': [921600, 460800]})
+        self.assertEqual(link.open('COM3', 'auto')['error'], 'COM3を開けません．この通信速度に非対応')
+        self.win.unplug('COM3')
+        self.win.calls.clear()
+        self.assertEqual(link.open('COM3', 'auto')['error'], 'COM3がありません')
+        self.assertEqual(len(self.win.calls), 1)  # 速度のせいでなければ，くり返さない
 
     def test_line_from_the_speed_before(self):
         """速度を変える間際に届いた行を，次の速度のものと間違えない．"""

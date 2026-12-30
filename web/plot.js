@@ -1,27 +1,47 @@
 /* canvasに描く部品．枠だけが使う．
 
+   PLOT.paint()                         色と書体を style.css の変数から読む．起動のときと，配色か書体を替えたとき
+   PLOT.COLOR                           今の色．描くときに読む
+   PLOT.scale                           画面の拡大の比．等倍は1
+   PLOT.painted                         paint() を呼んだ回数．図を描き直さずに使い回す枠が，色と書体が替わったことを知るため
+   PLOT.contrast(a, b)，PLOT.apart(a, b)  2色の明るさの比（1〜21．WCAG 2）と，色の離れ具合（CIE76のΔE）．色は '#rgb' か '#rrggbb'
    PLOT.fit(canvas)                     大きさと表示倍率を合わせて消す．{g,w,h} を返す．見えていなければ null．g.dpr は表示倍率，g.px は一番細い線の太さ
    PLOT.text(g, s, x, y, {align,color,size})
    PLOT.rule(g, x1, y1, x2, y2, color)  にじまない縦横の線
-   PLOT.ticks(lo, hi, {least,most,wrap,digits,floor})  目盛り．{lo,hi,step,list:[[値,文字],…]}．floor は，それより下へは広げない値
+   PLOT.ticks(lo, hi, {least,flat,most,wrap,digits,floor,fix,label})  目盛り．{lo,hi,step,list:[[値,文字],…]}．floor は，それより下へは広げない値．label(値, 桁) は，字の作り方を替えるとき
+                                        fix は，決めた下端と上端 [値か null, 値か null]．そこにぴったり合わせる．flat は，値が1つだけのときの幅
    PLOT.window(points, from, to)        [[t,値],…] のうち，その間のもの（線がつながるように，前の1点を含む）
    PLOT.trace(g, points, X, Y, {width,jump,steps})  線．nullで切る．jumpを超える段差もつながない
    PLOT.near(points, t, {within,hole,edge,now})  tに一番近い点の値．within[ms]より離れていれば null．
                                         点の間が hole[ms] 以上あいたところ，最後の点から now までが hole[ms] 以上のときの線の終わり，線の始まりの前では，edge[ms] より離れていれば null
    PLOT.AXIS，PLOT.LEFT                 時系列の時間軸の高さと，縦の目盛りの数字の幅
-   PLOT.bands(canvas, bands, {t,span,right})  段に分けた時系列．位置の計算に使う {x0,x1,top,height,at(x)} を返す */
+   PLOT.bands(canvas, bands, {t,span,right,width})  段に分けた時系列．width は線の太さ．位置の計算に使う {x0,x1,top,height,at(x)} を返す */
 (function (root) {
 'use strict';
 
-const COLOR = { main: '#0050b4', sub: '#d04000', grid: '#d9d9d9', line: '#a8a8a8', ink: '#000', gray: '#555', off: '#999' };
-const FONT = '"Yu Gothic UI","Meiryo UI","Noto Sans CJK JP",sans-serif';
+/* 色の名前と，style.css の変数．値は paint() が読む．入れ物は替えない．枠は，描くときに読む（写しておくと，配色を替えても残る） */
+const COLOR = {}, NAMES = { main: 'main', sub: 'slave', grid: 'grid', line: 'line', ink: 'ink', gray: 'sub', off: 'off', old: 'old', ring: 'ring', cross: 'cross', tick: 'tick', dial: 'dial', pane: 'pane' };
+let font = 'sans-serif';
+function paint() {
+  const css = root.getComputedStyle(root.document.documentElement), of = (name) => css.getPropertyValue(`--${name}`).trim();
+  for (const [key, name] of Object.entries(NAMES)) COLOR[key] = of(name);
+  font = of('ui');
+  api.painted++;
+}
+/* 0〜1の，光の強さに比例した赤，緑，青（sRGB） */
+const light = (color) => { const s = color.slice(1); return (s.length === 3 ? [...s].map((c) => c + c) : s.match(/../g)).map((h) => parseInt(h, 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); };
+const XYZ = [[0.4124, 0.3576, 0.1805], [0.2126, 0.7152, 0.0722], [0.0193, 0.1192, 0.9505]], WHITE = [0.95047, 1, 1.08883]; // sRGBの原色と，白（D65）
+const xyz = (color) => { const c = light(color); return XYZ.map((r) => r[0] * c[0] + r[1] * c[1] + r[2] * c[2]); };
+function contrast(a, b) { const [x, y] = [xyz(a)[1], xyz(b)[1]].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); }
+function lab(color) { const [x, y, z] = xyz(color).map((v, i) => { const t = v / WHITE[i]; return t > 216 / 24389 ? Math.cbrt(t) : (t * 24389 / 27 + 16) / 116; }); return [116 * y - 16, 500 * (x - y), 200 * (y - z)]; }
+function apart(a, b) { const p = lab(a), q = lab(b); return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); }
 
 function fit(canvas) {
-  const box = canvas.parentElement.getBoundingClientRect(), d = root.devicePixelRatio || 1, at = (v) => Math.floor(v * d + 0.05); // 0.05は計算の端数
+  const box = canvas.parentElement.getBoundingClientRect(), z = api.scale, d = (root.devicePixelRatio || 1) * z, at = (v) => Math.floor(v * d + 0.05); // 0.05は計算の端数
   // 図の端を画面の画素に合わせる．125%や150%で端が半端になると，ブラウザが引き伸ばして，線と字がにじむ
-  const left = at(box.left), top = at(box.top), W = at(box.right) - left, H = at(box.bottom) - top;
+  const left = at(box.left / z), top = at(box.top / z), W = at(box.right / z) - left, H = at(box.bottom / z) - top;
   if (W <= 0 || H <= 0) return null;
-  const w = W / d, h = H / d, css = [left / d - box.left, top / d - box.top, w, h].map((v, i) => `${['left', 'top', 'width', 'height'][i]}:${v + 0.008 / d}px`).join(';'); // 0.008は，ブラウザが1/64画素で切り捨てるぶん
+  const w = W / d, h = H / d, css = [left / d - box.left / z, top / d - box.top / z, w, h].map((v, i) => `${['left', 'top', 'width', 'height'][i]}:${v + 0.008 / d}px`).join(';'); // 0.008は，ブラウザが1/64画素で切り捨てるぶん
   if (canvas.place !== css) canvas.style.cssText = canvas.place = css;
   if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
   const g = canvas.getContext('2d');
@@ -32,7 +52,7 @@ function fit(canvas) {
   return { g, w, h };
 }
 function text(g, s, x, y, { align = 'left', color = COLOR.ink, size = 12 } = {}) {
-  g.font = `${size}px ${FONT}`;
+  g.font = `${size}px ${font}`;
   g.textAlign = align;
   g.fillStyle = color;
   g.fillText(s, x, y);
@@ -46,10 +66,15 @@ function rule(g, x1, y1, x2, y2, color = COLOR.grid) {
 
 /* 目盛り．間隔は1，2，5の並び．角度は360を割り切る数だけ（どこから始まっても同じ目盛りになるように） */
 const ANGLES = [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 30, 45, 90, 180, 360];
-function ticks(lo, hi, { least = 0, most = 3, wrap = null, digits = 2, floor = -Infinity } = {}) {
-  if (hi - lo < least) { const mid = (lo + hi) / 2; lo = mid - least / 2; hi = mid + least / 2; }
-  if (!(hi > lo)) { lo -= 0.5; hi += 0.5; }
-  if (lo < floor) { hi += floor - lo; lo = floor; }
+function ticks(lo, hi, { least = 0, most = 3, flat = 1, wrap = null, digits = 2, floor = -Infinity, fix = [null, null], label = (v, d) => (wrap ? ((v % wrap) + wrap) % wrap : v).toFixed(d).replace(/^-(0\.?0*)$/, '$1') } = {}) {
+  const [low, high] = fix, held = low != null || high != null;
+  if (low != null) { lo = low; hi = Math.max(hi, lo); }
+  if (high != null) { hi = high; lo = low ?? Math.min(lo, hi); }
+  /* 幅を持たせる．決めた端は動かさない */
+  const widen = (w) => { if (low == null && high == null) { const mid = (lo + hi) / 2; lo = mid - w / 2; hi = mid + w / 2; } else if (high == null) hi = lo + w; else if (low == null) lo = hi - w; };
+  if (hi - lo < least) widen(least);
+  if (!(hi > lo)) widen(flat);
+  if (lo < floor && hi > floor) { if (high == null) hi += floor - lo; lo = floor; }
   const range = hi - lo;
   let step;
   if (wrap) step = ANGLES.find((s) => range / s <= most) || Math.ceil(range / most / 360) * 360;
@@ -57,14 +82,19 @@ function ticks(lo, hi, { least = 0, most = 3, wrap = null, digits = 2, floor = -
     const e = 10 ** Math.floor(Math.log10(range / most));
     step = [1, 2, 5, 10].map((k) => k * e).find((s) => range / s <= most + 1e-9);
   }
-  const from = Math.floor(lo / step + 1e-9), to = Math.ceil(hi / step - 1e-9), list = [];
+  const from = low == null ? Math.floor(lo / step + 1e-9) : Math.ceil(lo / step - 1e-9), to = high == null ? Math.ceil(hi / step - 1e-9) : Math.floor(hi / step + 1e-9), list = [];
   const d = Math.min(digits, Math.max(0, -Math.floor(Math.log10(step) + 1e-9)));
   if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to)) return { lo, hi, step, list }; // 1つずつ数えられない大きさ，数でない値．目盛りなし
   for (let i = from; i <= to; i++) {
     const v = i * step;
-    list.push([v, (wrap ? ((v % wrap) + wrap) % wrap : v).toFixed(d).replace(/^-(0\.?0*)$/, '$1')]);
+    list.push([v, label(v, d)]);
   }
-  return { lo: from * step, hi: to * step, step, list };
+  if (held && list.length < 2) { // 間に目盛りが足りなければ，決めた端の値を書く
+    const exact = (v) => { let k = d; while (k < digits && Math.abs(v - v.toFixed(k)) > 1e-9) k++; return [v, label(v, k)]; };
+    if (low != null && !list.some(([v]) => Math.abs(v - low) < 1e-9)) list.unshift(exact(low));
+    if (high != null && !list.some(([v]) => Math.abs(v - high) < 1e-9)) list.push(exact(high));
+  }
+  return { lo: low ?? from * step, hi: high ?? to * step, step, list };
 }
 
 /* t以上の最初の位置 */
@@ -107,9 +137,25 @@ function trace(g, points, X, Y, { jump = Infinity, steps = false } = {}) {
   return n;
 }
 
+/* 決めた範囲の外に線が出ている間，段の端に▲か▼を並べる．線がないのではなく，外にあることを示す．
+   場所は16 pxおきに決めておく（点に合わせると，時間が進むたびに震える） */
+function outside(g, points, X, { lo, hi }, top, bottom, shift) {
+  const slack = (hi - lo) * 1e-9, done = [-1, -1];
+  g.beginPath();
+  for (const [t, v] of points) {
+    if (v == null || (v <= hi + slack && v >= lo - slack)) continue;
+    const up = v > hi, cell = Math.floor(X(t) / 16);
+    if (done[+up] === cell) continue;
+    done[+up] = cell;
+    const x = cell * 16 + 4 + shift, y = up ? top + 2 : bottom - 2, h = up ? 6 : -6;
+    g.moveTo(x, y); g.lineTo(x + 4, y + h); g.lineTo(x - 4, y + h); g.closePath();
+  }
+  g.fill();
+}
+
 const AXIS = 18, LEFT = 52; // 時間軸の高さと，縦の目盛りの数字の幅
-/* bands：[{lines:[{points,color}], digits, least, floor, wrap, names}]．namesがあれば，値を名前の並びとして段にする（解の種類） */
-function bands(canvas, list, { t, span, right = 92 }) {
+/* bands：[{lines:[{points,color}], digits, least, flat, floor, fix, wrap, label, names}]．namesがあれば，値を名前の並びとして段にする（解の種類） */
+function bands(canvas, list, { t, span, right = 92, width = 1 }) {
   const area = fit(canvas);
   if (!area) return null;
   const { g, w, h } = area, x0 = LEFT, x1 = Math.max(x0 + 40, w - right), bottom = h - AXIS;
@@ -145,17 +191,18 @@ function bands(canvas, list, { t, span, right = 92 }) {
     g.beginPath();
     g.rect(x0, y0, x1 - x0, height);
     g.clip();
-    g.lineWidth = 1;
+    g.lineWidth = width;
     g.lineJoin = 'round';
-    for (const l of band.lines) {
+    for (const [k, l] of band.lines.entries()) {
       g.strokeStyle = l.color;
       trace(g, l.points, X, (v) => Y(rank(v)), { jump: band.wrap ? band.wrap / 2 : Infinity, steps: !!band.names });
+      if (band.fix && band.fix.some((v) => v != null)) { g.fillStyle = l.color; outside(g, l.points, X, axis, y0, y0 + height, 8 * k); }
     }
     g.restore();
   });
   return { x0, x1, top, height, bottom, at: (x) => t - ((x1 - x) / (x1 - x0)) * span };
 }
 
-const api = { COLOR, AXIS, LEFT, fit, text, rule, ticks, window: windowed, near, trace, bands };
+const api = { COLOR, paint, painted: 0, contrast, apart, scale: 1, AXIS, LEFT, fit, text, rule, ticks, window: windowed, near, trace, bands };
 if (typeof module !== 'undefined') module.exports = api; else root.PLOT = api;
 })(this);

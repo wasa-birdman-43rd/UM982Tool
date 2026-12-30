@@ -17,7 +17,7 @@ suite(() => {
     await fill(ui, to(c, user));
     await ui.until('つなぐ前', flow(ui), ['未接続', '—', '—', '単独測位']);
     await ui.until('つなぐ前の診断', ui.states, [...OK, '—']);
-    A.deepEqual(await ui.table('#rtcm'), { 番号: ['内容', '周期 [s]', '最後に届いた時刻', 'CRCエラー [回]'] });
+    A.deepEqual(await ui.table('#rtcm'), { 番号: ['内容', '周期 [s]', '最後に届いた時刻 [UTC]', 'CRCエラー [回]'] });
     A.equal((await stages(ui)).基準局まで[0], '—');
 
     const past = await watch(ui);

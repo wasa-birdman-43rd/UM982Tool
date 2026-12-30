@@ -9,14 +9,26 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const HELP = require('../web/help.js');
+const PREFS = require('../web/prefs.js');
 
 const FILE = 'docs/MANUAL.md';
 const at = (name) => path.join(__dirname, '..', name), read = (name) => fs.readFileSync(at(name), 'utf8');
 
 /* 枠ではないもの．web/panes/manual.js の FRONT と同じ */
-const FRONT = [['tool', 'ツールバー'], ['menu', 'メニュー'], ['status', 'ステータスバー']];
+const FRONT = [['tool', 'ツールバー'], ['menu', 'メニュー'], ['status', 'ステータスバー'], ['prefs', '環境設定']];
+/* 環境設定は，分類と part ごとに分ける．並びは web/prefs.js の表のまま */
+function prefsParts() {
+  const out = { 'win.pane': '窓の部品', 'win.resetAll': '下と見出しのボタン' };
+  let last = null;
+  for (const x of PREFS.ITEMS) {
+    const name = [PREFS.GROUPS.find(([id]) => id === x.group)[1], x.part].filter(Boolean).join('，');
+    if (name !== last) out[x.id] = last = name;
+  }
+  return out;
+}
 /* 項目の多いものは，表を分ける．番号の項目から，次の番号の手前までが1つの表 */
 const PARTS = {
+  prefs: prefsParts(),
   menu: { file: 'ファイル', view: '表示', device: '受信機', corr: '補正データ', analysis: '解析', window: 'ウィンドウ', help: 'ヘルプ', swap: '枠の見出しの右クリック' },
   message: { pane: '枠と分類', GGA: '出力の行' },
   corr: { pane: '枠とボタン', kind: '接続の設定', stage: '経路の表', table: '配信局の一覧' },
@@ -86,6 +98,7 @@ function make() {
     '画面の「使い方」（`F1`）と同じ中身．前半は使い方の章，後半は画面の項目の説明．',
     '公開の資料と偽データだけで作り，試したもの．本物のUM982，本物のCOMポート，本物の配信局，Windows 10と11のPCでは，まだ確かめていない．',
     'このファイルは`web/help.js`から作る．ここは直さず，`web/help.js`を直して，`node tools/manual.js`で作り直す．',
+    '数字とキーは初期値．「環境設定」で変えたあとの値は，画面の「使い方」に出る．',
     '## 目次',
     [
       ...CHAPTERS.map(({ title }) => `- ${link(title)}`),

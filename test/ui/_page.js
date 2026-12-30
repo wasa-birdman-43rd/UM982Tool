@@ -31,11 +31,12 @@ window.hand = (kind = 'demo', name = 'デモ') => {
   return s;
 };`;
 
-function serve(boot) {
+function serve(boot, swap = {}) {
   const server = http.createServer((req, res) => {
     const name = decodeURIComponent(new URL(req.url, 'http://x').pathname).slice(1) || 'index.html', file = path.join(WEB, name);
     if (!file.startsWith(WEB) || !fs.existsSync(file)) { res.writeHead(404); res.end(); return; }
     let body = fs.readFileSync(file);
+    if (swap[name]) body = swap[name](body.toString());
     if (name === 'index.html' && boot) {
       const html = body.toString(), out = html.replace('<script>APP.boot();</script>', `<script>${HAND}\n${boot}</script>`);
       if (out === html) throw new Error('index.html の APP.boot() が見つからない');
@@ -54,10 +55,10 @@ function mark(DRAW) {
   window.setInterval = (fn, ms, ...rest) => real(ms === DRAW ? () => { const at = performance.now(); try { fn(); } finally { window.drew = at; } } : fn, ms, ...rest);
 }
 const pages = new Set(); // 開いている画面
-async function open({ size = [1440, 860], scale = 1, zoom = 0, hash = '', init, arg, boot = '', hints } = {}) {
+async function open({ size = [1440, 860], scale = 1, zoom = 0, hash = '', init, arg, boot = '', hints, swap } = {}) {
   // スクロールバーは隠さない．実際の窓では幅を取るので，隠すと字の切れを見落とす
   // 液晶向けの色つきの字は切る．SVGの字にだけ付き，canvasの字には付かないので，見本（SVG）と画素で比べられない
-  const server = await serve(boot), browser = await chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'], args: ['--disable-lcd-text', ...(zoom ? [`--force-device-scale-factor=${zoom}`, `--window-size=${size}`] : [])] }), errors = [];
+  const server = await serve(boot, swap), browser = await chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'], args: ['--disable-lcd-text', ...(zoom ? [`--force-device-scale-factor=${zoom}`, `--window-size=${size}`] : [])] }), errors = [];
   const page = await browser.newPage(zoom ? { viewport: null } : { viewport: { width: size[0], height: size[1] }, deviceScaleFactor: scale });
   page.setDefaultTimeout(5000);
   page.on('pageerror', (e) => errors.push(String(e)));

@@ -2,9 +2,10 @@
 (function () {
 'use strict';
 const { el, text } = APP;
-const COLS = [['num', '番号', 'r', 52], ['title', '内容', '', null], ['period', '周期 [s]', 'r', 64], ['last', '最後に|届いた時刻', 'r', 116], ['bad', 'CRC|エラー [回]', 'r', 96]]; // | は，狭い枠で見出しを折り返すところ
+const COLS = [['num', '番号', 'r', 52], ['title', '内容', '', null], ['period', '周期 [s]', 'r', 64], ['last', '', 'r', 148], ['bad', 'CRC|エラー [回]', 'r', 96]]; // | は，狭い枠で見出しを折り返すところ
 const rows = new Map();
-let table, totals;
+const when = () => `最後に|届いた時刻 [${UNITS.name('time')}]`;
+let table, totals, last, said = '';
 
 APP.pane({
   id: 'rtcm', title: 'RTCM',
@@ -12,10 +13,12 @@ APP.pane({
     totals = ['frames', 'rate', 'errors'].map((id) => el('span', { 'data-help': `rtcm.${id}` }));
     head.append(...totals);
     table = el('table', { id: 'rtcm', class: 'list' }, el('tr', null, COLS.map(([id, title, cls, w]) => el('th', { class: cls || null, style: w ? `width:${w}px` : null, 'data-help': `rtcm.${id}` }, APP.folds(title)))));
+    last = table.querySelector('[data-help="rtcm.last"]');
     body.append(table);
   },
   draw() {
     const { mon, tc } = APP, list = mon.list(tc);
+    if (said !== when()) { said = when(); last.replaceChildren(...APP.folds(said)); }
     text(totals[0], `${mon.frames} 枠`);
     text(totals[1], `${mon.rate(tc).toFixed(0)} B/s`);
     text(totals[2], `CRCエラー ${mon.bad}`);

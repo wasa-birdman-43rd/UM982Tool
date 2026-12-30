@@ -11,8 +11,8 @@ const split = (s) => { if (/^\d+番目$/.test(s)) return ['—', '']; const m = 
 function rtcm(num) {
   const r = APP.mon.list(APP.tc).find((x) => String(x.num) === num), s = APP.mon.station, out = [];
   if (!r) return null;
-  out.push(['内容', r.title || '—', ''], ['回数', String(r.n), '回'], ['周期', r.rate ? APP.num(r.period, 1) : '—', 's'], ['最後に届いた時刻', APP.clock(r.last), ''], ['CRCエラー', String(r.bad), '回']);
-  if (s && /^100[56]$/.test(num)) out.push(['基準局ID', String(s.id), ''], ['緯度', APP.num(s.lat, 8), '°'], ['経度', APP.num(s.lon, 8), '°'], ['楕円体高', APP.num(s.h, 3), 'm'], ['X', APP.num(s.x, 4), 'm'], ['Y', APP.num(s.y, 4), 'm'], ['Z', APP.num(s.z, 4), 'm']);
+  out.push(['内容', r.title || '—', ''], ['回数', String(r.n), '回'], ['周期', r.rate ? APP.num(r.period, 1) : '—', 's'], ['最後に届いた時刻', APP.clock(r.last), UNITS.name('time')], ['CRCエラー', String(r.bad), '回']);
+  if (s && /^100[56]$/.test(num)) out.push(['基準局ID', String(s.id), ''], ['緯度', UNITS.lat(s.lat), UNITS.unit('lat')], ['経度', UNITS.lon(s.lon), UNITS.unit('lon')], ['楕円体高', APP.num(s.h, 3), 'm'], ['X', APP.num(s.x, 4), 'm'], ['Y', APP.num(s.y, 4), 'm'], ['Z', APP.num(s.z, 4), 'm']);
   return { rows: out, age: (APP.tc - r.last) / 1000 };
 }
 function message(rx, t, name) {
@@ -20,7 +20,8 @@ function message(rx, t, name) {
   if (!m) return null;
   // 止まったものの値は残さない．版だけは，1回しか届かないので残す．つなぎ直したら，次に届くまでは分からない
   const old = t - m.last >= UM.STALE && !rx.rate(name, t) && !(rx.ver && /^VERSIONA?$/.test(name)), names = UM.fieldNames(name, m.f);
-  const out = m.f.slice(0, MOST).map((v, i) => { const [n, unit] = split(names[i]); return [n, old || v === '' ? '—' : v, unit]; });
+  // 時刻と日付は，届いた字のまま．環境設定で日本時間を選んでも，いつもUTC
+  const out = m.f.slice(0, MOST).map((v, i) => { const [n, unit] = split(names[i]); return [n, old || v === '' ? '—' : v, unit || (/^(時刻|日付)$/.test(n) ? 'UTC' : '')]; });
   if (m.f.length > MOST) out.push([`ほか ${m.f.length - MOST}欄`, '', '', '']); // 4つ目は番号の代わり
   return { rows: out, age: (t - m.last) / 1000 };
 }

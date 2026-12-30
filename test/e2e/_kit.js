@@ -139,7 +139,10 @@ class Ui {
     if (!this.process) return;
     this.process.stdin.on('error', () => {});
     this.process.stdin.end();
-    await this.gone;
+    let timer;
+    const late = new Promise((done) => { timer = setTimeout(done, 12000, true); }); // 台は，片付けが止まっても5秒で終わる作り（_bridge.py の serve）．それも効かないときに，試験の全体を止めない
+    if (await Promise.race([this.gone, late])) { this.process.kill('SIGKILL'); this.stderr += '\n台が，12秒たっても片付け終わらないので止めた'; }
+    clearTimeout(timer);
   }
   async show() {
     this.context = await (await launch()).newContext({ viewport: { width: this.size[0], height: this.size[1] }, acceptDownloads: false });
@@ -164,7 +167,7 @@ class Ui {
   }
   rig(name, ...args) { return this.ask('rig', name, ...args); }
   async ask(kind, name, ...args) {
-    const r = await fetch(`http://127.0.0.1:${this.ready.port}/${kind}/${name}`, { method: 'POST', body: JSON.stringify(args) }), body = await r.json();
+    const r = await fetch(`http://127.0.0.1:${this.ready.port}/${kind}/${name}`, { method: 'POST', body: JSON.stringify(args), signal: AbortSignal.timeout(60000) }).catch((e) => { throw new Error(`${name}：台から返事がない　${e.message}`); }), body = await r.json();
     if (!r.ok) throw new Error(`${name}：${body}`);
     return body;
   }
@@ -332,7 +335,7 @@ function bench(Kind, folder, { limit = 90000, atOnce = 3 } = {}) {
         explain(error, await ui.leave(base, error));
       }
       clearTimeout(timer);
-      try { await ui.close(); } catch (error) { failed ||= error; }
+      try { await ui.close(); } catch (error) { if (failed) explain(failed, `片付けでも失敗：${error.message}`); else failed = error; }
       if (failed) throw failed;
     });
   }

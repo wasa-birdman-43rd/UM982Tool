@@ -3,6 +3,7 @@
 import ctypes
 import errno
 import json
+import math
 import os
 import re
 import sys
@@ -67,6 +68,12 @@ def log_folder():
     return documents_folder() / NAME
 
 
+def chosen_folder(values):
+    """環境設定で選んだ記録の置き場所．選んでいないとき，場所として使えない値のときは None．valuesは {番号: 値}．"""
+    folder = values.get('rec.folder')
+    return Path(folder) if isinstance(folder, str) and '\0' not in folder and Path(folder).is_absolute() else None
+
+
 def _refusal(path):
     """Windowsがファイルを断る番号．使用中なら32．
 
@@ -123,7 +130,7 @@ def _user(value):
     return '' if isinstance(value, str) and ':' in value else _clean(value)
 
 
-PARTS = ('layouts', 'corr')  # 中の欄ごとに比べるもの．ほか（portなど）は，ひとまとまり
+PARTS = ('layouts', 'corr', 'prefs')  # 中の欄ごとに比べるもの．ほか（portなど）は，ひとまとまり
 NONE = object()
 
 
@@ -141,6 +148,15 @@ def _add(before, now, file, top=True):
     return result
 
 
+def _finite(value):
+    """無限大とNaNを None に替えた写し．`1e999` や `NaN` と書いたファイルも，Pythonは読めてしまう．そのまま渡すと，画面のJSON.parseが例外になり，起動が止まる．"""
+    if isinstance(value, dict):
+        return {k: _finite(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_finite(v) for v in value]
+    return None if isinstance(value, float) and not math.isfinite(value) else value
+
+
 def _patient(work, errors=PermissionError):
     """断られたら，少し待ってやり直す．ファイルやフォルダがないときは，待たない．"""
     for left in reversed(range(TRIES)):
@@ -152,10 +168,12 @@ def _patient(work, errors=PermissionError):
             time.sleep(PAUSE)
 
 
-def _parse(data):
-    """設定のファイルの中身．壊れていれば None．"""
+def _parse(data, tidy=False):
+    """設定のファイルの中身．壊れていれば None．tidyなら，画面へ渡せる形（_finite）にする．深すぎる入れ子も，壊れているとみなす．"""
     try:
         settings = json.loads(data.decode('utf-8-sig'))  # メモ帳で直すと，先頭にBOMが付くことがある
+        if tidy:
+            settings = _finite(settings)  # ファイルの字は，その欄を変えるまで，そのまま残る
     except (ValueError, RecursionError):
         return None
     return settings if isinstance(settings, dict) else None
@@ -185,7 +203,7 @@ class Store:
             except OSError as error:
                 self._unread = file_error(error)
                 return {'error': f'前回の設定を読めません．{self._unread}．ツールの再起動'}
-            settings = _parse(data)
+            settings = _parse(data, True)
             if settings is not None:
                 return settings
             try:
@@ -194,13 +212,20 @@ class Store:
                 pass  # もう1つのUM-centerが先に移した
             return {'error': '前回の設定を読めません．壊れたファイル'}
 
-    def _now(self):
+    def _now(self, tidy=False):
         """今のファイルの中身．ないときと壊れているときは {}．読めなければ OSError．"""
         try:
-            settings = _parse(_patient(self._file.read_bytes, OSError))
+            settings = _parse(_patient(self._file.read_bytes, OSError), tidy)
         except (FileNotFoundError, NotADirectoryError):
             settings = None
         return settings or {}
+
+    def peek(self):
+        """窓を作る前に見る，今のファイルの中身．load() と違い，壊れたファイルを移さず，読めなかったことも覚えない．読めなければ {}．"""
+        try:
+            return self._now(True)
+        except OSError:
+            return {}
 
     def save(self, settings, before=None):
         """設定を書く．パスワードの欄は，どの深さにあっても落とす．{ok, error}

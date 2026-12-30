@@ -125,7 +125,9 @@ suite(() => {
     fs.mkdirSync(path.dirname(one.settingsFile), { recursive: true });
     for (const body of ['{"base":0.5}', '{"base":0.5']) { // 2回目は，壊れた設定を2つで同時に読む
       fs.writeFileSync(one.settingsFile, body);
-      const [, two] = await Promise.all([one.start(), Exe.open({ beside: one })]);
+      const [first, second] = await Promise.allSettled([one.start(), Exe.open({ beside: one })]), two = second.value;
+      if (first.reason && two) await two.close().catch(() => {}); // 片方だけが開いたとき，開いた方を残さない
+      if (first.reason || second.reason) throw first.reason || second.reason;
       try {
         const want = body.endsWith('}') ? '50.0' : '';
         A.deepEqual(await Promise.all([one, two].map((exe) => exe.page.locator('#base').inputValue())), [want, want]);

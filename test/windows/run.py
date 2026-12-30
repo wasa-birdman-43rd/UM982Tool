@@ -28,7 +28,7 @@ AT_ONCE = 2  # 同時に動かすファイルの数．runnerはCPUが2つ．3に
 LIMIT = 900  # 秒．1つのファイル
 ROOM = 3800  # 注釈1件に入れるバイト数．GitHubは約4 KBで切る
 PHOTOS = json.loads((HERE / 'photos.json').read_text(encoding='utf-8'))  # 残すはずの画像．{場面のファイル: [名前]}
-ONLY_WINDOWS = {'files', 'icon', 'rig'}  # 本物の窓を撮るもの
+ONLY_WINDOWS = {'files', 'icon', 'prefs', 'rig'}  # 本物の窓を撮るもの
 
 
 def failures(out):
@@ -124,7 +124,8 @@ def main(argv):
 
         def job(path):
             print(f'---- {path.name}：始め')
-            result = check.run(path.name, ['node', '--test-reporter=spec', path], timeout=LIMIT)
+            # --test-force-exit：落ちた場面が何かを残しても，全部の場面が終わったら，結果を出して終わる．ないと，LIMITまで待つ
+            result = check.run(path.name, ['node', '--test-force-exit', '--test-reporter=spec', path], timeout=LIMIT)
             print(f'---- {path.name}：{"失敗" if faults(result) else "合格"}\n{result.out.rstrip()}\n')
             return result
 

@@ -18,6 +18,52 @@ from test.test_check import png  # noqa: E402
 from test.needs import ABSENT, WINDOWS  # noqa: E402
 
 
+class Fake(_win.Processes):
+    """決めた一覧を見る．all は {番号: (親, 名前, 作られた時刻)}．"""
+
+    def __init__(self):
+        self.all = {}
+        super().__init__()
+
+    def _keep(self):  # 見るのは，試験が頼んだときだけ
+        pass
+
+    def _snapshot(self):
+        return {pid: (parent, name) for pid, (parent, name, _) in self.all.items()}
+
+    def _state(self, pid):
+        return (self.all[pid][2], '') if pid in self.all else (None, '番号がない')
+
+    def _usage(self, pid):
+        return 0, 0
+
+
+class ProcessesTest(unittest.TestCase):
+    def names(self, tool):
+        return sorted(one['name'] for one in tool.processes())
+
+    def test_number_used_again(self):
+        """前に起動したものの番号を，次に起動したものが使い回しても，その子を見失わない．起動と終了をくり返すと起きる．"""
+        tool = Fake()
+        tool.all = {10: (1, 'exe1', 100), 11: (10, 'child1', 101)}
+        tool.follow(10)
+        self.assertEqual(self.names(tool), ['child1', 'exe1'])
+        tool.all = {10: (1, 'exe2', 200), 12: (10, 'child2', 201), 13: (12, 'web2', 202)}
+        tool.follow(10)
+        self.assertEqual(self.names(tool), ['child2', 'exe2', 'web2'])
+
+    def test_children_of_a_stranger(self):
+        """終わったあとの番号を，別のものが使い回したら，その子は入れない．親が先に終わった子は入れる．"""
+        tool = Fake()
+        tool.all = {10: (1, 'exe', 100), 11: (10, 'child', 101)}
+        tool.follow(10)
+        self.assertEqual(self.names(tool), ['child', 'exe'])
+        tool.all = {10: (1, 'other', 200), 11: (10, 'child', 101), 12: (10, 'others', 201), 13: (11, 'web', 202)}
+        self.assertEqual(self.names(tool), ['child', 'web'])
+        del tool.all[10]
+        self.assertEqual(self.names(tool), ['child', 'web'])  # 使い回したものが終わっても，その子を入れない
+
+
 class RunTest(unittest.TestCase):
     def test_tidy_removes_only_what_the_test_made(self):
         with tempfile.TemporaryDirectory() as name:
@@ -83,7 +129,7 @@ class RunTest(unittest.TestCase):
             (folder / 'look-std.png').write_bytes(good)
             self.assertEqual(run.photo_faults(folder, {'connect', 'rig'}, windows=True), ['connect-OK.png：画像がない', 'look-std.png：photos.json にない'])
             self.assertEqual(run.photo_faults(folder / 'なし', {'files', 'rig'}, windows=False), [])  # 本物の窓は，Linuxでは撮れない
-        self.assertEqual(sum(map(len, run.PHOTOS.values())), 23)
+        self.assertEqual(sum(map(len, run.PHOTOS.values())), 35)
         scripts = {path.name.partition('.')[0] for path in run.HERE.glob('*.js')}
         self.assertLessEqual(set(run.PHOTOS), scripts)
 

@@ -230,6 +230,29 @@ suite(() => {
     await steady();
   });
 
+  scene('保存先が返事をしないまま，切断，ログを開く，つなぎ直す：書き終わるまで「保存」と出ない．書けなければ理由が出る', async (ui) => {
+    const board = await ui.board({ first: ui.BASIC }), log = ui.file('old.log', `${UM.nmea('GNGGA,030000.00,3517.71200000,N,13614.76600000,E,1,28,0.6,86.4000,M,37.1000,M,,')}\r\n`);
+    const said = async () => { const all = []; for (let i = 0; i < 25; i++) { all.push(await says(ui)()); await sleep(100); } return [...new Set(all)].filter(Boolean); };
+    const link = () => ui.page.locator('#tb').getByRole('button', { name: '接続', exact: true }).click();
+    const leave = { 切断: () => link(), ログを開く: async () => { await ui.pick(log); await ui.menu('ファイル', 'ログを開く'); }, つなぎ直す: async () => { await leave.切断(); await link(); } };
+    for (const [how, full] of [['切断', false], ['切断', true], ['ログを開く', false], ['ログを開く', true], ['つなぎ直す', true]]) {
+      if (await ui.page.evaluate(() => !!APP.src)) await link(); // 前のログを閉じる
+      await ui.connect(board);
+      await ui.press('F3');
+      await ui.until('記録', async () => (await ui.status()).rec, (s) => /^記録 \d/.test(s));
+      const place = await ui.page.evaluate(() => APP.rec.path);
+      await ui.rig('disk_stuck');
+      await sleep(300);
+      await leave[how]();
+      const busy = `記録の終わりを書き込み中　${place}`;
+      await ui.until(`${how}：書き込み中`, says(ui), busy, 8);
+      A.deepEqual(await said(), [busy]);
+      await ui.rig('disk_go', full);
+      await ui.until(`${how}：結果`, says(ui), full ? `記録の終わりを書けません．空き容量なし　${place}` : `保存　${place}`);
+      if (!full) A.ok((await board.said()).includes(fs.readFileSync(place, 'latin1').slice(-2000)), '終わりが，届いた文字列にない');
+    }
+  });
+
   scene('実物の記録，空のファイル，関係ないファイル', async (ui) => {
     const at = (i) => `0300${String(i % 60).padStart(2, '0')}.00`, real = Array.from({ length: 40 }, (_, i) => UM.nmea(`GNGGA,${at(i)},3517.71200000,N,13614.76600000,E,1,28,0.6,86.4000,M,37.1000,M,,`));
     await ui.page.locator('#p-diag h2').click();

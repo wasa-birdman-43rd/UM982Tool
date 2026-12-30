@@ -162,6 +162,21 @@ test('scatter：1点，全部同じ，値のない点，標高のない点', () 
   A.deepEqual(S.scatter([at(0, 0, 0, 1, 5), at(0, 0, 0, 5, 6), at(0, 0, 0, 4, 7)]).pts.map((x) => [x.t, x.q]), [[5, 1], [6, 5], [7, 4]]); // 点ごとの時刻と解の種類
   A.equal(S.scatter([{ t: 0, lat: null, lon: null, alt: null, q: 0 }]), null);
 });
+test('scatter：基準の位置を渡すと，ずれはそこから．平均の緯度経度と標高は，点の平均のまま', () => {
+  // 東へ3 m，北へ4 m と，東へ6 m，北へ8 m．基準からの距離は5と10．50%は中央で7.5，95%は 5+0.95×5
+  const ref = at(0, 0), pos = [at(3, 4, 100), at(6, 8, 102)], r = S.scatter(pos, { lat: ref.lat, lon: ref.lon }), m = S.scatter(pos);
+  near(r.r50, 7.5, 1e-4);
+  near(r.r95, 9.75, 1e-4);
+  near(r.pts[1].e, 6, 1e-4);
+  near(r.pts[1].n, 8, 1e-4);
+  A.deepEqual([r.lat, r.lon, r.alt, r.pts.map((p) => p.u)], [m.lat, m.lon, 101, [-1, 1]]);
+  near(m.r50, 2.5, 1e-4); // 渡さなければ，平均から
+  A.equal(S.scatter([], ref), null);
+  // 1点だけでも，基準からの距離になる
+  near(S.scatter([at(0, 1)], ref).r50, 1, 1e-4);
+  // 経度180°をはさむ．赤道で0.00002°は 2.2263898 m
+  near(S.scatter([{ t: 0, lat: 0, lon: -179.99999, alt: 0, q: 1 }], { lat: 0, lon: 179.99999 }).pts[0].e, 2.2263898, 1e-6);
+});
 test('scatterとavgPos：経度180°と0°をまたぐ．南緯', () => {
   // 赤道の上で±0.00001°は ±1.1131949 m（6378137×π/180×0.00001）
   const pt = (lat, lon) => ({ t: 0, lat, lon, alt: 0, q: 1 });

@@ -33,7 +33,7 @@ const GUIDES = [
   ['巻尺の値との差は±0.03 mまで（仮）', [TITLE, LEN], ['series.len', 'heading.len']],
   ['σは1.0°まで，差は±3 cmまで（仮）', [TITLE, HS, LEN], ['diag.heading']],
   ['エラーは2%まで，途切れは3秒未満（仮）', [TITLE, BAD, LINK], ['diag.link']],
-  ['エラーは，直近300行の2%まで（仮）', [TITLE, BAD, ['web/core.js', 'WINDOW = 300;']], ['status.lines']],
+  ['エラーは，直近300行の2%まで（仮）', [TITLE, BAD, ['web/prefs.js', "'割合を数える行数', '行', 300,"]], ['status.lines']],
   ['3秒以上で「受信なし」（仮）', [TITLE, LINK], ['status.last']],
   ['ふだんは60前後．未接続か断線で110くらい（資料の要約）', [['docs/UM982.md', 'ふだんは60前後．つながっていないか，線が切れていると110くらい，妨害電波があると10くらいになることがある（原文 7.5.7）']], ['message.AGCA', 'nav.agcMain', 'nav.agcSub']],
 ];
@@ -85,7 +85,7 @@ test('画面を動かして番号を集める：付ける範囲の全部に番�
   A.deepEqual(await count('#tb > span'), ['tool.layout', 'tool.base', 'tool.base'], '字は，隣の欄と同じ番号'); // 「配置」「基線長」「cm」
   own(await count('#sb > span'), 9, 'ステータスバー');
   own(await count('#menu > *'), 7, 'メニューの見出し');
-  const rows = { file: 6, view: 6, device: 6, corr: 3, analysis: 3, window: 15, help: 3 };
+  const rows = { file: 7, view: 6, device: 6, corr: 3, analysis: 3, window: 15, help: 6 };
   for (const [i, [id, n]] of Object.entries(rows).entries()) { await p.locator('#menu span').nth(i).click(); all(await menu(), n, `メニュー ${id}`); }
   for (const id of LAYOUTS) { await ev((l) => APP.act('layout', l), id); await drawn(); await ev(() => grab()); }
   for (const id of PANES) {
@@ -110,6 +110,14 @@ test('画面を動かして番号を集める：付ける範囲の全部に番�
     await drawn();
     A.deepEqual(await count('.band'), half.map((x) => `series.${x}`));
   }
+  // 環境設定の窓．分類を全部開いて，部品と行の番号を集める
+  await p.keyboard.press('Control+Comma');
+  for (const n of await p.locator('#prefs nav button').all()) {
+    await n.click();
+    await ev(() => grab());
+    A.deepEqual(await ev(() => [...document.querySelectorAll('#prefs :is(th, td, button, input)')].filter((x) => !numOf(x)).map((x) => x.outerHTML.slice(0, 80))), []);
+  }
+  await p.keyboard.press('Escape');
   A.deepEqual(await count('#dial circle[fill="#0050b4"], #dial path[fill="#d04000"]').then((a) => a.sort()), ['heading.main', 'heading.sub']);
   A.deepEqual(await count('#diag tr:has(td)'), ['link', 'main', 'fix', 'sub', 'heading', 'corr'].map((x) => `diag.${x}`));
   own(await count('#config tr:has(td):not(.g)'), UM.SETTINGS.length, '設定の項目');
@@ -223,9 +231,19 @@ test('番号と文が，過不足なく合う', () => {
   A.deepEqual(ITEMS.filter((id) => !seen.has(id)), [], '画面にない番号の文');
   // 動かして集めた番号に漏れがないか，コードの中の番号とも比べる
   const files = ['web/shell.js', ...fs.readdirSync(path.join(__dirname, '../web/panes')).map((f) => `web/panes/${f}`)], re = new RegExp(`['"\`]((?:tool|menu|status|${PANES.join('|')})\\.[a-zA-Z]\\w*)['"\`]`, 'g');
-  const written = files.flatMap((f) => [...read(f).matchAll(re)].map((m) => m[1]));
+  const written = files.flatMap((f) => [...read(f).replace(/\b(?:PREFS\.\w+|has|get)\('[\w.]+'/g, '').matchAll(re)].map((m) => m[1])); // 環境設定の番号を引くところは，ヘルプの番号ではない
   A.ok(new Set(written).size > 50 && written.includes('message.rtcmRow'), '読み取れていない');
   A.deepEqual(written.filter((id) => !seen.has(id)), [], '集められていない番号');
+});
+
+test('コンソールの絞り込みの文は，残す行数と，はじめの絞り込みの，今の値', () => {
+  const PREFS = require('../web/prefs.js');
+  A.match(HELP['console.filter'].change, /新しい2000行まで.*次の起動では「すべて」に戻る/);
+  try {
+    A.ok(PREFS.set('console.keep', 500).ok && PREFS.set('console.filter', 'er').ok);
+    HELP.fill();
+    A.match(HELP['console.filter'].change, /新しい500行まで.*次の起動では「エラー」に戻る/);
+  } finally { PREFS.resetAll(); HELP.fill(); }
 });
 
 /* ---- 文の形 ---- */
@@ -470,7 +488,8 @@ test('使い方：章と項目が並び，字が切れない', async () => {
     await p.setViewportSize({ width: w, height: h });
     const r = await manual(p);
     A.deepEqual(r.nav.slice(0, CHAPTERS.length), CHAPTERS.map((id) => HELP[id].title));
-    A.equal(r.nav.length, CHAPTERS.length + 3 + PANES.length);
+    // 4つ：ツールバー，メニュー，ステータスバー，環境設定
+    A.equal(r.nav.length, CHAPTERS.length + 4 + PANES.length);
     A.equal(r.rows, ITEMS.length);
     A.deepEqual(r.cut, [], `${w}×${h}`);
   }
