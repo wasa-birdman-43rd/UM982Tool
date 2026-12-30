@@ -202,6 +202,7 @@ UM982（2本のアンテナで位置と向きを測るGNSS受信機）を載せ�
 | 作ったexeが起動するかを見る（Windows） | `python packaging/run_selftest.py dist/UM-center.exe` |
 | いろいろな状態の画面を撮る（クラウドとLinux） | `python tools/shots.py` |
 | このページの画像を撮り直す（クラウドとLinux）．`docs/images/`に入る | `python tools/shots.py --readme` |
+| 部品のライセンスの文書を作り直す | `python tools/licenses.py` |
 | 擬似UM982をPCで動かす | [firmware/README.md](firmware/README.md#pcで動かす) |
 | リリースを出す | [docs/HANDOFF.md](docs/HANDOFF.md#6-リリースを出す) |
 
@@ -232,3 +233,9 @@ Claude Codeのクラウドの環境にはじめからPlaywrightが入ってい�
 | 部品どうしの約束 | [docs/CONTRACT.md](docs/CONTRACT.md) |
 | v1.0までの計画 | [docs/PLAN.md](docs/PLAN.md) |
 | 段階ごとの結果，決めたこと，残っていること | [docs/PROGRESS.md](docs/PROGRESS.md)，[docs/DECISIONS.md](docs/DECISIONS.md)，[docs/OPEN.md](docs/OPEN.md) |
+
+## ライセンス
+
+UM-centerは[MITライセンス](LICENSE)です．著作権は「WASA 43代 鳥人間電装班」にあります．
+
+中で使っている部品には，それぞれのライセンスがあります．名前，版，著作権の表示，条文は，[THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt)にまとめてあります．exeでは，「ヘルプ」メニューの「版の情報」の「ライセンス」で読めます．ESP用のファイル（擬似UM982の`.bin`）の部品は，まだ全部ではありません．FreeRTOS，newlibなどの内訳と条文は，確かめていません．

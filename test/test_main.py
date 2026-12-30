@@ -1092,6 +1092,28 @@ class ProcessTest(unittest.TestCase):
         process.wait(20)
 
 
+    def test_stacks_tell_how_far_the_close_went(self):
+        """×が窓に届かなかったのか，届いてから取り消されたのかを，書いたものから見分けられる．"""
+        place = tempfile.TemporaryDirectory()
+        self.addCleanup(place.cleanup)
+        out = Path(place.name, 'stacks.txt')
+        script = (
+            'import sys, threading, time, types\n'
+            'from pathlib import Path\n'
+            'from app import main\n'
+            'place = sys.argv[1]\n'
+            "events = types.SimpleNamespace(closing=threading.Event(), closed=threading.Event())\n"
+            "sys.modules['webview'] = types.SimpleNamespace(windows=[types.SimpleNamespace(events=events)])\n"
+            'threading.Thread(target=main.stacks_on_request, args=(place,), daemon=True).start()\n'
+            'for step in (None, events.closing, events.closed):\n'
+            '    step and step.set()\n'
+            "    Path(f'{place}.ask').write_text('0.2')\n"
+            '    time.sleep(1)\n'
+        )
+        subprocess.run([sys.executable, '-c', script, str(out)], cwd=Path(__file__).parents[1], check=True, timeout=60)
+        rows = re.findall(r'^窓　(.*)$', out.read_text(encoding='utf-8'), re.M)
+        self.assertEqual(rows, [f'閉じる前の知らせ {a}　閉じた知らせ {b}' for a, b in ((False, False), (True, False), (True, True))])
+
     def test_stacks_after_the_guard_is_replaced(self):
         """窓が閉じたあとは，見張りがEndingのものに替わっている．それでも，頼んだ時刻に，1回だけ書く．"""
         place = tempfile.TemporaryDirectory()

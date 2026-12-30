@@ -197,6 +197,9 @@ if os.name == 'nt':
             (name, SIZE) for name in ('peak', 'working', 'a', 'b', 'c', 'd', 'pagefile', 'peak_pagefile', 'private')
         ]
 
+    class Doing(ctypes.Structure):  # GUITHREADINFO
+        _fields_ = [('size', w.DWORD), ('flags', w.DWORD)] + [(name, w.HWND) for name in ('active', 'focus', 'capture', 'menu', 'move', 'caret')] + [('rect', w.RECT)]
+
     class Key(ctypes.Structure):
         _fields_ = [('vk', w.WORD), ('scan', w.WORD), ('flags', w.DWORD), ('time', w.DWORD), ('extra', SIZE)]
 
@@ -264,6 +267,9 @@ if os.name == 'nt':
         (user32, 'PostThreadMessageW', w.BOOL, w.DWORD, w.UINT, w.WPARAM, w.LPARAM),
         (user32, 'GetAncestor', w.HWND, w.HWND, w.UINT),
         (user32, 'GetForegroundWindow', w.HWND),
+        (user32, 'GetGUIThreadInfo', w.BOOL, w.DWORD, P),
+        (user32, 'GetSystemMenu', w.HMENU, w.HWND, w.BOOL),
+        (user32, 'GetMenuState', w.UINT, w.HMENU, w.UINT, w.UINT),
         (user32, 'SetForegroundWindow', w.BOOL, w.HWND),
         (user32, 'AttachThreadInput', w.BOOL, w.DWORD, w.DWORD, w.BOOL),
         (user32, 'ShowWindowAsync', w.BOOL, w.HWND, ctypes.c_int),
@@ -446,6 +452,21 @@ if os.name == 'nt':
         def answer(self, hwnd=None, wait=500):
             """窓が返事をするまでのms．waitミリ秒でしなければ None．何も起こさない合図（WM_NULL）で見る．"""
             return self._ask(hwnd or self._main(), 0, wait=wait)
+
+        def doing(self, hwnd=None):
+            """窓のスレッドが，×を受け取れる様子か．相手の返事は待たない．
+
+            enabledは，操作を受けるか．closableは，×が使えるか（灰色でないか）．flagsは，2が移動か大きさの変更中，4と8と16がメニュー中．ほかは，その役の窓の種類で，なければ ''．
+            """
+            hwnd = hwnd or self._main()
+            now = Doing(ctypes.sizeof(Doing))
+            state = user32.GetMenuState(user32.GetSystemMenu(hwnd, False), 0xF060, 0)  # SC_CLOSE．項目がなければ全部のビットが1
+            ok = user32.GetGUIThreadInfo(user32.GetWindowThreadProcessId(hwnd, None), ctypes.byref(now))
+            return {
+                'enabled': bool(user32.IsWindowEnabled(hwnd)), 'closable': not state & 3, 'read': bool(ok), 'flags': now.flags,
+                **{name: self._window(one)['class'] if (one := getattr(now, name)) else '' for name in ('active', 'focus', 'capture', 'menu', 'move')},
+                'front': user32.GetForegroundWindow() == hwnd,
+            }
 
         def front(self):
             """一番前の窓．なければNone．"""

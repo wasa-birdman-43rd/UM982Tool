@@ -14,17 +14,24 @@ import os
 import shutil
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / 'tools')]
+import licenses  # noqa: E402
 import version  # noqa: E402
 from check import annotate  # noqa: E402
 
 EXE = 'UM-center.exe'
 # 擬似UM982．名前 → 起動の部分がある番地と，ESPの種類の番号（esptoolの IMAGE_CHIP_ID）
 ESP = {'fake_um982-esp32.bin': (0x1000, 0), 'fake_um982-esp32s3.bin': (0x0, 9)}
-FILES = [EXE, *ESP]
+# 自分のライセンスと，部品のライセンスの文書．リポジトリの一番上のものと同じ中身
+TEXTS = ['LICENSE', 'THIRD_PARTY_LICENSES.txt']
+# .bin に入っているLGPLの部品のソース．組み立てに使ったものから，espの仕事が作る．.bin と同じ所から受け取れるようにするため
+SOURCE = 'arduino-esp32-source.tar.gz'
+SOURCE_NEEDS = ['cores/esp32/main.cpp', 'libraries/Preferences/src/Preferences.cpp', 'variants/esp32/pins_arduino.h', 'variants/esp32s3/pins_arduino.h', 'platform.txt', 'boards.txt']
+FILES = [EXE, *ESP, *TEXTS, SOURCE]
 SUMS = 'SHA256SUMS.txt'
 NOTES = 'notes.md'  # リリースの説明．添付はしない
 FLASH = 4 * 1024 * 1024
@@ -51,6 +58,17 @@ def esp_fault(data, boot, chip):
     return ''
 
 
+def source_faults(path):
+    """arduino-esp32のソースの書庫に，文書と同じ版の，スケッチが使う所があるか．"""
+    try:
+        with tarfile.open(path, 'r:gz') as tar:
+            inside = set(tar.getnames())
+    except (tarfile.TarError, OSError, EOFError) as error:
+        return [f'書庫として読めない：{error}']
+    top = f'esp32/{licenses.core(licenses.parts())}'
+    return [f'{top}/{name} がない' for name in SOURCE_NEEDS if f'{top}/{name}' not in inside]
+
+
 def part_faults(folder, number):
     """部品の過不足と，中身の間違い．"""
     found = {path.name for path in folder.iterdir()} if folder.is_dir() else set()
@@ -61,6 +79,9 @@ def part_faults(folder, number):
     for name, (boot, chip) in ESP.items():
         if name in found and (fault := esp_fault((folder / name).read_bytes(), boot, chip)):
             faults.append(f'{name}：{fault}')
+    faults += [f'{name}：リポジトリのものと違う' for name in TEXTS if name in found and (folder / name).read_bytes() != (HERE.parent / name).read_bytes()]
+    if SOURCE in found:
+        faults += [f'{SOURCE}：{fault}' for fault in source_faults(folder / SOURCE)]
     return faults
 
 

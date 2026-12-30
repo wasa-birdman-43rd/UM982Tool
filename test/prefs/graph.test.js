@@ -14,7 +14,7 @@ const only = (key) => async (ui) => { await at('std')(ui); await ui.set('graph.b
 const edge = (key, value, was, now) => ({ value, was: was.split(' '), now: now.split(' '), before: only(key), see: scale });
 
 /* 1 Hzで60点．はじめの28点は90°と110°，あとの32点は100° */
-const swing = async (ui) => { await at('std')(ui); await run(ui, Array.from({ length: 60 }, (_, i) => [heading({ hdg: i < 28 ? 90 + 20 * (i % 2) : 100 })])); };
+const swing = async (ui) => { await at('std')(ui); await ui.draw(); await run(ui, Array.from({ length: 60 }, (_, i) => [heading({ hdg: i < 28 ? 90 + 20 * (i % 2) : 100 })])); await ui.ev(() => PREFS.touch(['graph.sigma'])); }; // σの計算は1秒に1回．値を入れる前に描いたものを，残さない
 /* 横の線の太さ[px]．色の濃さを，縦に足す．10.2°は，目盛り（9.5，10，10.5）の線と重ならない */
 const thick = async (ui) => ui.ev(() => {
   const c = document.querySelector('#p-series canvas'), d = c.getContext('2d').getImageData(c.width - 200, 0, 1, c.height).data;

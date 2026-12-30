@@ -3,7 +3,7 @@
 const A = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { suite, scene, sleep, threads, ROOT } = require('./_exe.js');
+const { suite, scene, sleep, threads, ROOT, WINDOWS } = require('./_exe.js');
 
 const main = async (exe) => (await exe.win('windows')).find((one) => one.title === 'UM-center');
 const front = (exe) => async () => (await exe.win('front') || {}).hwnd === (await main(exe)).hwnd;
@@ -57,6 +57,12 @@ suite(() => {
     await exe.arm(0.1);
     const rows = await exe.until('窓のスレッドの場所', () => threads(fs.readFileSync(exe.stacks, 'utf8')), ([row = '']) => row.startsWith('窓のスレッド　'));
     exe.note('スレッドの場所', rows);
+    await exe.until('どこまで閉じたか', () => threads(fs.readFileSync(exe.stacks, 'utf8')).at(-1), '閉じる前の知らせ False　閉じた知らせ False'); // スレッドの場所の少しあとに書く
+    if (WINDOWS) {
+      const doing = await exe.win('doing');
+      exe.note('窓が×を受け取れる様子', doing);
+      A.deepEqual([doing.enabled, doing.closable, doing.read, doing.menu, doing.move], [true, true, true, '', '']);
+    }
     await exe.connect(await exe.board({ first: exe.BASIC }));
     await exe.until('診断', exe.states, ['正常', '正常', '正常', '正常', '正常', '—']);
   });

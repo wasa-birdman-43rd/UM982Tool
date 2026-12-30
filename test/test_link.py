@@ -598,6 +598,8 @@ class RecordTest(LinkCase):
         super().setUp()
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
+        # 止めたあとも，記録のスレッドは，ファイルを作り終えるまで動いている．終わってから，フォルダを片付ける
+        self.addCleanup(lambda: self.wait(lambda: not [t for t in threading.enumerate() if t.name == 'record']))
         self.folder = Path(folder.name) / '日本語 の場所' / '記録'
 
     def record_to(self, link, write):
@@ -1300,6 +1302,20 @@ class Tell:
 
 
 class ThreadsTest(LinkCase):
+    def test_time_does_not_go_back_over_a_reconnection(self):
+        """受け取らない間に，切れて開き直していたら，行は2回に分かれる．先の回のnowが，後の回の行の時刻より進まない．"""
+        _, link = self.connect()
+        session, splitter = link._session, link_module._Splitter()
+        session._take(b'$1\r\n', splitter)
+        number, *rest = session._conn
+        session._conn = (number + 1, *rest)
+        session._take(b'$2\r\n', splitter)
+        time.sleep(0.05)
+        first, second = link.poll(), link.poll()
+        self.assertEqual((first['lines'], second['lines']), (['$1'], ['$2']))
+        clock = [*first['t'], first['now'], *second['t'], second['now']]
+        self.assertEqual(clock, sorted(clock))
+
     def test_everything_at_once(self):
         """何度も切れる相手に，全部の関数を同時に呼び続ける．行が抜けず，混ざらず，順番も変わらない．"""
         self.set('RETRY', 0.02)
@@ -1360,7 +1376,8 @@ class ThreadsTest(LinkCase):
             for worker in [*workers, server]:
                 worker.join(20)
                 self.assertFalse(worker.is_alive())
-            while not polls or polls[-1]['lines']:  # 1回に返るのは，1つの接続の行だけ
+            polls.append(link.poll())  # 上の poll() の最後の返事は，送り終わる前のものかもしれない
+            while polls[-1]['lines']:  # 1回に返るのは，1つの接続の行だけ
                 polls.append(link.poll())
             self.assertEqual(link.close(), OK)
         board.close()

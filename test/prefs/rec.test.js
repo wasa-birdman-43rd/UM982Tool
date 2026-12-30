@@ -13,6 +13,7 @@ const status = (ui) => ui.ev(() => { const n = document.querySelector('#s-rec');
 /* poll() の結果の，記録の所 */
 const poll = (ui, rec) => ui.ev((r) => APP.poller.onStatus({ now: 1000, state: 'closed', rec: r }), rec);
 const OFF = { on: false, path: '', bytes: 0 };
+let files = 0; // 記録のファイルの名前．終えた記録と同じ名前は，古い結果として捨てられる
 /* 記録を始め，画面の時計を90秒進めて，呼ばれた record と，ステータスバー，知らせを見る．まだ記録中なら，最後に止める */
 const recorded = async (ui) => {
   await ui.ev(() => {
@@ -43,7 +44,7 @@ effects(['rec'], {
   'rec.splitTime': py('rec.splitTime', 10, 'test_link.RecordPrefsTest.test_split_time'),
   'rec.limit': { value: 1, was: [[true], '記録 12.0 kB', '', ''], now: [[true, false], '自動停止 時刻', 'x', '記録　自動停止　1 分　保存　C:\\記録\\a.log'], see: recorded },
   'rec.free': { value: 500, was: [['記録 3.2 MB', ''], 'なし'], now: [['記録 3.2 MB　空き 480.0 MB', 'x'], 500], py: 'test_link.RecordPrefsTest.test_room',
-    before: (ui) => poll(ui, { on: true, path: 'a.log', bytes: 3.2e6, free: 480e6 }), see: async (ui) => [await status(ui), await told('rec.free')(ui)] },
+    before: (ui) => poll(ui, { on: true, path: `${++files}.log`, bytes: 3.2e6, free: 480e6 }), see: async (ui) => { const seen = [await status(ui), await told('rec.free')(ui)]; await poll(ui, OFF); return seen; } }, // 記録中のままだと，版を3秒ごとに聞き直し，次の番号に混ざる
   'rec.awake': py('rec.awake', 'link', 'test_link.RecordPrefsTest.test_awake'),
   'csv.cols': { value: ['hdg', 'utc', 'len'], was: HEAD, now: '方位 [°],UTC,基線長 [m]', see: async (ui) => (await csv(ui))[0] },
   'csv.sep': { value: 'semi', was: [HEAD, [',']], now: [HEAD.replaceAll(',', ';'), [';']], see: csv },

@@ -129,6 +129,18 @@ suite(() => {
     A.equal(await page.evaluate(() => { APP.act('layout', 'conf'); APP.act('layoutReset'); const n = document.querySelector('.pane-config'); n.style.paddingBottom = '900px'; const w = n.offsetWidth - n.clientWidth; n.style.paddingBottom = ''; return w; }), 14); // 縦のスクロールバーの幅．要る幅の計算に入れた値
   });
 
+  scene('版の情報のライセンス：中に入っている文書の全部を，終わりまで送れる', async (exe) => {
+    const { page } = exe, read = (name) => fs.readFileSync(path.join(ROOT, name), 'utf8').replace(/\r\n/g, '\n');
+    await page.evaluate(() => { APP.act('about'); });
+    await page.locator('#ask button', { hasText: 'ライセンス' }).click();
+    const text = page.locator('#ask .long');
+    A.equal(await text.textContent(), `${read('LICENSE')}\n${'='.repeat(78)}\n\n${read('THIRD_PARTY_LICENSES.txt')}`.trimEnd());
+    await page.keyboard.press('End');
+    await exe.until('終わりまで送る', () => text.evaluate((n) => n.scrollTop > 0 && n.scrollTop + n.clientHeight > n.scrollHeight - 2), true);
+    await page.keyboard.press('Escape');
+    A.equal(await page.locator('#ask').count(), 0);
+  });
+
   scene('ヘルプの全部の文，設定の選べる値，ステータスバー，段，使い方', async (exe) => {
     const { page, session } = exe, bad = [], items = Object.keys(HELP).filter((id) => !HELP[id].text).length;
     await puppet(exe);

@@ -304,7 +304,8 @@ let named = false; // 今の接続で，版の行が届いた
 let port = null, ports = []; // ツールバーで選んでいるポート．{demo:true} はデモ
 let asked = 0, askedAt = 0; // VERSIONA を送り直した回数と時刻
 let opens = null; // poll() で最後に見た，開いた回数
-let polls = 0; // poll() の結果が来た回数
+let polls = 0; // 最後に来た poll() の結果が，何回目に聞いたものか．返事が遅い間に，前の結果がまた来ても増えない
+const nowAsked = () => APP.poller.asked ?? polls + 1; // 今までに聞いた回数．これより後の結果は，今より後に聞いたもの
 let logged = '', bare = null; // 版を聞いた記録のファイルと，まだ版の行が入っていないときの，聞いた時刻
 const live = () => APP.src && APP.link.state === 'open';
 const canSend = APP.canSend = () => !!live() && APP.link.kind !== 'log';
@@ -434,8 +435,8 @@ function sign(path) { if (path === logged) return; logged = path; bare = APP.tc;
 let halting = false; // 「止める」をPythonに渡して，返事を待っている間
 let finished = []; // 最後に終わった記録のファイル
 let keeping = '', recNote = ''; // 終わったが，まだ「保存」と出していない記録のファイル．最後に見た，閉じた接続の記録の知らせ
-let begun = null; // 始めたあと，まだ poll() で記録中と聞いていない記録．{path, at: 始めたときの polls}．返事より先に聞いていれば null
-function startRec(path) { most = PREFS.get('rec.limit'); stopAt = most ? performance.now() + most * 60000 : null; APP.recEnd = null; finished = []; begun = path && !APP.rec.on ? { path, at: polls } : null; }
+let begun = null; // 始めたあと，まだ poll() で記録中と聞いていない記録．{path, at: 始めたときの nowAsked()}．返事より先に聞いていれば null
+function startRec(path) { most = PREFS.get('rec.limit'); stopAt = most ? performance.now() + most * 60000 : null; APP.recEnd = null; finished = []; begun = path && !APP.rec.on ? { path, at: nowAsked() } : null; }
 function endRec(byHand, ...files) { finished.push(...files); stopAt = null; APP.recEnd ||= { time: new Date().toTimeString().slice(0, 8), byHand: byHand && !timeUp, ...(byHand && timeUp && { auto: true }) }; }
 let stopAt = null, most = 0, timeUp = false; // 自動で止める時刻，始めたときの環境設定の長さ[分]，自動で止めている間
 const receiving = () => APP.rx.last !== null && APP.t - APP.rx.last < UM.STALE;
@@ -460,10 +461,10 @@ const CORR = '補正データ　'; // 補正データの知らせの始まり
 /* poller から毎回来る poll() の結果 */
 function onStatus(p) {
   APP.tc = p.now;
-  polls++;
+  polls = p.asked ?? polls + 1;
   if (p.rec) {
     const rec = p.rec.on && finished.includes(p.rec.path) ? NOREC : p.rec; // 止める前に聞いた結果が，止めたあとに届くことがある
-    const was = APP.rec.on ? APP.rec.path : begun && polls > begun.at + 1 ? begun.path : ''; // 始めたあとの1つ目は，始める前に聞いた結果のことがある
+    const was = APP.rec.on ? APP.rec.path : begun && polls > begun.at ? begun.path : ''; // 始める前に聞いた結果では，まだ決めない
     if (was && !rec.on) {
       endRec(halting, was);
       begun = null;
@@ -670,10 +671,10 @@ const closed = () => !APP.src && APP.link.state !== 'opening';
 const ACTS = {
   logOpen: { label: 'ログを開く', run: async () => { const f = await APP.openFile('log'); if (f.ok && (await mayCut('ログを開く'))) await connect(() => Object.assign(SRC.log(f.text, f.name), { speed: PREFS.get('link.play') })); } },
   record: { label: () => (APP.rec.on ? '記録停止' : '記録開始'), can: () => !stopping && (serialOpen() || (!!APP.api && APP.rec.on)), run: async () => {
-    const on = !APP.rec.on, seen = polls;
+    const on = !APP.rec.on, seen = nowAsked();
     if (!on) {
       stopping = true;
-      await until(() => polls > seen + 1, 200); // 押してから聞いた結果まで待つ．たった今，次のファイルに分かれたかもしれない
+      await until(() => polls > seen, 200); // 押してから聞いた結果まで待つ．たった今，次のファイルに分かれたかもしれない
       if (canSend() && bare !== null && receiving() && performance.now() - askedAt >= 500) hello(); // frame() が聞き直すのは3秒おき．順番を待つと，次の1秒に間に合わない
       await until(() => bare === null || !receiving(), 1000); // 版の行が入る前に終えない
     }
@@ -746,7 +747,7 @@ const ACTS = {
   home: { label: '配布ページ', run: () => browse('home') },
   bug: { label: '不具合の報告', run: () => browse('report') },
   copyInfo: { label: '報告用の情報をコピー', run: async () => APP.say((await copyText(await report())) ? '報告用の情報　コピー済み' : 'コピーできません') },
-  about: { label: '版の情報', run: async () => { const r = APP.api ? await call('info') : {}; await dialog('版の情報', `UM-center　${r.version || '—'}\n作者　WASA 43代 鳥人間電装班\n© 2026 WASA 43代 鳥人間電装班\nWASA電装班の自作ソフト．u-blox，Unicoreとは関係ありません`, ['閉じる']); } },
+  about: { label: '版の情報', run: async () => { const r = APP.api ? await call('info') : {}; if (await dialog('版の情報', `UM-center　${r.version || '—'}\n作者　WASA 43代 鳥人間電装班\n© 2026 WASA 43代 鳥人間電装班\nライセンス　MIT\nWASA電装班の自作ソフト．u-blox，Unicoreとは関係ありません`, ['閉じる', 'ライセンス']) === 1) await showLicenses(); } },
   console: { can: () => has('console'), run: () => { show('console'); requestAnimationFrame(() => { const i = document.querySelector('#cmd input'); if (i) i.focus(); }); } },
 };
 const label = (a) => (typeof a.label === 'function' ? a.label() : a.label);
@@ -1252,25 +1253,35 @@ function drawStatus() {
 
 /* ---- 確認 ---- */
 let asking = null, askQueue = Promise.resolve();
-/* buttonsの1つ目が既定で，Escと同じ．押した番号を返す */
-function dialog(title, text, buttons) {
+/* buttonsの1つ目が既定で，Escと同じ．押した番号を返す．longは，等幅の長い文．矢印，Page Up／Down，Home，End，Spaceで送る */
+function dialog(title, text, buttons, long) {
   const job = askQueue.then(() => new Promise((done) => {
     closePop();
     unhint();
     const from = document.activeElement, end = (i) => { asking = null; node.remove(); if (from && from.isConnected) from.focus(); done(i); };
     const bs = buttons.map((b, i) => el('button', { class: 'btn', onclick: () => end(i) }, b));
-    const node = el('div', { id: 'ask' }, el('div', { role: 'dialog', 'aria-modal': 'true', 'aria-label': title }, el('h2', null, title), el('p', null, text), el('footer', null, [...bs].reverse())));
+    const node = el('div', { id: 'ask' }, el('div', { role: 'dialog', 'aria-modal': 'true', 'aria-label': title }, el('h2', null, title), long ? el('p', { class: 'long', tabindex: 0 }, text) : el('p', null, text), el('footer', null, [...bs].reverse())));
     document.body.append(node);
-    asking = { bs, end };
-    bs[0].focus();
+    asking = { bs, end, long: long && node.querySelector('p') };
+    (asking.long || bs[0]).focus();
   }));
   askQueue = job;
   return job;
 }
+/* 自分のLICENSEと，部品のライセンス．大きいので，選ばれたときに1回だけ読む */
+async function showLicenses() {
+  if (!root.LICENSES) await new Promise((done) => document.head.append(el('script', { src: 'licenses.js', onload: done, onerror: done })));
+  await dialog('ライセンス', root.LICENSES || 'licenses.jsを読めません', ['閉じる'], true);
+}
 APP.ask = async (text, yes) => (await dialog('確認', text, ['やめる', yes])) === 1;
 function askKey(e) {
-  const { bs, end } = asking, i = bs.indexOf(document.activeElement);
+  const { bs, end, long } = asking, i = bs.indexOf(document.activeElement);
   if (e.key === 'Escape') { end(0); return true; }
+  if (long) { // 送るのと写すのは，ブラウザの働きにまかせる
+    if (/^(Arrow(Up|Down)|Page(Up|Down)|Home|End)$/.test(e.key) || (e.key === ' ' && i < 0)) { long.focus(); return false; }
+    if (e.key === 'Tab') { (i < 0 ? bs[0] : long).focus(); return true; }
+    if (e.ctrlKey && e.code === 'KeyC') return false;
+  }
   if (['Tab', 'ArrowLeft', 'ArrowRight'].includes(e.key)) { bs[(i + 1) % bs.length].focus(); return true; }
   if ((e.key === 'Enter' || e.key === ' ') && i >= 0) { if (e.repeat) return true; return false; } // ボタンの働きにまかせる．押し続けは無視
   return true;

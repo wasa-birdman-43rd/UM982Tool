@@ -6,7 +6,7 @@
 exeは，リポジトリの外の，日本語と空白の入ったフォルダへ写したものでも試す．
 利用者名やデスクトップの名前が日本語のPCで，展開先を読めなくなることがあるため．
 版の番号が，動いたツールと，exeのプロパティの「詳細」の両方で，app/__init__.py と同じこと，
-「詳細」の会社名と著作権，入っているアイコンも見る．
+「詳細」の会社名と著作権，入っているアイコンとライセンスの文書も見る．
 """
 
 import base64
@@ -24,8 +24,10 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / 'tools'), str(ROOT / 'packaging')]
 import version  # noqa: E402
 from check import annotate, digest, kill_tree  # noqa: E402
+from licenses import windows_own  # noqa: E402
 
 ICON = ROOT / 'packaging' / 'UM-center.ico'
+LICENSES = ('LICENSE', 'THIRD_PARTY_LICENSES.txt', 'web/licenses.js')
 LIMIT = 120  # 秒．--selftest 自身は60秒で終わる
 
 
@@ -92,6 +94,26 @@ def icon_faults(exe, icon=ICON):
     return [f'{head[0] or 256} pxの絵が違う' for (head, one), (_, other) in zip(have, want) if one != other]
 
 
+def contents(exe):
+    from PyInstaller.archive.readers import CArchiveReader
+
+    return CArchiveReader(str(exe))
+
+
+def dlls(exe):
+    """exeに入っているDLLの名前"""
+    return sorted(Path(name.replace('\\', '/')).name for name in contents(exe).toc if name.lower().endswith('.dll'))
+
+
+def license_faults(exe):
+    """exeに入っているライセンスの文書と，元のファイルの違い．文書に載せていない，Windowsの部品．なければ空．"""
+    archive = contents(exe)
+    inside = {name.replace('\\', '/'): name for name in archive.toc}
+    faults = [f'{name}：入っていない' for name in LICENSES if name not in inside]
+    faults += [f'{name}：Windowsに付いているのに，入っている' for name in dlls(exe) if windows_own(name)]
+    return faults + [f'{name}：元のファイルと違う' for name in LICENSES if name in inside and archive.extract(inside[name]) != (ROOT / name).read_bytes()]
+
+
 def summary(seconds, result):
     page = result['page']
     trip = result['roundtrip']
@@ -131,6 +153,12 @@ def main(target):
                 print('exeのアイコンが違う', *lack, sep='\n')
                 return 1
             lines.append(f'アイコン：{ICON.name} と同じ絵が入っている')
+            if lack := license_faults(exe):
+                annotate('error', 'exeのライセンスの文書が違う', '\n'.join(lack))
+                print('exeのライセンスの文書が違う', *lack, sep='\n')
+                return 1
+            lines.append(f'ライセンス：{"，".join(LICENSES)} が，元と同じ中身で入っている')
+            lines.append(f'入っているDLL：{"，".join(dlls(exe))}')
             japanese = folder / '鳥人間 電装班'
             (japanese / 'temp').mkdir(parents=True)
             moved = shutil.copy(exe, japanese / exe.name)

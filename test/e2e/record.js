@@ -81,7 +81,8 @@ suite(() => {
     await ui.press('F3');
     await ui.until('記録の終わり', async () => (await ui.status()).say, (s) => s.startsWith('保存　'));
     const files = fs.readdirSync(ui.logs).sort().map((f) => path.join(ui.logs, f)), said = await board.said();
-    A.ok(said.includes(files.map((f) => fs.readFileSync(f, 'latin1')).join('')), '分けたファイルをつなげたものが，基板の出した文字列と違う');
+    const texts = files.map((f) => fs.readFileSync(f, 'latin1')), where = () => texts.map((s, i) => `${path.basename(files[i])}　${s.length}文字　始め ${said.indexOf(s.slice(0, 200))}　終わり ${said.indexOf(s.slice(-200))}　全部 ${said.includes(s)}`);
+    A.ok(said.includes(texts.join('')), `分けたファイルをつなげたものが，基板の出した文字列と違う\n${where().join('\n')}`);
     for (const place of files) await marked(ui, place);
   });
   scene('基板が黙っているうちに始めた記録にも，版の行が入る', async (ui) => {

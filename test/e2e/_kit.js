@@ -154,7 +154,15 @@ class Ui {
     await page.goto(`${PAGE}#app`);
     await this.booted();
   }
-  booted(options) { return this.page.waitForFunction(() => window.APP && APP.poller && document.getElementById('s-port').textContent, undefined, options); } // 1回描くまで
+  /* 設定を読み終え，そのあとに1回描くまで．混んでいると，読む前にも描かれているので，1度空にして，また書かれるのを待つ */
+  booted(options) {
+    return this.page.waitForFunction(() => {
+      if (!window.APP || !APP.poller) return false;
+      const node = document.getElementById('s-port');
+      if (!window.emptied) { window.emptied = true; node.textContent = ''; }
+      return node.textContent;
+    }, undefined, options);
+  }
   async close() {
     if (this.context) await this.context.close().catch(() => {});
     await this.dismiss();

@@ -21,7 +21,7 @@ USB-シリアル変換ICが載った，ESP32かESP32-S3の基板（DevKitなど�
 
 ## できあがったファイルを書き込む
 
-[リリースのページ](https://github.com/wasa-birdman-43rd/UM982Tool/releases)の「Assets」から，基板に合うファイルを1つ受け取ります．まだリリースがないときは，[`check`の実行](https://github.com/wasa-birdman-43rd/UM982Tool/actions/workflows/check.yml)のうち，緑のチェックが付いた一番上を開き，下の「Artifacts」の`fake-um982`を受け取ります．zipの中に，2つとも入っています．
+[リリースのページ](https://github.com/wasa-birdman-43rd/UM982Tool/releases)の「Assets」から，基板に合うファイルを1つ受け取ります．まだリリースがないときや，「Assets」にこのファイルがないときは，[`check`の実行](https://github.com/wasa-birdman-43rd/UM982Tool/actions/workflows/check.yml)のうち，緑のチェックが付いた一番上を開き，下の「Artifacts」の`fake-um982`を受け取ります．zipの中に，2つとも入っています．一緒に入っている`LICENSE`と`THIRD_PARTY_LICENSES.txt`はライセンスの文書，`arduino-esp32-source.tar.gz`は部品のソースです．使うだけなら，どれも要りません．**部品の条文がまだ全部そろっていないので，班の中で使うだけにし，外の人には渡しません．**
 
 | ファイル | 基板 |
 |---|---|
@@ -45,6 +45,8 @@ Pythonのあるパソコンでは，命令でも書き込めます．`COM3`は�
 python -m pip install esptool
 python -m esptool --port COM3 write-flash 0x0 fake_um982-esp32.bin
 ```
+
+ファイルをほかの人に渡すときは，`LICENSE`，`THIRD_PARTY_LICENSES.txt`，`arduino-esp32-source.tar.gz`も一緒に渡します．LGPL-2.1の部品（arduino-esp32）が入っているためです．最後の1つが，その部品のソースです．組み直し方は，`THIRD_PARTY_LICENSES.txt`の「ESP用のファイル」の所にあります．リポジトリを見られない人には，`fake_um982`フォルダの`fake_um982.ino`と`fake_um982.h`も渡します．
 
 ## Arduino IDEで書き込む
 
