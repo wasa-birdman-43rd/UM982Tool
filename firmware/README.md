@@ -21,7 +21,7 @@ USB-シリアル変換ICが載った，ESP32かESP32-S3の基板（DevKitなど�
 
 ## できあがったファイルを書き込む
 
-[リリースのページ](https://github.com/wasa-birdman-43rd/UM982Tool/releases)の「Assets」から，基板に合うファイルを1つ受け取ります．まだリリースがないときや，「Assets」にこのファイルがないときは，[`check`の実行](https://github.com/wasa-birdman-43rd/UM982Tool/actions/workflows/check.yml)のうち，緑のチェックが付いた一番上を開き，下の「Artifacts」の`fake-um982`を受け取ります．zipの中に，2つとも入っています．一緒に入っている`LICENSE`と`THIRD_PARTY_LICENSES.txt`はライセンスの文書，`arduino-esp32-source.tar.gz`は部品のソースです．使うだけなら，どれも要りません．
+[リリースのページ](https://github.com/wasa-birdman-43rd/UM982Tool/releases)の「Assets」から，基板に合うファイルを1つ受け取ります．まだリリースがないときや，「Assets」にこのファイルがないときは，[`check`の実行](https://github.com/wasa-birdman-43rd/UM982Tool/actions/workflows/check.yml)のうち，緑のチェックが付いた一番上を開き，下の「Artifacts」の`fake-um982`を受け取ります．zipの中に，2つとも入っています．一緒に入っている`LICENSE`と`THIRD_PARTY_LICENSES.txt`はライセンスの文書，`arduino-esp32-source.tar.gz`は部品のソースです．使うだけなら，どれも要りません．**部品の条文がまだ全部そろっていないので，班の中で使うだけにし，外の人には渡しません．**
 
 | ファイル | 基板 |
 |---|---|
