@@ -173,50 +173,20 @@ jobs:
         run: |
           python3 packaging/annotated.py 'ESP32の一覧' -- arduino-cli core update-index
           python3 packaging/annotated.py 'ESP32の部品' -- arduino-cli core install "esp32:esp32@$CORE"
-      # build/bin/ に，0番地から書ける1つのファイル（merged）を，名前-ボード.bin で残す
+      # 通るかだけを見る．できたファイルは配らず，成果物にも残さない．中のESP-IDFなどの条文が，そろっていないため（docs/DECISIONS.md）
       - name: コンパイル
         run: |
           shopt -s nullglob
           sketches=(firmware/*/*.ino)
           if [ ${#sketches[@]} -eq 0 ]; then echo '::error title=ESP32::firmware/ に .ino がない'; exit 1; fi
           for sketch in "${sketches[@]}"; do
-            name=$(basename "$sketch" .ino)
             for board in esp32 esp32s3; do
-              python3 packaging/annotated.py "$sketch $board" -- arduino-cli compile --fqbn "esp32:esp32:$board" --warnings default --output-dir "build/esp/$board" "$(dirname "$sketch")"
-              python3 packaging/annotated.py "$name-$board.bin" -- install -D -m 644 "build/esp/$board/$name.ino.merged.bin" "build/bin/$name-$board.bin"
+              python3 packaging/annotated.py "$sketch $board" -- arduino-cli compile --fqbn "esp32:esp32:$board" --warnings default "$(dirname "$sketch")"
             done
           done
-      # どの部品が結び付いたかの記録．条文を足すときに使う（docs/OPEN.md の「ライセンス」）
-      # 起動の部分（bootloader）は，組み立て済みのものが merged.bin に入るだけで，.map に出ない．別に見る
-      - name: 結び付いた部品
-        continue-on-error: true
-        run: python3 tools/licenses.py --map build/esp/*/*.map
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: artifacts-esp
-          path: build/esp/*/*.map
-          if-no-files-found: ignore
-          retention-days: 14
-          overwrite: true
-      # .bin と同じ所から，LGPLの部品のソースも受け取れるようにする．入れるのは，スケッチが使う所だけ
-      - name: arduino-esp32のソース
-        run: >
-          python3 packaging/annotated.py 'arduino-esp32のソース' --
-          tar -czf build/bin/arduino-esp32-source.tar.gz -C "$HOME/.arduino15/packages/esp32/hardware"
-          "esp32/$CORE/cores" "esp32/$CORE/libraries/Preferences" "esp32/$CORE/variants/esp32" "esp32/$CORE/variants/esp32s3"
-          "esp32/$CORE/tools/partitions" "esp32/$CORE/boards.txt" "esp32/$CORE/platform.txt"
-      # .bin だけを受け取った人にも，LGPLの部品の条文と，組み直し方が届くように，一緒に入れる．exeには，中に入っている
-      - name: ライセンスの文書
-        run: cp LICENSE THIRD_PARTY_LICENSES.txt build/bin/
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: fake-um982
-          path: build/bin/
-          if-no-files-found: error
-          retention-days: 14
-          overwrite: true
 
-  # 配るものを1つにまとめ，SHA-256とリリースの説明を付ける．番号のないとき（PR）も，同じ所まで動かす
+  # 配るものを1つにまとめ，SHA-256とリリースの説明を付ける．番号のないとき（PR）も，同じ所まで動かす．
+  # espを待つのは，擬似UM982のコンパイルが通らない版を出さないため
   package:
     needs: [windows, esp]
     runs-on: ubuntu-24.04
@@ -231,10 +201,9 @@ jobs:
         with:
           name: UM-center-exe
           path: build/parts
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: fake-um982
-          path: build/parts
+      # ライセンスの文書は，exeの中にも入っているが，開かなくても読めるように添える
+      - name: ライセンスの文書
+        run: cp LICENSE THIRD_PARTY_LICENSES.txt build/parts/
       - id: pack
         name: まとめる
         run: python3 packaging/annotated.py pack -- python3 packaging/release.py pack build/parts build/release

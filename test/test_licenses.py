@@ -34,7 +34,7 @@ def original_faults(path=None):
     ・部品の中に写された部品（setuptools/_vendor/）の条文は，その部品の1件と比べる．文書にないものは見ない（exeに入ったら，組み立てが止まる）
     ・本文の「---- 場所」の下は，その場所のファイルにある文と同じ
     """
-    entries = {licenses.plain(e['名前'].split('（')[0]) + e.get('入っている所', '').partition(' ')[0]: e for e in licenses.parts() if e['id'].startswith('exe-')}
+    entries = {licenses.plain(e['名前'].split('（')[0]) + e.get('入っている所', '').partition(' ')[0]: e for e in licenses.parts()}
     faults, seen = [], set()
     for name in licenses.requirements():
         found = next(iter(importlib.metadata.distributions(name=name, **({} if path is None else {'path': path}))), None)
@@ -77,23 +77,14 @@ class RepositoryTest(unittest.TestCase):
         self.assertEqual(own[own.index('Permission') :].strip(), theirs[theirs.index('Permission') :].strip())
 
     def test_document(self):
-        """部品の全部が，はじめの一覧と本文の両方にあり，ESP用のものは別の節にある．LGPLの条文，ソースの場所，組み直し方がある"""
-        text, entries = licenses.make()[licenses.TEXT], licenses.parts()
-        exe, esp = text.split(f'\n{licenses.LINE}\nESP用のファイルに入っている部品\n{licenses.LINE}\n')
-        self.assertEqual({e['id'].split('-')[0] for e in entries}, {'exe', 'esp'})
-        for entry in entries:
-            part = exe if entry['id'].startswith('exe-') else esp
-            self.assertIn(f'- {entry["名前"]}　', part)
-            self.assertIn(f'\n名前：{entry["名前"]}\n版：{entry["版"]}\n', part)
-            self.assertIn(entry['本文'], part)
-        for need in (
-            'GNU LESSER GENERAL PUBLIC LICENSE',
-            'https://github.com/espressif/arduino-esp32/tree/3.3.13',
-            'https://github.com/wasa-birdman-43rd/UM982Tool の firmware/fake_um982/',
-            'arduino-cli compile --fqbn esp32:esp32:esp32 ',
-            'arduino-cli compile --fqbn esp32:esp32:esp32s3 ',
-        ):
-            self.assertIn(need, esp)
+        """部品の全部が，はじめの一覧と本文の両方にある．載せるのは，exeに入るものだけ"""
+        text = licenses.make()[licenses.TEXT]
+        for entry in licenses.parts():
+            self.assertTrue(entry['id'].startswith('exe-'))
+            self.assertIn(f'- {entry["名前"]}　', text)
+            self.assertIn(f'\n名前：{entry["名前"]}\n版：{entry["版"]}\n', text)
+            self.assertIn(entry['本文'], text)
+        self.assertNotIn('arduino-esp32', text)
 
     def test_originals(self):
         """手元に入っている部品に付いてきた条文が，文書の原文と同じ．版を変えたとき，番号だけを直しても落ちる"""
@@ -112,35 +103,6 @@ class RepositoryTest(unittest.TestCase):
         }.items():
             for need in needs:
                 self.assertIn(words(need), words(body[name]), name)
-
-    def test_firmware_is_not_complete(self):
-        """.bin に入る部品の内訳を確かめるまで，全部だと読める書き方をしない．文書，README，リリースの説明のどれにも書く"""
-        esp = licenses.make()[licenses.TEXT].split('\nESP用のファイルに入っている部品\n')[1]
-        self.assertIn('この一覧は，全部ではない．', esp.split('\n- ')[0])
-        self.assertIn('FreeRTOS', esp.split('\n- ')[0])
-        for name in ('README.md', 'packaging/release.md'):
-            self.assertRegex((ROOT / name).read_text(encoding='utf-8').split('\n## ライセンス\n')[1].split('\n## ')[0], 'ESP用のファイル.*全部では(ない|ありません)', name)
-
-    def test_release_waits_for_the_firmware_parts(self):
-        """条文がそろうまで，リリースの手順に，先に足すことと，.bin を外して公開することを書く．起動の部分は .map に出ないことも"""
-
-        def read(name):
-            return (ROOT / name).read_text(encoding='utf-8')
-
-        handoff = read('docs/HANDOFF.md')
-        todo = next(line for line in handoff.split('\n') if line.startswith('| 次にすること |'))
-        self.assertIn('(#60-esp用の部品の条文)', todo)
-        first, rest = handoff.split('\n## 6. リリースを出す\n')[1].split('\n### 6.1 ')
-        self.assertIn('\n### 6.0 ESP用の部品の条文\n', first)
-        for need in ('artifacts-esp', '`.map`', 'bootloader', '`fake_um982-esp32.bin`', '`fake_um982-esp32s3.bin`', '外して公開'):
-            self.assertIn(need, first)
-        publish = rest.split('\n### 6.2 ')[1].split('\n### 6.3 ')[0]
-        self.assertLess(publish.index('(#60-esp用の部品の条文)'), publish.index('「Publish release」'))
-        # 公開する人が，説明を直すときに必ず見る1行
-        self.assertRegex(read('packaging/release.md').split('\n')[0], '^<!-- .*条文がそろうまでは.*`fake_um982-.*外.* -->$')
-        row = next(line for line in read('docs/OPEN.md').split('\n') if line.startswith('| ESP用のファイルに入る部品の内訳'))
-        for text in (row, read('.github/workflows/check.yml').split('- name: 結び付いた部品')[0].split('\n      - ')[-1]):
-            self.assertRegex(text, r'bootloader.*`?\.map`? ?に(は)?出ない')
 
     def test_goes_into_the_exe(self):
         """exeに入れるものと，--selftest が見るもの．本物のexeの中身は packaging/run_selftest.py が見る"""
@@ -277,52 +239,6 @@ class OriginalsTest(unittest.TestCase):
         self.assertEqual(self.faults()[0], [f'{newer}：exe-setuptools-tomli の版は {self.version}'])
 
 
-class LinkedTest(unittest.TestCase):
-    """.map から，ESP用のファイルに結び付いた部品を読む"""
-
-    # GNU ldの.mapの形．上の表にあるものだけが，結び付いたもの
-    MAP = """Archive member included to satisfy reference by file (symbol)
-
-/x/tools/esp32/lib/libfreertos.a(tasks.c.obj)
-                              /x/tools/esp32/lib/libesp_system.a(startup.c.obj) (vTaskStartScheduler)
-/x/esp-elf/lib/no-rtti/libc.a(libc_a-memcpy.o)
-                              /x/core/core.a(main.cpp.o) (memcpy)
-
-Discarded input sections
-
- .text          0x00000000        0x0 /x/tools/esp32/lib/libunused.a(a.c.obj)
-
-Memory Configuration
-
-LOAD /x/tools/esp32/lib/libbt.a
-"""
-
-    def test_same_name_in_two_folders(self):
-        """2種類の基板の .map は，名前が同じ．どちらも出す．"""
-        with tempfile.TemporaryDirectory() as folder:
-            paths = [Path(folder) / board / 'a.ino.map' for board in ('esp32', 'esp32s3')]
-            for path, text in zip(paths, (self.MAP, self.MAP.replace('libfreertos', 'libother'))):
-                path.parent.mkdir()
-                path.write_text(text, encoding='utf-8')
-            with mock.patch.object(licenses, 'annotate') as told, contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(licenses.show_linked(paths), 0)
-        rows = told.call_args[0][2].split('\n')
-        self.assertEqual([row.split('：')[0] for row in rows], ['esp32/a.ino.map', 'esp32s3/a.ino.map'])
-        self.assertTrue('libfreertos.a' in rows[0] and 'libother.a' in rows[1])
-
-    def test_linked(self):
-        self.assertEqual(licenses.linked(self.MAP), ['core.a', 'libc.a', 'libesp_system.a', 'libfreertos.a'])
-        self.assertEqual(licenses.linked('Memory Configuration\n'), [])
-
-    def test_command(self):
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / 'a.ino.map'
-            for text, code in ((self.MAP, 0), ('', 1)):
-                path.write_text(text)
-                done = subprocess.run([sys.executable, str(ROOT / 'tools/licenses.py'), '--map', str(path)], capture_output=True, text=True, encoding='utf-8', timeout=60)
-                self.assertEqual((done.returncode, 'libfreertos.a' in done.stdout), (code, not code), done.stdout + done.stderr)
-
-
 class CopyTest(unittest.TestCase):
     """写しを変えて，落ちることを見る"""
 
@@ -366,9 +282,9 @@ class CopyTest(unittest.TestCase):
         self.assertEqual(self.check('--check')[0], 1)
 
     def test_versions(self):
-        """部品の版だけを変えた，部品を足した，減らした，中の部品を見直していない，ESPのコアとPythonの版を変えた"""
+        """部品の版だけを変えた，部品を足した，減らした，中の部品を見直していない，Pythonの版を変えた"""
         base = {path: path.read_bytes() for path in self.root.rglob('*') if path.is_file()}
-        need, windows, flow = 'packaging/requirements.txt', 'packaging/requirements-windows.txt', '.github/workflows/check.yml'
+        need, windows = 'packaging/requirements.txt', 'packaging/requirements-windows.txt'
         for name, old, new, reasons in (
             (need, 'bottle==0.13.5', 'bottle==0.13.6', ['bottle：requirements は 0.13.6，packaging/licenses/ は 0.13.5']),
             (need, 'bottle==0.13.5', 'bottle==0.13.5\nsix==1.17.0', ['six：packaging/licenses/ にない．exeに入らない部品なら，tools/licenses.py の BUILD_ONLY に足す']),
@@ -376,25 +292,31 @@ class CopyTest(unittest.TestCase):
             (windows, 'pyinstaller==6.22.3', 'pyinstaller==7.0', ['pyinstaller：requirements は 7.0，packaging/licenses/ は 6.22.3']),
             (windows, 'altgraph==0.17.5\n', '', ['altgraph：BUILD_ONLY にあるが，requirements にない']),
             ('packaging/licenses/exe-cffi.txt', '版：2.1.1', '版：2.2.0', ['cffi：requirements は 2.1.1，packaging/licenses/ は 2.2.0', 'exe-cffi-libffi：「入っている所」の cffi 2.1.1 がない．版を変えたら，中の部品も見直す']),
-            (flow, 'CORE: 3.3.13', 'CORE: 3.4.0', ['arduino-esp32：check.yml は 3.4.0，packaging/licenses/ は 3.3.13']),
         ):  # fmt: skip
             with self.subTest(new=new):
                 self.swap(name, old, new)
                 self.assertEqual(licenses.version_faults(self.root), reasons)
                 self.assertEqual(self.check('--check')[0], 1)
                 (self.root / name).write_bytes(base[self.root / name])
-        path = self.root / flow
+        path = self.root / '.github/workflows/check.yml'
         path.write_bytes(path.read_bytes().replace(b"python-version: '3.12'", b"python-version: '3.13'"))
         self.assertEqual(licenses.version_faults(self.root), ['Python：check.yml は 3.13，packaging/licenses/ は 3.12.10'])
 
     def test_broken_part(self):
         """形の違うファイルを，黙って落とさない"""
         path = self.root / 'packaging/licenses/exe-new.txt'
+        good = '名前：x\n版：1\nライセンス：MIT\n著作権：a\n写した元：b\n\n本文\n'
         for text in ('名前：x\n版：1\nライセンス：MIT\n著作権：a\n\n本文\n', '名前：x\n版：1\nライセンス：MIT\n著作権：a\n写した元：b\n\n', '名前：x\n版：1\nライセンス：MIT\n著作権：a\n写した元：b\n色：青\n\n本文\n'):
             path.write_bytes(text.encode())
             with self.assertRaises(SystemExit) as stopped:
                 licenses.parts(self.root)
             self.assertIn('packaging/licenses/exe-new.txt の形が違う', str(stopped.exception))
+        path.write_bytes(good.encode())
+        licenses.parts(self.root)
+        path.rename(path.with_name('esp-new.txt'))  # exeに入らない部品は，載せない
+        with self.assertRaises(SystemExit) as stopped:
+            licenses.parts(self.root)
+        self.assertIn('packaging/licenses/esp-new.txt の形が違う', str(stopped.exception))
 
 
 if __name__ == '__main__':
