@@ -754,6 +754,8 @@ class _Session:
                 _, t, line = self._queue.popleft()
                 lines.append(line)
                 times.append(t)
+            if self._queue:  # 開き直したあとの行は，次の回に返す．その時刻を追い越さない
+                now = min(now, self._queue[0][1])
             state, error = self._state, self._reason()
             if conn is not self._conn:  # 開き直す前の行が残っていた
                 state, error = 'lost', self._lost(conn[1]) + ('．再接続待ち' if self._link.retries() else '')

@@ -210,7 +210,7 @@ function log(text, name, { now = () => performance.now() } = {}) {
 /* api.poll() を呼ぶただ1つの場所．行は，今の SRC.serial へ渡す（sink，opens，api は，そのための内側の約束） */
 function poller(api, { now = () => performance.now() } = {}) {
   let timer = null, waiting = false, turn = 0, told = -Infinity; // toldは，自分で進めて渡した時計
-  let last = { state: 'closed', opens: 0, port: null, baud: null, dropped: 0, error: '', now: now() }, seen = last.now; // 最後に読めた結果と，そのときの自分の時計
+  let last = { asked: 0, state: 'closed', opens: 0, port: null, baud: null, dropped: 0, error: '', now: now() }, seen = last.now; // 最後に読めた結果と，そのときの自分の時計
   /* 最後の結果のまま，時計と，補正データの古さだけを進めたもの */
   function still() {
     const passed = now() - seen, { corr } = last, older = (s) => (s == null ? s : s + passed / 1000);
@@ -226,6 +226,7 @@ function poller(api, { now = () => performance.now() } = {}) {
   const io = {
     api, sink: null,
     get opens() { return last.opens; },
+    asked: 0, // 聞いた回数．結果の asked は，それが何回目に聞いたものか．前の結果で時計だけを進めたものは，前の回のまま
     onStatus: () => {}, onRtcm: () => {},
     start() {
       if (timer === null) timer = setInterval(() => (waiting && now() - seen >= LATE ? pass(still(), io.sink) : io.tick()), TICK);
@@ -234,12 +235,12 @@ function poller(api, { now = () => performance.now() } = {}) {
     async tick() {
       if (waiting) return;
       waiting = true;
-      const my = turn, to = io.sink;
+      const my = turn, to = io.sink, asked = ++io.asked;
       let p = null;
       try { p = await api.poll(); } catch { /* 下で，途切れたとみなす */ }
       waiting = false;
       if (my !== turn) return;
-      if (p && p.ok !== false && Array.isArray(p.lines)) { last = p; seen = now(); }
+      if (p && p.ok !== false && Array.isArray(p.lines)) { last = p = { ...p, asked }; seen = now(); }
       else p = { ...still(), state: last.state === 'closed' ? 'closed' : 'lost', error: (p && p.error) || BROKEN };
       pass(p, to);
     },

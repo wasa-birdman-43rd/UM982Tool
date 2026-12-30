@@ -304,7 +304,8 @@ let named = false; // 今の接続で，版の行が届いた
 let port = null, ports = []; // ツールバーで選んでいるポート．{demo:true} はデモ
 let asked = 0, askedAt = 0; // VERSIONA を送り直した回数と時刻
 let opens = null; // poll() で最後に見た，開いた回数
-let polls = 0; // poll() の結果が来た回数
+let polls = 0; // 最後に来た poll() の結果が，何回目に聞いたものか．返事が遅い間に，前の結果がまた来ても増えない
+const nowAsked = () => APP.poller.asked ?? polls + 1; // 今までに聞いた回数．これより後の結果は，今より後に聞いたもの
 let logged = '', bare = null; // 版を聞いた記録のファイルと，まだ版の行が入っていないときの，聞いた時刻
 const live = () => APP.src && APP.link.state === 'open';
 const canSend = APP.canSend = () => !!live() && APP.link.kind !== 'log';
@@ -434,8 +435,8 @@ function sign(path) { if (path === logged) return; logged = path; bare = APP.tc;
 let halting = false; // 「止める」をPythonに渡して，返事を待っている間
 let finished = []; // 最後に終わった記録のファイル
 let keeping = '', recNote = ''; // 終わったが，まだ「保存」と出していない記録のファイル．最後に見た，閉じた接続の記録の知らせ
-let begun = null; // 始めたあと，まだ poll() で記録中と聞いていない記録．{path, at: 始めたときの polls}．返事より先に聞いていれば null
-function startRec(path) { most = PREFS.get('rec.limit'); stopAt = most ? performance.now() + most * 60000 : null; APP.recEnd = null; finished = []; begun = path && !APP.rec.on ? { path, at: polls } : null; }
+let begun = null; // 始めたあと，まだ poll() で記録中と聞いていない記録．{path, at: 始めたときの nowAsked()}．返事より先に聞いていれば null
+function startRec(path) { most = PREFS.get('rec.limit'); stopAt = most ? performance.now() + most * 60000 : null; APP.recEnd = null; finished = []; begun = path && !APP.rec.on ? { path, at: nowAsked() } : null; }
 function endRec(byHand, ...files) { finished.push(...files); stopAt = null; APP.recEnd ||= { time: new Date().toTimeString().slice(0, 8), byHand: byHand && !timeUp, ...(byHand && timeUp && { auto: true }) }; }
 let stopAt = null, most = 0, timeUp = false; // 自動で止める時刻，始めたときの環境設定の長さ[分]，自動で止めている間
 const receiving = () => APP.rx.last !== null && APP.t - APP.rx.last < UM.STALE;
@@ -460,10 +461,10 @@ const CORR = '補正データ　'; // 補正データの知らせの始まり
 /* poller から毎回来る poll() の結果 */
 function onStatus(p) {
   APP.tc = p.now;
-  polls++;
+  polls = p.asked ?? polls + 1;
   if (p.rec) {
     const rec = p.rec.on && finished.includes(p.rec.path) ? NOREC : p.rec; // 止める前に聞いた結果が，止めたあとに届くことがある
-    const was = APP.rec.on ? APP.rec.path : begun && polls > begun.at + 1 ? begun.path : ''; // 始めたあとの1つ目は，始める前に聞いた結果のことがある
+    const was = APP.rec.on ? APP.rec.path : begun && polls > begun.at ? begun.path : ''; // 始める前に聞いた結果では，まだ決めない
     if (was && !rec.on) {
       endRec(halting, was);
       begun = null;
@@ -670,10 +671,10 @@ const closed = () => !APP.src && APP.link.state !== 'opening';
 const ACTS = {
   logOpen: { label: 'ログを開く', run: async () => { const f = await APP.openFile('log'); if (f.ok && (await mayCut('ログを開く'))) await connect(() => Object.assign(SRC.log(f.text, f.name), { speed: PREFS.get('link.play') })); } },
   record: { label: () => (APP.rec.on ? '記録停止' : '記録開始'), can: () => !stopping && (serialOpen() || (!!APP.api && APP.rec.on)), run: async () => {
-    const on = !APP.rec.on, seen = polls;
+    const on = !APP.rec.on, seen = nowAsked();
     if (!on) {
       stopping = true;
-      await until(() => polls > seen + 1, 200); // 押してから聞いた結果まで待つ．たった今，次のファイルに分かれたかもしれない
+      await until(() => polls > seen, 200); // 押してから聞いた結果まで待つ．たった今，次のファイルに分かれたかもしれない
       if (canSend() && bare !== null && receiving() && performance.now() - askedAt >= 500) hello(); // frame() が聞き直すのは3秒おき．順番を待つと，次の1秒に間に合わない
       await until(() => bare === null || !receiving(), 1000); // 版の行が入る前に終えない
     }
