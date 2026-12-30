@@ -191,7 +191,7 @@ def linked(text):
 
 
 def show_linked(paths):
-    names = {path.name: linked(path.read_text(encoding='utf-8', errors='replace')) for path in paths}
+    names = {f'{path.parent.name}/{path.name}': linked(path.read_text(encoding='utf-8', errors='replace')) for path in paths}
     text = '\n'.join(f'{name}：{"，".join(found) or "読めない"}' for name, found in names.items())
     annotate('notice', 'ESP用のファイルに結び付いた部品', text)
     print(text)

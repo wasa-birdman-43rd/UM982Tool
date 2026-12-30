@@ -69,6 +69,7 @@ it('スレッドの場所：1つのスレッドが1行．窓のスレッドが�
   const rows = ['窓のスレッド　main.py:340 closing < event.py:42 execute < winforms.py:401 on_closing < winforms.py:805 create', 'threading.py:355 wait < util.py:264 _call　×2', 'Pythonの行なし'];
   A.deepEqual(threads(DUMP), rows);
   A.deepEqual(threads(`Timeout (0:00:01)!\nThread 0x1 (most recent call first):\n  File "a.py", line 1 in old\n${DUMP}`), rows); // 2回書いたら，あとのもの
+  A.deepEqual(threads(`${DUMP}\n窓　閉じる前の知らせ True　閉じた知らせ False\n`), [...rows, '閉じる前の知らせ True　閉じた知らせ False']); // ×がどこまで進んだか．終わりに付ける
   A.deepEqual(threads(''), []);
 });
 

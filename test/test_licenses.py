@@ -297,6 +297,19 @@ Memory Configuration
 LOAD /x/tools/esp32/lib/libbt.a
 """
 
+    def test_same_name_in_two_folders(self):
+        """2種類の基板の .map は，名前が同じ．どちらも出す．"""
+        with tempfile.TemporaryDirectory() as folder:
+            paths = [Path(folder) / board / 'a.ino.map' for board in ('esp32', 'esp32s3')]
+            for path, text in zip(paths, (self.MAP, self.MAP.replace('libfreertos', 'libother'))):
+                path.parent.mkdir()
+                path.write_text(text, encoding='utf-8')
+            with mock.patch.object(licenses, 'annotate') as told, contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(licenses.show_linked(paths), 0)
+        rows = told.call_args[0][2].split('\n')
+        self.assertEqual([row.split('：')[0] for row in rows], ['esp32/a.ino.map', 'esp32s3/a.ino.map'])
+        self.assertTrue('libfreertos.a' in rows[0] and 'libother.a' in rows[1])
+
     def test_linked(self):
         self.assertEqual(licenses.linked(self.MAP), ['core.a', 'libc.a', 'libesp_system.a', 'libfreertos.a'])
         self.assertEqual(licenses.linked('Memory Configuration\n'), [])

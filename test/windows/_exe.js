@@ -104,8 +104,8 @@ function threads(text) {
     const key = (rows.length > 9 ? [...rows.slice(0, 7), '…', rows.at(-1)] : rows).join(' < ') || 'Pythonの行なし';
     all.set(key, (all.get(key) || 0) + 1);
   }
-  const form = (row) => /winforms\.py:\d+ create/.test(row);
-  return [...all].sort((a, b) => form(b[0]) - form(a[0])).map(([row, n]) => `${form(row) ? '窓のスレッド　' : ''}${row}${n > 1 ? `　×${n}` : ''}`);
+  const form = (row) => /winforms\.py:\d+ create/.test(row), seen = [...last.matchAll(/^窓　(.*)$/gm)].map(([, row]) => row); // どこまで閉じたか（app/main.py の close_seen）
+  return [...[...all].sort((a, b) => form(b[0]) - form(a[0])).map(([row, n]) => `${form(row) ? '窓のスレッド　' : ''}${row}${n > 1 ? `　×${n}` : ''}`), ...seen];
 }
 
 /* 起動する命令 [プログラム, …引数] */
@@ -286,8 +286,9 @@ class Exe extends Ui {
     if (WINDOWS) await this.pressable();
     const armed = await this.arm(SLOW / 1000), began = Date.now();
     let answer = 0;
+    const doing = WINDOWS ? await quiet(() => this.win('doing')) : null;
     if (WINDOWS) answer = await this.win('close'); else await Promise.race([this.page.evaluate(() => { APP.api.quit(); }).catch(() => {}), later(5000)]); // 返事の前に窓が閉じることも，返事がないこともある．終わったかは，下で見る
-    this.before = { '×の前の返事ms': answer, スレッドの場所を頼めた: armed, ...this.before };
+    this.before = { '×の前の返事ms': answer, スレッドの場所を頼めた: armed, ...(doing && { '×の前': doing }), ...this.before };
     const over = await this.ended(), ms = Date.now() - began;
     if (over !== '終了コード 0') throw new Error(`閉じたが，ふつうに終わっていない．exeの中の見張りが止めたか，途中で落ちた　${ms} ms　${over}\nスレッドの場所（${SLOW / 1000}秒たったとき）：\n  ${this.where()}`);
     if (ms >= SLOW + 500) this.note('閉じるのが遅い', `${ms} ms　${SLOW / 1000}秒たったときのスレッドの場所：${this.where()}`);
@@ -308,13 +309,13 @@ class Exe extends Ui {
   async stuck() {
     const line = (v) => inspect(v, { breakLength: Infinity, depth: 4 }), read = () => this.where();
     const now = await quiet(async () => line((await this.win('windows')).map((one) => ({ 題: one.title, 操作できるか: one.enabled, 応答なし: one.hung }))));
-    const answer = WINDOWS ? await quiet(async () => line(await this.win('answer'))) : '—';
+    const answer = WINDOWS ? await quiet(async () => line(await this.win('answer'))) : '—', doing = WINDOWS ? await quiet(async () => line(await this.win('doing'))) : '—';
     const where = await quiet(async () => {
       if (read() === SILENT) { await this.arm(0.1); await sleep(1500); } // 閉じる前に頼んでいないとき．Pythonが動いていれば，今からでも書ける
       return read();
     });
     const again = WINDOWS && await quiet(async () => { await this.win('close'); return await Promise.race([this.over, later(4000)]) ? '終わった' : '4秒待っても終わらない'; });
-    return `窓：${now}　返事ms：${answer}　${this.before ? line(this.before) : ''}\nスレッドの場所：\n  ${where}${again ? `\nもう一度×を送ると：${again}` : ''}`;
+    return `窓：${now}　返事ms：${answer}　今：${doing}　${this.before ? line(this.before) : ''}\nスレッドの場所：\n  ${where}${again ? `\nもう一度×を送ると：${again}` : ''}`;
   }
   async kill() {
     await this.win('kill');

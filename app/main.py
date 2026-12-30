@@ -509,11 +509,21 @@ def sweep(folder, limit=3):
         time.sleep(0.1)
 
 
+def close_seen():
+    """×がどこまで進んだか．pywebviewの2つの知らせ（閉じる前，閉じた）が，もう来たか．窓がなければ ''．窓のスレッドには聞かない．"""
+    windows = getattr(sys.modules.get('webview'), 'windows', None)
+    if not windows:
+        return ''
+    events = windows[0].events
+    return f'閉じる前の知らせ {events.closing.is_set()}　閉じた知らせ {events.closed.is_set()}'
+
+
 def stacks_on_request(place):
     """試験用．「place.ask」というファイルに秒数が書かれたら，それを消し，その秒数のあとに，全部のスレッドの場所を place に書く．
 
     書くのはfaulthandlerの見張りで，GILが要らない．Pythonが止まってからでは頼めないので，試験の台は，窓を閉じる前に頼んでおく．
     見張りは1つしかなく，窓が閉じるとEndingのものに替わる．そのあとは，ここのスレッドが書く．
+    終わりに，close_seen() も書く．×が窓に届かなかったのか，届いてから取り消されたのかを見分けるため．
     """
     ask, out, due = Path(f'{place}.ask'), open(place, 'w', encoding='utf-8'), None
     while True:
@@ -524,6 +534,9 @@ def stacks_on_request(place):
                 out.write('Timeout (Python)\n')
                 out.flush()
                 faulthandler.dump_traceback(out)
+            if seen := close_seen():
+                out.write(f'窓　{seen}\n')
+                out.flush()
         try:
             seconds = float(ask.read_text())
         except (OSError, ValueError):
