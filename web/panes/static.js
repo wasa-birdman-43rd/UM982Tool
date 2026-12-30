@@ -1,0 +1,62 @@
+/* 静止試験：動かさずに置いた間の，平均，σ，最大の偏り，欠落．枠を閉じていても続く */
+(function () {
+'use strict';
+const { el, text, num } = APP;
+const COLS = [['item', '項目', '', 52], ['mean', '平均', 'r', null], ['sd', 'σ', 'r', 56], ['max', '最大の|偏り', 'r', 72], ['unit', '単位', '', 36], ['count', '点数', 'r', 46], ['miss', '欠落', 'r', 40]];
+/* earlyは，最初の行から測る．waitingは，押してから1行も届いていない．costは，前の計算にかかった時間．t0は，最初の行を測った時刻（APP.t） */
+let test, t0 = 0, from = '', begun = false, early = false, waiting = false, seen = 0, at = -Infinity, cost = 0, result = null, table, dur, mark, buttons, rows = [], place = [];
+
+const time = (s) => `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(Math.floor(s) % 60).padStart(2, '0')}`;
+/* 計算は毎秒1回まで．長い試験で時間がかかるようになったら，その20倍はあける．押したときはすぐ */
+function show(now = false) {
+  if (now || (test.on && performance.now() - at >= Math.max(1000, cost * 20))) {
+    const began = performance.now();
+    result = test.result(test.on && !early ? APP.t : seen);
+    at = performance.now();
+    cost = at - began;
+  }
+  const items = (result || test.result(0)).items;
+  text(dur, begun ? time(result.dur) : '—');
+  items.forEach((x, i) => {
+    const d = x.unit === '°' ? 3 : 4;
+    if (!rows[i]) {
+      const cells = COLS.map(([, , cls]) => el('td', { class: cls || null }));
+      rows.push(cells);
+      table.append(el('tr', { 'data-help': `static.${x.key}` }, cells));
+    }
+    const v = begun ? [(x.key === 'hdg' ? APP.deg : num)(x.mean, d), num(x.sd, d), num(x.max, d), String(x.n), String(x.miss)] : ['—', '—', '—', '—', '—'];
+    [x.label, ...v.slice(0, 3), x.unit, ...v.slice(3)].forEach((s, k) => text(rows[i][k], s));
+  });
+  text(place[0], num(begun ? result.lat : null, 8));
+  text(place[1], num(begun ? result.lon : null, 8));
+  text(place[2], begun && result.items[3].n ? (result.q == null ? '混在' : UM.QUAL[result.q]) : '—');
+  text(mark, begun ? APP.fakeMark(from) : '');
+  mark.hidden = !mark.textContent;
+  for (const [b, off] of [[buttons[0], test.on || !APP.src], [buttons[1], !test.on], [buttons[2], !begun]]) if (b.disabled !== off) b.disabled = off;
+}
+/* つないだ直後，まだ1行も届いていないうちは，APP.t が前の受信元の時計のことがある．終わったログの時計も，再生とは別に進む．そのときは，最初の行から測る */
+function start() { early = APP.rx.last === null || APP.link.state === 'closed'; waiting = true; seen = t0 = APP.t; test.start(APP.t); from = APP.sourceName(); begun = true; show(true); }
+function stop(t = APP.t) { if (!test.on) return; if (!early) seen = t; test.stop(seen); show(true); }
+/* 受信が終わった．つなぎ直しを待つ間（途切れ）は続ける */
+function finish(t) { if (test.on) { stop(t); APP.say('静止試験　停止'); } }
+function wipe() { test = new STATS.Static(); begun = false; result = null; }
+APP.pane({
+  id: 'static', title: '静止試験',
+  mount(body) {
+    const b = (id, label, run) => el('button', { class: 'btn', 'data-help': `static.${id}`, onclick: run }, label);
+    buttons = [b('start', '開始', start), b('stop', '停止', () => stop()), b('csv', 'CSVで書き出す', () => { if (test.on) show(true); APP.saveCsv('static_', STATS.staticCsv(result, from), from); })];
+    dur = el('b');
+    mark = el('span', { class: 'x', hidden: true, 'data-help': 'status.fake' });
+    table = el('table', { id: 'static', class: 'fix' }, el('tr', null, COLS.map(([id, title, cls, w]) => el('th', { class: cls || null, style: w ? `width:${w}px` : null, 'data-help': `static.${id}` }, APP.folds(title)))));
+    place = ['平均緯度', '平均経度', '解'].map(() => el('td', { class: 'r' }));
+    body.append(el('div', { class: 'bar' }, buttons[0], buttons[1], el('span', { 'data-help': 'static.dur' }, '経過時間', dur), mark, el('i'), buttons[2]), table,
+      el('table', { class: 'fix' }, ['平均緯度', '平均経度', '解'].map((name, i) => el('tr', { 'data-help': `static.${['lat', 'lon', 'quality'][i]}` }, el('th', { style: 'width:84px' }, name), place[i], el('td', { style: 'width:122px' }, i < 2 ? '°' : ''))))); // 解の種類が途中で変わると，ばらつきはその分も含む
+    wipe();
+    APP.on('line', () => { if (test.on) { if (waiting) t0 = APP.t; if (early) { early = false; test.start(APP.t); } waiting = false; test.add(APP.rx); from = APP.sourceName(); } }); // 名前は測ったときのもの．書き出すのは，切ったあとのことがある
+    APP.on('status', () => { if (APP.link.state === 'closed') finish(APP.link.ended ? APP.rx.last : APP.t); }); // ログの終わりと，利用者の切断．結果は残す
+    APP.on('reset', (at) => { if (test.on && waiting && !at) early = true; else finish(APP.t); }); // 時計が変わる前に終える．まだ何も測っていなければ，移した先の最初の行から．途中へ移したときは，画面のために前の行も流れるので，始めない
+    APP.on('source', (late) => { if (begun && (late === 'sim' || (late && t0 >= APP.link.since))) from = APP.sourceName(); else { if (test.on && !waiting) APP.say('静止試験　停止　基板の変化'); wipe(); } }); // つないだあとに届いた行だけなら，今の基板のもの．押したのは，「接続中」や「切断中」でもよい
+  },
+  draw() { show(); },
+});
+})();

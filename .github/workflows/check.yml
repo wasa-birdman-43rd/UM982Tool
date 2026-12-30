@@ -1,0 +1,225 @@
+# 試験と，配るものの組み立て．リリースやタグは作らない（作るのは release.yml．この中身を呼んでから作る）．
+# ログを開けない環境から結果を読めるように，失敗の要点は注釈に出す（packaging/annotated.py，tools/check.py）．
+# 成果物は，仕事ごとに別の名前にする．overwrite は，落ちた仕事だけをやり直したときに，前の回の同じ名前とぶつからないため．
+# uses: の部品は，あとから中身が変わらないように，コミットの番号で指定する．右は，そのコミットに付いている札．
+name: check
+
+on:
+  pull_request:
+    paths-ignore: ['docs/**', '*.md']
+  workflow_dispatch:
+  # release.yml から呼ぶとき
+  workflow_call:
+    inputs:
+      tag:
+        description: '版の番号．例：v1.0.0-rc.1'
+        required: true
+        type: string
+    outputs:
+      sums:
+        description: 'SHA256SUMS.txt のSHA-256'
+        value: ${{ jobs.package.outputs.sums }}
+
+permissions:
+  contents: read
+
+# 同じブランチの古い実行は止める．release.yml から呼ばれたときは，実行ごとの組にして，ほかの実行と止め合わないようにする
+concurrency:
+  group: check-${{ inputs.tag && github.run_id || github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+# 版の番号．release.yml から呼ばれたときだけ入る．どの仕事も，始めに packaging/version.py で app/__init__.py に書き込む．
+# run: の中に ${{ inputs.tag }} と書くと，入れた文字が命令として動いてしまうので，環境変数で渡す
+env:
+  RELEASE_TAG: ${{ inputs.tag }}
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      firmware: ${{ steps.look.outputs.firmware }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: packaging/requirements*.txt
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: 版の番号
+        run: python packaging/annotated.py version -- python packaging/version.py
+      - name: Pythonの部品
+        run: |
+          python packaging/annotated.py pip -- pip install --no-deps -r packaging/requirements.txt
+          python packaging/annotated.py 'pip check' -- pip check
+      - name: 日本語の書体
+        run: |
+          python packaging/annotated.py 'apt update' -- sudo apt-get update -q
+          python packaging/annotated.py apt -- sudo apt-get install -y -q --no-install-recommends fonts-noto-cjk
+      - name: 画面の試験の部品
+        run: |
+          echo "NODE_PATH=$RUNNER_TEMP/node/node_modules" >> "$GITHUB_ENV"
+          python packaging/annotated.py npm -- npm install --prefix "$RUNNER_TEMP/node" --no-audit --no-fund playwright@1.63.0
+          python packaging/annotated.py playwright -- "$RUNNER_TEMP/node/node_modules/.bin/playwright" install --only-shell chromium
+      - name: Chromiumの起動
+        run: >
+          python packaging/annotated.py Chromium -- node -e
+          "require('playwright').chromium.launch().then(async b => { console.log(b.version()); await b.close() })"
+      - name: 合格判定
+        run: python tools/check.py --final
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: artifacts
+          path: artifacts/
+          if-no-files-found: ignore
+          retention-days: 3 # Linuxで撮り直せる．成果物の置き場所には上限がある
+          overwrite: true
+      - id: look
+        run: if ls firmware/*/*.ino; then echo firmware=yes >> "$GITHUB_OUTPUT"; fi
+
+  windows:
+    needs: linux
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: packaging/requirements*.txt
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: 版の番号
+        run: python packaging/annotated.py version -- python packaging/version.py
+      - name: 部品
+        run: python packaging/annotated.py pip -- python -m pip install --no-deps -r packaging/requirements-windows.txt
+      - name: 部品の過不足
+        run: python packaging/annotated.py 'pip check' -- python -m pip check
+      # WebView2ランタイムがないときは，ここで分かる
+      - name: ソースのまま起動
+        run: python packaging/run_selftest.py source
+      - name: exeを作る
+        run: python packaging/annotated.py PyInstaller -- python -m PyInstaller --noconfirm packaging/UM-center.spec
+      - name: exeを起動
+        run: python packaging/run_selftest.py dist/UM-center.exe
+      # exeの画面を外から動かすための部品．画面はWebView2が出すので，ブラウザは入れない
+      - name: 画面の試験の部品
+        shell: bash
+        run: |
+          echo "NODE_PATH=$RUNNER_TEMP/node/node_modules" >> "$GITHUB_ENV"
+          python packaging/annotated.py npm -- npm.cmd install --prefix "$RUNNER_TEMP/node" --no-audit --no-fund playwright@1.63.0
+      - name: 画面の試験
+        run: python test/windows/run.py dist/UM-center.exe
+      # 既定の文字コードのままで通ることも見るので，PYTHONUTF8は決めない．上が落ちても動かし，1回で両方の結果を見る
+      - name: Windowsでも動く試験
+        if: ${{ !cancelled() }}
+        run: python tools/check.py --windows
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: artifacts-windows
+          path: artifacts/windows/
+          if-no-files-found: ignore
+          retention-days: 14
+          overwrite: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: UM-center-exe
+          path: dist/UM-center.exe
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+  # 擬似UM982のコンパイル．firmware/<名前>/<名前>.ino を，ESP32とESP32-S3で作る
+  esp:
+    needs: linux
+    if: needs.linux.outputs.firmware == 'yes'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CLI: 1.6.1
+      # 公式のリリースの 1.6.1-checksums.txt にある，Linux_64bit.tar.gz の値．CLIを変えたら，これも変える
+      CLI_SHA256: dfc19ec8da960ac5ab8b527a8964ce1ba9252b29bf025971c496efc3294f24c4
+      CORE: 3.3.13
+      ARDUINO_BOARD_MANAGER_ADDITIONAL_URLS: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: 版の番号
+        run: python3 packaging/annotated.py version -- python3 packaging/version.py
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: ~/.arduino15
+          key: esp32-${{ env.CLI }}-${{ env.CORE }}
+      - name: arduino-cli
+        run: |
+          mkdir -p "$HOME/bin" && echo "$HOME/bin" >> "$GITHUB_PATH"
+          python3 packaging/annotated.py arduino-cli -- bash -c '
+            set -euo pipefail
+            file="$RUNNER_TEMP/arduino-cli.tar.gz"
+            curl -fsSL --retry 3 -o "$file" "https://github.com/arduino/arduino-cli/releases/download/v$CLI/arduino-cli_${CLI}_Linux_64bit.tar.gz"
+            echo "$CLI_SHA256  $file" | sha256sum --check --strict
+            tar xzf "$file" -C "$HOME/bin" arduino-cli'
+      - name: ESP32の部品
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          python3 packaging/annotated.py 'ESP32の一覧' -- arduino-cli core update-index
+          python3 packaging/annotated.py 'ESP32の部品' -- arduino-cli core install "esp32:esp32@$CORE"
+      # build/bin/ に，0番地から書ける1つのファイル（merged）を，名前-ボード.bin で残す
+      - name: コンパイル
+        run: |
+          shopt -s nullglob
+          sketches=(firmware/*/*.ino)
+          if [ ${#sketches[@]} -eq 0 ]; then echo '::error title=ESP32::firmware/ に .ino がない'; exit 1; fi
+          for sketch in "${sketches[@]}"; do
+            name=$(basename "$sketch" .ino)
+            for board in esp32 esp32s3; do
+              python3 packaging/annotated.py "$sketch $board" -- arduino-cli compile --fqbn "esp32:esp32:$board" --warnings default --output-dir "build/esp/$board" "$(dirname "$sketch")"
+              python3 packaging/annotated.py "$name-$board.bin" -- install -D -m 644 "build/esp/$board/$name.ino.merged.bin" "build/bin/$name-$board.bin"
+            done
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fake-um982
+          path: build/bin/
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+  # 配るものを1つにまとめ，SHA-256とリリースの説明を付ける．番号のないとき（PR）も，同じ所まで動かす
+  package:
+    needs: [windows, esp]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      sums: ${{ steps.pack.outputs.sums }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: 版の番号
+        run: python3 packaging/annotated.py version -- python3 packaging/version.py
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: UM-center-exe
+          path: build/parts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fake-um982
+          path: build/parts
+      - id: pack
+        name: まとめる
+        run: python3 packaging/annotated.py pack -- python3 packaging/release.py pack build/parts build/release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: UM-center-release
+          path: build/release/
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true

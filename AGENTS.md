@@ -1,6 +1,6 @@
 # 作業の規則
 
-UM982（2アンテナGNSS受信機）の基板をPCでデバッグするツール．利用者はWASA 43代 鳥人間電装班．
+UM982（2アンテナGNSS受信機）の基板をPCでデバッグするツール．名前は「UM-center」（リポジトリの名前は`UM982Tool`のまま）．利用者はWASA 43代 鳥人間電装班．
 
 ## 最初に読むもの
 
@@ -12,11 +12,21 @@ UM982（2アンテナGNSS受信機）の基板をPCでデバッグするツー�
 
 ## 構成
 
-作り直しのあとの置き場所は`docs/PLAN.md`の第3節．今の`web/ui.js`と`web/index.html`は試作で，置き換える予定．
+部品どうしの約束（関数の名前，引数，単位）は`docs/CONTRACT.md`．
 
-- `web/core.js`：受信文字列の解析と診断．画面に触らない．Nodeでも動く
-- `docs/ui/`：見た目の見本
-- `test/`：`node --test` で実行する
+- `web/`：画面．組み立てなしで動く．`index.html`をブラウザで開くと，デモが動く
+  - `core.js`：受信文字列の解析，診断，設定の命令，デモの偽データ．画面に触らない．Nodeでも動く
+  - `rtcm.js`：補正データ（RTCM）の監視．`stats.js`：平均，σ，静止試験，2点の差．どちらも画面に触らない
+  - `source.js`：受信元（デモ，ログ，シリアル）の切り替え
+  - `help.js`：項目のヘルプと使い方の文．`docs/MANUAL.md`は，これから`tools/manual.js`で作る．手で直さない
+  - `shell.js`：メニュー，ツールバー，枠の配置．`plot.js`：グラフの部品．`panes/`：枠の中身．1つの枠に1ファイル
+- `app/`：Pythonの側．`main.py`は窓と起動，`api.py`は画面から呼ぶ関数，`link.py`はシリアル通信と記録，`ntrip.py`は補正データの受信，`store.py`は設定の保存
+- `firmware/`：擬似UM982．本体の`fake_um982.h`は，ESPとPCの両方で使う
+- `packaging/`：exeの組み立て，部品の版，版の番号の道具（`version.py`．番号の置き場所は`app/__init__.py`だけ），リリースの道具（`release.py`）と説明のひな形（`release.md`）
+- `.github/workflows/`：Actionsの仕事．`check.yml`は試験と，配るものの組み立て．`release.yml`は，人が番号を入れて動かし，リリースの下書きを作る
+- `tools/`：`check.py`は合格判定，`shots.py`は画面の撮影，`manual.js`は`docs/MANUAL.md`の書き出し
+- `test/`：`python tools/check.py --final`で実行する（Actionsと同じ．試験の飛ばしや残りも失敗にする）．Windowsでは，代わりに`--windows`を付ける．`contract/`は約束，`ui/`は画面，`e2e/`は通し，`host/`は擬似UM982，`windows/`はexeの試験
+- `docs/ui/`：見た目の見本．`docs/images/`：READMEの画像．`python tools/shots.py --readme`で撮り直す
 
 ## 守ること
 
@@ -26,7 +36,7 @@ UM982（2アンテナGNSS受信機）の基板をPCでデバッグするツー�
 - 解析を直したら，元になった受信文字列を試験に足す．
 - `FRESET`，`RESET`，`SAVECONFIG`，`CONFIG SIGNALGROUP`，ファーム更新は，利用者の操作なしに送らない．
 - NTRIPのパスワードを，リポジトリ，ログ，設定の書き出しに残さない．
-- 解析や診断の規則は，`web/core.js`，`web/rtcm.js`，`web/stats.js` に1つずつ置く．Python側に同じものを作らない．
+- 解析や診断の規則は，`web/core.js`，`web/rtcm.js`，`web/stats.js` に1つずつ置く．Python側に同じものを作らない．例外は，配信局へ送る位置（GGAの行）の検査だけ（`app/link.py`）．
 - 見た目は `docs/UI.md` に従う．
 - 試験を消す，飛ばす，条件をゆるめることで通したことにしない．
 - 画面と資料の文章は日本語で，句読点は「，．」を使う．

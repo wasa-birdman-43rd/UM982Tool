@@ -2,72 +2,38 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>UM982デバッグツール</title>
-<meta name="claude:search" content="UM982（2アンテナGNSS受信機）用デバッグツールの画面試作．診断，方位計，衛星レベル，衛星配置，グラフ，位置の散らばり，メッセージ，生データ，設定，補正データの窓を並べて使う．偽の受信データで動き，故障の状態も選べる．u-centerのようなGNSS評価ソフトの形．">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+JP:wght@400;500;600&display=swap">
-<style>
-:root{color-scheme:light dark;--desk:light-dark(#c9c7c0,#0f0f0e);--win:light-dark(#fff,#1d1d1b);--ink:light-dark(#141412,#f1f0ea);--sub:light-dark(#5a5852,#aaa79d);--line:light-dark(#d9d7d0,#383733);--bar:light-dark(#22211f,#2c2b28);--barink:#f6f5f0;--field:light-dark(#f3f2ed,#272623);
---main:light-dark(#0a56c2,#6aa6ff);--slave:light-dark(#cf3f0c,#ff8a57);--ok:light-dark(#1b7a3d,#62c886);--warn:light-dark(#8f5c00,#f0b53c);--bad:light-dark(#b8162a,#ff7381);--warnbg:light-dark(#fdf0cf,#3a2e10);--badbg:light-dark(#fce3e5,#41191e)}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
-[hidden]{display:none!important}*{box-sizing:border-box;min-width:0}html,body{height:100%}
-body{margin:0;background:var(--desk);color:var(--ink);font:14px/1.5 "IBM Plex Sans JP","Hiragino Sans","Yu Gothic UI",sans-serif;font-variant-numeric:tabular-nums;overflow-x:clip}
-button,input,select{font:inherit;color:inherit}
-button,select,input:not([type=checkbox]){min-height:34px;border:1px solid var(--line);background:var(--field);border-radius:4px;padding:3px 10px}
-button{cursor:pointer;white-space:nowrap}button:hover{border-color:var(--sub)}
-:focus-visible{outline:2px solid var(--main);outline-offset:1px}
-[aria-pressed=true]{background:var(--ink);color:var(--win);border-color:var(--ink)}
-.mono{font-family:"IBM Plex Mono",Consolas,monospace}.sub{color:var(--sub)}.m{color:var(--main)}.s{color:var(--slave)}
-canvas{display:block;width:100%;height:100%}
-@media(pointer:coarse){button,select,input:not([type=checkbox]){min-height:44px;font-size:16px}}
-@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
-</style>
+<title>UM-center</title>
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
-<style>
-#app{display:flex;flex-direction:column;min-height:100%}
-#top{background:var(--win);border-bottom:1px solid var(--line);padding:8px 12px;display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center}
-#top h1{font-size:16px;font-weight:600;margin:0}.grp{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
-#chips{background:var(--win);border-bottom:1px solid var(--line);padding:6px 12px;display:flex;gap:6px;overflow-x:auto;align-items:center}#chips>*{flex:none}
-#chips i{width:1px;height:22px;background:var(--line);margin:0 6px}
-#desk{position:relative;flex:1}
-#foot{background:var(--bar);color:var(--barink);display:flex;flex-wrap:wrap;gap:2px 22px;padding:6px 12px;font-size:13px}
-.w{background:var(--win);display:flex;flex-direction:column;border:1px solid var(--line);border-radius:5px;overflow:hidden}
-.w>header{display:flex;align-items:center;gap:8px;background:var(--field);border-bottom:1px solid var(--line);padding:0 4px 0 10px;user-select:none}
-.w>header h2{font-size:13px;font-weight:600;margin:0;flex:1;padding:6px 0}.w.front>header{background:var(--bar);color:var(--barink)}
-.w>header button{min-height:26px;width:30px;padding:0;border:0;background:none;font-size:18px;line-height:1}
-.w>div{flex:1;overflow:auto;padding:10px;min-height:0}.w>div.fill{overflow:hidden;display:flex;flex-direction:column;gap:6px}.fill .c{flex:1;min-height:0;position:relative}.fill .c canvas{position:absolute;inset:0}
-@media(min-width:1000px){html,body,#app{height:100%;overflow:hidden}.w{position:absolute}.w>header{cursor:move;touch-action:none}.w>u{position:absolute;right:0;bottom:0;width:16px;height:16px;cursor:nwse-resize;touch-action:none;background:linear-gradient(135deg,transparent 55%,var(--sub) 55% 62%,transparent 62% 75%,var(--sub) 75% 82%,transparent 82%)}}
-@media(max-width:999px){.w>div.fill{flex:none}.w{width:auto!important;height:auto!important}.w>u{display:none}#desk{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:10px;padding:10px;align-items:start}.w>div.fill{height:300px}.w>div{max-height:560px}#w-level>div.fill{height:340px}#w-diag{order:-3}#w-compass{order:-2}#foot{position:sticky;bottom:0}}
-</style>
-<div id="app">
-<div id="top">
-  <h1>UM982デバッグツール</h1>
-  <div class="grp"><select id="port" aria-label="接続先"><option>デモ（偽データ）</option></select><select id="baud" aria-label="通信速度"><option>自動</option><option selected>115200</option><option>230400</option><option>460800</option><option>921600</option></select><button id="conn">切断</button></div>
-  <div class="grp"><button id="rec" aria-pressed="false">記録</button><button id="pause" aria-pressed="false">一時停止</button><button id="open">ログを開く</button><input type="file" id="file" accept=".txt,.log,.nmea,.ubx,.csv" hidden></div>
-  <div class="grp"><label for="scn" class="sub">デモの状態</label><select id="scn"><option value="ok">正常</option><option value="weak">副アンテナが弱い</option><option value="noslave">副アンテナ未接続</option><option value="noant">主アンテナ未接続</option><option value="silent">何も出力されない</option><option value="rtk">RTK Fix（見本）</option></select></div>
-</div>
-<div id="chips"></div>
-<main id="desk"></main>
-<div id="foot"></div>
-</div>
-<style>
-.st{display:grid;grid-template-columns:20px 92px 1fr;gap:4px 8px;padding:6px 8px;border-bottom:1px solid var(--line);align-items:center}
-.st b{font-weight:600}.st::before{content:"";width:14px;height:14px;border-radius:50%;border:2px solid var(--sub)}
-.st.ok::before{background:var(--ok);border-color:var(--ok)}.st.warn{background:var(--warnbg)}.st.warn::before{background:var(--warn);border-color:var(--warn);border-radius:2px;transform:rotate(45deg) scale(.85)}.st.bad{background:var(--badbg)}.st.bad::before{background:var(--bad);border-color:var(--bad);border-radius:0}.st.off{color:var(--sub)}
-#next{padding:10px 8px 0}#next b{display:block}
-.kv{width:100%;border-collapse:collapse}.kv td{padding:3px 6px;border-bottom:1px solid var(--line)}.kv td:first-child{color:var(--sub);white-space:nowrap}.kv td:last-child{text-align:right;font-weight:500}
-.msg{display:grid;grid-template-columns:minmax(150px,1fr) minmax(170px,1.3fr);gap:10px}.msg button{display:flex;justify-content:space-between;width:100%;border:0;border-radius:0;background:none;border-bottom:1px solid var(--line)}.msg button[aria-pressed=true]{background:var(--ink)}
-#log{flex:1;overflow:auto;font-size:13px;line-height:1.45;background:var(--field);border:1px solid var(--line);padding:6px;white-space:pre}#log .tx{color:var(--main);font-weight:500}#log .er{color:var(--bad)}#log .rs{color:var(--ok)}
-.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.row .g{flex:1}
-fieldset{border:0;border-top:1px solid var(--line);margin:0 0 6px;padding:8px 0}legend{font-weight:600;padding:0 8px 0 0}
-.f{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,150px);gap:6px 10px;align-items:center;padding:3px 0}.f input,.f select{width:100%}
-.cmds{background:var(--field);border:1px solid var(--line);padding:8px;white-space:pre-wrap;margin:0 0 8px;font-size:13px}
-.flow{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin-bottom:10px}.flow div{border:1px solid var(--line);border-top:5px solid var(--sub);padding:5px 6px;font-size:13px}.flow .on{border-top-color:var(--ok)}
-.note{background:var(--warnbg);padding:6px 10px;border-radius:4px;margin-bottom:10px}
-.big{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}.big div{border-top:1px solid var(--line);padding:3px 0;display:flex;justify-content:space-between;gap:6px}
-</style>
+<div id="menu"></div>
+<div id="tb"></div>
+<main id="w"></main>
+<div id="sb"></div>
+<!-- 読む順は docs/CONTRACT.md の第1節 -->
 <script src="core.js"></script>
-<script src="ui.js"></script>
+<script src="rtcm.js"></script>
+<script src="stats.js"></script>
+<script src="help.js"></script>
+<script src="plot.js"></script>
+<script src="source.js"></script>
+<script src="shell.js"></script>
+<script src="panes/message.js"></script>
+<script src="panes/diag.js"></script>
+<script src="panes/level.js"></script>
+<script src="panes/series.js"></script>
+<script src="panes/console.js"></script>
+<script src="panes/heading.js"></script>
+<script src="panes/sky.js"></script>
+<script src="panes/nav.js"></script>
+<script src="panes/corr.js"></script>
+<script src="panes/rtcm.js"></script>
+<script src="panes/scatter.js"></script>
+<script src="panes/static.js"></script>
+<script src="panes/twopoint.js"></script>
+<script src="panes/config.js"></script>
+<script src="panes/fields.js"></script>
+<script src="panes/manual.js"></script>
+<script>APP.boot();</script>
 </body>
 </html>

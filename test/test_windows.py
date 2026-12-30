@@ -1,0 +1,159 @@
+"""Windowsの試験の台（test/windows/）のうち，Linuxでも確かめられるところ．"""
+
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE.parent), str(HERE / 'windows')]
+import _win  # noqa: E402
+import run  # noqa: E402
+
+from test.test_check import png  # noqa: E402
+from test.needs import ABSENT, WINDOWS  # noqa: E402
+
+
+class RunTest(unittest.TestCase):
+    def test_tidy_removes_only_what_the_test_made(self):
+        with tempfile.TemporaryDirectory() as name:
+            logs = Path(name) / 'UM-center'
+            self.assertEqual(run.tidy(logs, run.listing(logs), logs.is_dir()), [])  # 記録のフォルダがまだない
+            logs.mkdir()
+            (logs / 'um982_old.log').write_text('前からあった')
+            before = run.listing(logs)
+            (logs / 'um982_new.log').write_text('試験の記録')
+            self.assertEqual(run.tidy(logs, before, True), ['um982_new.log'])
+            self.assertEqual([path.name for path in logs.iterdir()], ['um982_old.log'])
+            (logs / 'um982_old.log').unlink()
+            (logs / 'um982_new.log').write_text('試験の記録')
+            run.tidy(logs, set(), False)  # 試験の前になかったフォルダは，空なら消す
+            self.assertFalse(logs.exists())
+
+    def test_each_failure_has_its_own_reason(self):
+        script = (
+            "const { describe, it } = require('node:test');\n"
+            "describe('組', () => { for (const x of ['一', '二']) it(x, () => { throw new Error(`理由${x}` + 'あ'.repeat(3000)); }); it('三', () => {}); });\n"
+        )
+        with tempfile.TemporaryDirectory() as name:
+            path = Path(name) / 'a.js'
+            path.write_text(script, encoding='utf-8')
+            out = run.check.run('a', ['node', '--test-reporter=spec', path]).out
+        found = run.failures(out)
+        self.assertEqual([name for name, _ in found], ['一', '二'], out)
+        for (name, body), text in zip(found, map(run.cut, (body for _, body in found))):
+            self.assertIn(f'理由{name}', text)
+            self.assertLess(len(text.encode()), 4000)
+        self.assertRegex(','.join(run.passes(out)), r'^三 [\d.]+秒$')
+
+    def test_skipped_tests_fail(self):
+        """飛ばしたもの，todo，1件もないものは，落ちたものがなくても失敗にする．"""
+        head = "const { describe, it } = require('node:test');\n"
+        cases = (
+            ("it('a', () => {});", []),
+            ("it('a', () => {}); it.skip('b', () => {}); it.todo('c');", ['skip 1，todo 1 が残っている']),
+            ("describe.skip('組', () => { it('a', () => {}); });", ['skip 1 が残っている']),
+            ("describe('組', () => {});", ['試験が1件もない']),
+            ("it('a', () => { throw new Error('理由'); }); it.skip('b', () => {});", ['Error: 理由', 'skip 1 が残っている']),
+        )
+        with tempfile.TemporaryDirectory() as name:
+            path = Path(name) / 'a.js'
+            for text, want in cases:
+                with self.subTest(text):
+                    path.write_text(head + text, encoding='utf-8')
+                    found = run.faults(run.check.run('a.js', ['node', '--test-reporter=spec', path]))
+                    self.assertEqual(len(found), len(want), found)
+                    for (where, body), reason in zip(found, want):
+                        self.assertTrue(where.startswith('a.js'), where)
+                        self.assertIn(reason, body)
+
+    def test_every_photo_is_there(self):
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            good = png([(0, [bytes([shade] * 3) for shade in range(0, 200, 10)])] * 20)
+            want = {f'connect-{one}.png' for one in run.PHOTOS['connect']} | {f'rig-{one}.png' for one in run.PHOTOS['rig']}
+            for one in want:
+                (folder / one).write_bytes(good)
+            self.assertEqual(run.photo_faults(folder, {'connect', 'rig', 'close'}, windows=True), [])
+            (folder / 'connect-OK.png').unlink()
+            (folder / 'look-std.png').write_bytes(good)
+            self.assertEqual(run.photo_faults(folder, {'connect', 'rig'}, windows=True), ['connect-OK.png：画像がない', 'look-std.png：photos.json にない'])
+            self.assertEqual(run.photo_faults(folder / 'なし', {'files', 'rig'}, windows=False), [])  # 本物の窓は，Linuxでは撮れない
+        self.assertEqual(sum(map(len, run.PHOTOS.values())), 23)
+        scripts = {path.name.partition('.')[0] for path in run.HERE.glob('*.js')}
+        self.assertLessEqual(set(run.PHOTOS), scripts)
+
+    def test_notes_are_split(self):
+        lines = [f'{i} ' + 'あ' * 300 for i in range(20)]
+        found = list(run.pages(lines))
+        self.assertEqual('\n'.join(found).split('\n'), lines)
+        self.assertLess(max(len(page.encode()) for page in found), 4000)
+
+
+@unittest.skipIf(WINDOWS, ABSENT + 'sh，sleep，/proc')  # Windowsの側は，test/windows/connect.js が確かめる
+class ProcessTest(unittest.TestCase):
+    def parent(self, win):
+        """sleepを起動した親．標準入力を閉じると，親だけが終わる．"""
+        parent = subprocess.Popen(['sh', '-c', 'sleep 60 & read x'], stdin=subprocess.PIPE)
+        end = time.monotonic() + 20
+        while (parent.pid, 'sleep') not in win._snapshot().values() and time.monotonic() < end:
+            time.sleep(0.02)
+        return parent
+
+    def test_orphans_are_found_and_only_ours_are_killed(self):
+        other = subprocess.Popen(['sleep', '60'])
+        win = _win.make()
+        parent = self.parent(win)
+        try:
+            win.follow(parent.pid)
+            end = time.monotonic() + 20
+            while len(win._runs[-1]) < 2 and time.monotonic() < end:  # こまめに見る側が，子を見つけるまで
+                time.sleep(0.02)
+            parent.communicate()  # 先に終わる親．子だけが残る
+            self.assertEqual([one['name'] for one in win.processes()], ['sleep'])
+            self.assertEqual(list(win.commands().values()), ['sleep 60'])
+            win.kill()
+            self.assertEqual(win.processes(), [])
+            self.assertIsNone(other.poll())
+            os.kill(other.pid, 0)
+        finally:
+            other.kill()
+            other.wait()
+
+    def test_what_became_of_each_process(self):
+        """窓が見つからないときの文に足す，プロセスの様子．"""
+        win = _win.make()
+        parent = self.parent(win)
+        try:
+            self.assertEqual(win._fates(), [])  # まだ何も追っていない
+            win.follow(parent.pid)
+            self.assertEqual([rest for _, *rest in win._fates()], [['sh', '動いている'], ['sleep', '動いている']])
+            parent.communicate()
+            self.assertEqual([rest for _, *rest in win._fates()], [['sh', '番号がない'], ['sleep', '動いている']])
+        finally:
+            win.end()
+
+    def test_a_list_that_cannot_be_read_is_not_an_empty_list(self):
+        win, real = _win.make(), _win.Linux._snapshot
+        child = subprocess.Popen(['sleep', '60'])
+        try:
+            win.follow(child.pid)
+            with mock.patch.object(_win.Linux, '_snapshot', side_effect=OSError('読めない')):
+                self.assertRaises(OSError, win.processes)
+                time.sleep(0.5)  # こまめに見る側は，止まらない
+            self.assertIn('読めない', win._missed)
+            self.assertEqual([one['pid'] for one in win.processes()], [child.pid])
+            with mock.patch.object(_win.Linux, '_snapshot', autospec=True, side_effect=real) as look:
+                time.sleep(0.5)
+                self.assertTrue(look.called)
+        finally:
+            win.end()
+            child.wait()
+
+
+if __name__ == '__main__':
+    unittest.main()

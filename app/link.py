@@ -1,0 +1,654 @@
+"""シリアル通信．読む側は別のスレッドで動き，画面が重くても取りこぼさない．
+
+約束は docs/CONTRACT.md の第8節．受信文字列の中身は読まない（解析は web/core.js だけに置く）．
+例外は，配信局へ送る位置（GGAの行）の検査だけ．化けた位置を外へ出さないため．
+どの関数も，別々のスレッドから同時に呼ばれる．
+"""
+
+import errno
+import functools
+import operator
+import os
+import re
+import select
+import threading
+import time
+from collections import deque
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import serial
+from serial.tools import list_ports
+
+BAUDS = (115200, 460800, 230400, 921600, 57600, 38400, 19200, 9600)  # 自動判定で試す順
+MAX_LINES = 20000
+MAX_LINE = 20000  # 改行が来ないとき，ここで1行として区切る[バイト]
+SPLIT = 90_000_000  # 記録がこれを超えたら，次の行から新しいファイルに分ける[バイト]．開けるのは100 MBまで（api.py）
+
+# 待つ長さ[秒]
+WAIT = 0.1  # 1回の読み取り．close()は，これだけ待たされることがある
+WRITE_WAIT = 1.0  # 1かたまりの送信．相手や変換ICが詰まっても，止まったままにしない
+RETRY = 1.0  # 開き直す間隔
+ASK = 0.5  # 自動判定で，正しい行がこれだけ来なければ，こちらから聞く
+TRY = 1.1  # 自動判定で，1つの速度にかける長さ．最後の読み取りの分を足して1.2秒まで
+AUTO_LIMIT = 11  # 自動判定の全体．やめるときのLEAVEを足して12秒まで
+LEAVE = 0.8  # 開く途中でやめるとき，OSから戻るのを待つ長さ
+CLOSE_WAIT = 3  # 閉じるとき
+
+SELECT = os.name == 'posix'  # Windowsのシリアルは，selectで待てない
+WHOLE = re.compile(rb'[$#][\x20-\x7e]*\*(?:[0-9A-Fa-f]{2}|[0-9A-Fa-f]{8})')  # 正しい形の行．検査の値は計算しない
+NOT_OPEN = '未接続'
+NO_RECORD = {'on': False, 'path': '', 'bytes': 0}
+
+
+def now_ms():
+    """単調に進む時計[ms]．行の到着時刻とnowは，どちらもこれで測る．
+
+    time.monotonic() は，WindowsのPython 3.12では約16 ms刻み．10 Hzの間隔が94 msと109 msに見える．
+    """
+    return time.perf_counter() * 1000
+
+
+def _is_socket(name):
+    return name.lower().startswith('socket://')
+
+
+def _open_port(name, baud):
+    """pyserialで開く．開けなければ，pyserialの例外をそのまま出す．"""
+    direct = SELECT or _is_socket(name)
+    port = serial.serial_for_url(
+        name,
+        do_not_open=True,
+        baudrate=baud,
+        timeout=0 if direct else WAIT,  # 0のときは，selectで待ってから読む
+        write_timeout=WRITE_WAIT,
+        exclusive=True,  # Windowsは，いつもほかのソフトと同時に開けない．Linuxもそろえる
+    )
+    port.dtr = port.rts = False  # ESP32の基板を再起動させない
+    if _is_socket(name):
+        port.reset_input_buffer = lambda: None  # pyserialは，開いた直後に届いていた分を捨てる．それも受け取る
+    port.open()
+    grow = getattr(port, 'set_buffer_size', None)  # Windowsだけ．既定の4096バイトは，921600 bpsでは44 msでいっぱいになる
+    if grow:
+        grow(65536, 4096)
+    return port
+
+
+def _read(port):
+    """届いている分を読む．なければWAIT秒まで待つ．切れていたら例外が出る．"""
+    if port.timeout == 0:
+        return port.read(65536) if select.select([port], [], [], WAIT)[0] else b''
+    started = time.monotonic()
+    data = port.read(port.in_waiting or 1)
+    if not data and time.monotonic() - started < WAIT / 2:
+        time.sleep(WAIT / 2)  # Windowsでは，抜いた直後の1回が，待たずに空で戻る．空回りさせない
+    return data
+
+
+def _read_now(port):
+    """もう届いている分を，待たずに読む．なければ空．切れていたら例外が出る．"""
+    return port.read(65536 if port.timeout == 0 else port.in_waiting)
+
+
+def open_error(name, error):
+    """開けなかった理由を，画面に出す日本語にする．
+
+    Windowsのpyserialは番号を持たせず，文の中に PermissionError(13, '…', None, 5) の形で入れる．
+    Windowsの19〜36番はどれもPermissionErrorになるので，名前でなく，最後の番号で見分ける．
+    """
+    if _is_socket(name):
+        return f'{name}を開けません．相手の応答なし'
+    found = re.search(r', None, (\d+)\)', str(error))
+    if found:
+        code = int(found[1])
+        gone, busy, denied = code in (2, 3, 433, 1167), code in (5, 32), False
+        speed = code == 87
+    else:
+        code = getattr(error, 'errno', None)
+        gone = code in (errno.ENOENT, errno.ENODEV, errno.ENXIO)
+        busy = code in (errno.EBUSY, errno.EAGAIN)
+        denied = code in (errno.EACCES, errno.EPERM)
+        speed = isinstance(error, ValueError)
+    if gone:
+        return f'{name}がありません'
+    reason = (
+        'ほかのソフトが使用中' if busy
+        else '使う権限なし' if denied
+        else 'この通信速度に非対応' if speed
+        else 'ケーブル，ドライバー'
+    )
+    return f'{name}を開けません．{reason}'
+
+
+def _file_error(error):
+    """ファイルに書けない理由．"""
+    if error.errno == errno.ENOSPC:
+        return '空き容量なし'
+    if error.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
+        return '書き込む権限なし'
+    return '記録先のフォルダを使えません'
+
+
+def _usb_id(info):
+    """'VID:PID:シリアル番号'．"""
+    if info.vid is None or info.pid is None:
+        return ''
+    number = info.serial_number or ''
+    if '&' in number or len(number) < 2:
+        number = ''  # 番号のない変換ICで，Windowsが挿した場所から作る仮の番号（5&2a3b4c&0&3）か，その切れ端
+    return f'{info.vid:04X}:{info.pid:04X}:{number}'
+
+
+def _new_log(folder):
+    """新しい記録のファイル．同じ秒の名前がもうあれば，1秒ずつずらす．前の記録に上書きしない．"""
+    when = datetime.now()
+    while True:
+        try:
+            # ためずに書く．急に終わっても，そこまでは残る
+            return open(folder / when.strftime('um982_%Y%m%d_%H%M%S.log'), 'xb', buffering=0)
+        except FileExistsError:
+            when += timedelta(seconds=1)
+
+
+def _is_sound(line):
+    """1つだけの行で，NMEAの検査が合うか．WHOLEに合った行を渡す．化けた位置を配信局へ送らないためだけに使う．"""
+    body, _, value = line[1:].partition(b'*')
+    return b'$' not in body and len(value) == 2 and functools.reduce(operator.xor, body) == int(value, 16)
+
+
+class _Unlisted(list):
+    """ポートの一覧が取れなかったときの，空の一覧．「1つもない」と見分けるため．"""
+
+
+class _Splitter:
+    """届いたバイト列を行に分ける．1つの接続に1つ．"""
+
+    def __init__(self):
+        self._rest = bytearray()
+        self._first = True
+
+    def feed(self, data):
+        """そろった行のリスト．改行は除く．空の行と，途中から始まる最初の行は入れない．"""
+        rest, start, lines = self._rest, 0, []
+        rest += data
+        while True:
+            end = rest.find(b'\n', start, start + MAX_LINE + 1)
+            after = end + 1
+            if end < 0:
+                if len(rest) - start < MAX_LINE:
+                    break
+                end = after = start + MAX_LINE
+            line = bytes(rest[start:end]).rstrip(b'\r')
+            start = after
+            if line and not (self._first and line[0] not in b'$#'):
+                lines.append(line)
+            self._first = False
+        del rest[:start]
+        return lines
+
+
+class _Session:
+    """open()からclose()まで．途切れてつなぎ直す間も，同じ1つを使う．
+
+    ポートを開く，読む，閉じるのは，ここのスレッドだけ．
+    pyserialのcancel_readは使わない．閉じるのと重なると，番号を使い回した別のファイルに書くおそれがあるため．
+    錠は，_tx，_lock の順か，_file_lock，_lock の順に取る．
+    """
+
+    def __init__(self, link, name, baud):
+        self._link = link
+        self._name = name
+        self._baud = baud  # 整数か'auto'．判定が終わったら整数
+        self._trying = BAUDS[0] if baud == 'auto' else baud
+        self._ident = ''
+        self._twins = set()  # つないでいる間に見えていた，同じidの別のポート
+
+        self._thread = None
+        self._stop = threading.Event()
+        self._ready = threading.Event()  # open()の返事が決まった
+        self._result = None
+
+        self._lock = threading.Lock()  # 状態と行
+        self._state = 'opening'
+        self._error = ''
+        self._conn = None  # (opens, ポート名, 速度)．開き直すたびに新しくする
+        self._queue = deque()  # (conn, 到着時刻, 行)
+        self._dropped = 0
+        self._told = 0  # 最後にpoll()で返した時刻
+
+        self._tx = threading.Lock()  # 1回ぶんの送信と，ポートを閉じること
+        self._port = None
+
+        self._file_lock = threading.Lock()  # 記録
+        self._file = None
+        self._size = 0  # 今のファイルに書いた量
+        self._rec = NO_RECORD
+        self._rec_error = ''
+
+        self.gga = None  # (到着時刻, 行)
+
+    # ---- 開始と終了 ----
+
+    def start(self):
+        with self._lock:
+            if self._stop.is_set():
+                return
+            self._thread = threading.Thread(target=self._work, name='link', daemon=True)
+            self._thread.start()
+
+    def wait(self):
+        """open()の返事が決まるまで待つ．"""
+        if not self._ready.wait(AUTO_LIMIT if self._baud == 'auto' else None):
+            self._settle(self._no_answer())
+        return self._result
+
+    def cancel(self):
+        """やめる合図．待っているopen()をすぐに戻す．"""
+        with self._lock:
+            self._stop.set()
+        self._settle('')
+
+    def join(self):
+        """ポートを閉じ終わるまで待つ．閉じられたか，開いていなければ真．
+
+        開く途中は，CreateFileやconnectの中で止まっていることがある．そのときは待ちきらない．OSから戻りしだい，自分で閉じて終わる．
+        """
+        with self._lock:
+            thread, opened = self._thread, self._port is not None
+        if thread is None:
+            return True
+        thread.join(CLOSE_WAIT if opened else LEAVE)
+        return not (opened and thread.is_alive())
+
+    def _settle(self, error, baud=None):
+        """open()の返事を決める．先に決まっていれば，変えない．"""
+        with self._lock:
+            if self._result is None:
+                self._result = {'ok': baud is not None, 'baud': baud, 'error': error}
+        self._ready.set()
+
+    def _no_answer(self):
+        return f'{self._name}から応答なし．通信速度，ケーブル，電源'
+
+    # ---- スレッドの中 ----
+
+    def _work(self):
+        port = self._first()
+        while port is not None:
+            if self._opened(port):
+                self._receive(port)
+            self._shut(port)
+            port = self._again()
+
+    def _first(self):
+        """最初の1回を開く．開けなければ，open()の返事を決めてNone．"""
+        if self._stop.is_set():
+            return None
+        try:
+            port = _open_port(self._name, self._trying)
+        except Exception as error:  # pyserialは，SerialExceptionのほかに，ValueErrorやtermios.errorも出す
+            self._settle(open_error(self._name, error))
+            return None
+        if self._baud == 'auto':
+            try:
+                baud, error = self._judge(port), self._no_answer()
+            except Exception:
+                baud, error = None, f'{self._name}が切れました'
+            if baud is None:
+                self._shut(port)
+                self._settle(error)
+                return None
+            self._baud = baud
+        return port
+
+    def _judge(self, port):
+        """合う速度を探す．なければNone．切れたら例外が出る．"""
+        port.write_timeout = TRY - ASK  # 送れないポートでも，1つの速度にかける長さを超えない
+        for baud in BAUDS:
+            self._trying = baud
+            if port.baudrate != baud:
+                try:
+                    port.baudrate = baud
+                except Exception:
+                    continue  # 変換ICが対応していない速度
+            port.reset_input_buffer()
+            started, asked, rest = time.monotonic(), False, b''
+            end, over = started + TRY, False
+            while not over:
+                if self._stop.is_set():
+                    return None
+                over = asked and time.monotonic() >= end
+                if not asked and time.monotonic() - started >= ASK:
+                    asked = True
+                    try:
+                        port.write(b'\r\nVERSIONA\r\n')  # 前の速度で送った文字が，基板に残っていることがある
+                        end = max(end, time.monotonic() + TRY - ASK - WAIT)  # PCが混んで，聞くのが遅れたとき．ふだんは変わらない
+                    except serial.SerialTimeoutException:
+                        pass
+                # 時間を過ぎていても，届いている返事は見てから移る．PCが混むと，読む前に過ぎることがある．移ったあとでは，どの速度の返事か分からない
+                data = _read_now(port) if over else _read(port)
+                *lines, rest = (rest + data).split(b'\n')
+                if any(WHOLE.fullmatch(line.rstrip(b'\r')) for line in lines):
+                    port.write_timeout = WRITE_WAIT
+                    return baud
+        return None
+
+    def _opened(self, port):
+        """開けたことを記す．その前にやめる合図が来ていたら偽．"""
+        if not _is_socket(self._name):
+            ports = self._link.ports()
+            self._ident = next((p['id'] for p in ports if p['device'] == self._name), '') or self._ident
+            self._twins = self._same(ports)
+        with self._lock:
+            if self._stop.is_set():
+                return False
+            self._conn = (self._link._count(), self._name, self._baud)
+            self._port = port
+            self._state, self._error = 'open', ''
+        self._settle('', self._baud)
+        return True
+
+    def _receive(self, port):
+        """切れるか，やめる合図が来るまで読む．"""
+        splitter = _Splitter()
+        while not self._stop.is_set():
+            try:
+                data = _read(port)
+            except Exception:  # 抜けたときの例外は，OSと変換ICのドライバーで違う
+                with self._lock:
+                    self._state, self._error = 'lost', self._lost(self._name)
+                return
+            if data:
+                self._take(data, splitter)
+
+    def _take(self, data, splitter):
+        t = now_ms()
+        self._write_file(data)
+        lines = splitter.feed(data)
+        with self._lock:
+            t = max(t, self._told)  # 前のpoll()のnowより前には戻さない
+            for line in lines:
+                if len(self._queue) >= self._link.maxlines:
+                    self._queue.popleft()
+                    self._dropped += 1
+                self._queue.append((self._conn, t, line.decode('latin-1')))
+                if line[3:7] == b'GGA,' and WHOLE.fullmatch(line) and _is_sound(line):
+                    self.gga = (t, line)
+
+    def _shut(self, port):
+        with self._tx:  # 送っている途中で閉じない
+            self._port = None
+            try:
+                port.close()
+            except Exception:
+                pass  # 抜けたあとは，閉じるのも失敗することがある
+
+    def _again(self):
+        """1秒ごとに開き直す．やめる合図が来たらNone．"""
+        if self._stop.is_set():
+            return None
+        known = None  # 隣の基板．まだ分からなければNone
+        while True:
+            if known is None:
+                ports = self._link.ports()
+                if not isinstance(ports, _Unlisted):
+                    # つないだあとに挿した隣かもしれないので，途切れたときに見えているものも入れる．追うのは，あとから現れたものだけ
+                    known = self._twins | self._same(ports)
+            if self._stop.wait(RETRY):
+                return None
+            name = self._name if known is None else self._find(known)
+            if name is None:
+                continue
+            try:
+                port = _open_port(name, self._baud)
+            except Exception:
+                continue
+            self._name = name
+            return port
+
+    def _same(self, ports):
+        """同じidの，別の名前のポート．"""
+        return {p['device'] for p in ports if self._ident and p['id'] == self._ident and p['device'] != self._name}
+
+    def _find(self, known):
+        """開いてみるポートの名前．前と同じ名前が先．それが一覧から消えていれば，名前が変わったものを探す．決められなければNone．"""
+        if not self._ident:
+            return self._name  # USBでないもの．一覧に出ないことがある
+        ports = self._link.ports()
+        if not ports or any(p['device'] == self._name for p in ports):  # 空は，一覧が取れなかったときも
+            return self._name
+        found = self._same(ports) - known
+        return found.pop() if len(found) == 1 else None
+
+    # ---- 外から呼ばれるもの ----
+
+    def poll(self, opens):
+        with self._lock:
+            now, lines, times = now_ms(), [], []
+            conn = self._queue[0][0] if self._queue else self._conn
+            while self._queue and self._queue[0][0] is conn:
+                _, t, line = self._queue.popleft()
+                lines.append(line)
+                times.append(t)
+            state, error = self._state, self._error
+            if conn is not self._conn:  # 開き直す前の行が残っていた
+                state, error = 'lost', self._lost(conn[1])
+            number, port, baud = conn or (opens, self._name, self._trying)
+            self._told = now
+            return {
+                'state': state, 'opens': number, 'port': port, 'baud': baud, 'lines': lines, 't': times, 'now': now,
+                'dropped': self._dropped, 'error': error or self._rec_error, 'rec': dict(self._rec),
+            }
+
+    def _lost(self, name):
+        return f'{name}が切れました．再接続待ち'
+
+    def _refusal(self):
+        """送れない，記録できないときの理由．openなら''．"""
+        with self._lock:
+            return '' if self._state == 'open' and not self._stop.is_set() else self._error or NOT_OPEN
+
+    def write(self, data):
+        with self._tx:
+            # 0.1秒ぶんずつ送る．遅い速度で長いものを送っても，時間切れにならず，途中でやめられる
+            size = max(self._trying // 100, 64)
+            for start in range(0, len(data) or 1, size):
+                error = self._refusal()
+                if error:
+                    return {'ok': False, 'error': error}
+                part = data[start : start + size]
+                try:
+                    if self._port.write(part) == len(part):  # Windowsでは，抜けたとき，例外なしで短く終わることがある
+                        continue
+                    reason = 'ケーブル'
+                except serial.SerialTimeoutException:
+                    reason = '時間切れ'
+                except Exception:
+                    reason = 'ケーブル'
+                return {'ok': False, 'error': f'{self._name}へ送れません．{reason}'}
+        return {'ok': True, 'error': ''}
+
+    # ---- 記録 ----
+
+    def record(self, folder):
+        with self._file_lock:
+            error = self._refusal()
+            if error:
+                return {'ok': False, 'path': '', 'bytes': 0, 'error': error}
+            if self._file is None:
+                try:
+                    folder = Path(folder)
+                    folder.mkdir(parents=True, exist_ok=True)
+                    self._file = _new_log(folder)
+                except (OSError, TypeError, ValueError) as error:
+                    reason = _file_error(error) if isinstance(error, OSError) else '記録先の指定なし'
+                    return {'ok': False, 'path': '', 'bytes': 0, 'error': f'記録できません．{reason}'}
+                self._size = 0
+                self._rec = {'on': True, 'path': str(self._file.name), 'bytes': 0}
+                self._rec_error = ''
+            return {'ok': True, 'path': self._rec['path'], 'bytes': self._rec['bytes'], 'error': ''}
+
+    def end_record(self):
+        with self._file_lock:
+            rec, self._rec_error = self._rec, ''
+            self._end_file()
+            return {'ok': True, 'path': rec['path'], 'bytes': rec['bytes'], 'error': ''}
+
+    def _end_file(self):
+        file, self._file, self._rec = self._file, None, NO_RECORD
+        try:
+            if file:
+                file.close()
+        except OSError:
+            pass  # ためずに書いているので，失うものはない
+
+    def _write_file(self, data):
+        with self._file_lock:
+            if self._file is None:
+                return
+            try:
+                if self._size >= SPLIT and (end := data.find(b'\n') + 1):
+                    self._put(data[:end])
+                    data = data[end:]
+                    full, self._file = self._file, _new_log(Path(self._file.name).parent)
+                    full.close()
+                    self._size, self._rec = 0, {**self._rec, 'path': str(self._file.name)}
+                self._put(data)
+            except OSError as error:
+                self._end_file()
+                self._rec_error = f'記録を止めました．{_file_error(error)}'
+
+    def _put(self, data):
+        """今のファイルに書く．少しずつしか書けなくても，全部書くまで続ける．"""
+        left = memoryview(data)
+        while left:
+            done = self._file.write(left)
+            left = left[done:]
+            self._size += done
+            self._rec = {**self._rec, 'bytes': self._rec['bytes'] + done}
+
+
+class Link:
+    """1つのポート．どの関数も例外を出さず，errorに画面へそのまま出せる日本語を入れる．"""
+
+    GGA_KEEP = 10  # 秒．これより前に届いたGGAは，last_ggaで返さない（試験では縮める）
+
+    def __init__(self, maxlines=MAX_LINES):
+        self.maxlines = maxlines
+        self._opens = 0
+        self._session = None
+        self._lock = threading.Lock()  # 上の2つ
+        self._turn = threading.Lock()  # 前のポートを閉じ終わるまで，次を開かない
+
+    def ports(self):
+        """[{device, name, id}]．idは 'VID:PID:シリアル番号'（なければ ''）．開き直すときも，ここから探す．"""
+        try:
+            found = list_ports.comports()
+        except Exception:  # 抜き差しの最中は，Windowsの一覧が失敗することがある
+            return _Unlisted()
+        ports = []
+        for info in found:
+            name = '' if info.description in (None, 'n/a') else info.description
+            ports.append({'device': info.device, 'name': name.removesuffix(f' ({info.device})'), 'id': _usb_id(info)})
+        return sorted(ports, key=lambda p: [int(x) if x.isdigit() else x for x in re.split('([0-9]+)', p['device'])])
+
+    def open(self, port, baud):
+        """開く．baudは整数か 'auto'．返すもの {ok, baud, error}．開いていれば先に閉じる．
+
+        戻るまでの間，poll()のstateは 'opening'．close()が来たら1秒以内にやめる．
+        """
+        name = port.strip() if isinstance(port, str) else ''
+        if re.fullmatch(r'com\d+', name, re.I):
+            name = name.upper()
+        error = ''
+        if baud == 'auto':
+            baud = 115200 if _is_socket(name) else baud  # socketは速度がない
+        else:
+            try:
+                baud = int(baud)
+            except (TypeError, ValueError, OverflowError):
+                baud = 0
+            if baud <= 0:
+                error = '通信速度の指定なし'
+        if not name:
+            error = 'ポートの指定なし'
+        elif '://' in name and not _is_socket(name):
+            error = f'{name}を開けません．使えるのはCOMとsocket://'
+        if error:
+            self.close()  # 失敗したら，いつもclosedになる
+            return {'ok': False, 'baud': None, 'error': error}
+
+        session = _Session(self, name, baud)
+        with self._lock:
+            old, self._session = self._session, session
+        if old:
+            old.cancel()
+        with self._turn:
+            if old:
+                old.end_record()
+                old.join()
+            session.start()
+        result = session.wait()
+        if not result['ok']:
+            session.cancel()
+            session.join()
+            with self._lock:
+                if self._session is session:
+                    self._session = None
+        return dict(result)
+
+    def close(self):
+        """閉じる．記録も終える．{ok, error}"""
+        with self._lock:
+            session, self._session = self._session, None
+        if session:
+            session.cancel()
+        with self._turn:  # 別のスレッドが閉じている途中なら，それも待つ
+            if session:
+                session.end_record()
+                if not session.join():
+                    return {'ok': False, 'error': 'ポートを閉じられません．ケーブル，ドライバー'}
+        return {'ok': True, 'error': ''}
+
+    def write(self, data):
+        """bytesをそのまま送る．{ok, error}．1回ぶんを，ほかのwriteに割り込ませない．"""
+        session = self._session
+        if session is None:
+            return {'ok': False, 'error': NOT_OPEN}
+        if not isinstance(data, (bytes, bytearray, memoryview)):
+            return {'ok': False, 'error': '送れません．bytesではない'}
+        return session.write(bytes(data))
+
+    def poll(self):
+        """今の状態と，前に呼んでから届いた行．opensは開いた回数で，開き直しでも1増える．
+
+        開き直しの前と後の行は，1回に混ぜない．前の行が残っていれば，それだけを state 'lost' と前のopensで返す．
+        """
+        with self._lock:
+            session, opens = self._session, self._opens
+        if session:
+            return session.poll(opens)
+        return {
+            'state': 'closed', 'opens': opens, 'port': None, 'baud': None, 'lines': [], 't': [], 'now': now_ms(),
+            'dropped': 0, 'error': '', 'rec': dict(NO_RECORD),
+        }
+
+    def record(self, on, folder=None):
+        """記録の開始と停止．受信したままのバイト列を書く．{ok, path, bytes, error}"""
+        session = self._session
+        if session:
+            return session.record(folder) if on else session.end_record()
+        return {'ok': not on, 'path': '', 'bytes': 0, 'error': NOT_OPEN if on else ''}
+
+    @property
+    def last_gga(self):
+        """最後に届いたGGAの行（bytes，改行なし）．ないとき，古いときはNone．配信局へ送るため．"""
+        session = self._session
+        gga = session and session.gga
+        return gga[1] if gga and now_ms() - gga[0] <= self.GGA_KEEP * 1000 else None
+
+    def _count(self):
+        """開いた回数を1つ増やす．"""
+        with self._lock:
+            self._opens += 1
+            return self._opens

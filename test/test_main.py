@@ -1,0 +1,660 @@
+"""app/main.py の試験．
+
+この環境には窓を出す部品がないので，pywebviewは本物，その下の「窓を出す部品」だけを偽物にする．
+WebView2へ渡す引数は，pywebviewの本物の edgechromium.py を，偽物の.NETの上で動かして確かめる．
+Windowsで動かすときも，本物の窓，「ドキュメント」，設定のフォルダ，WebView2には触らない．それらの試験は test/windows/ にある．
+"""
+
+import base64
+import contextlib
+import ctypes
+import io
+import json
+import logging
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import types
+import unittest
+from pathlib import Path
+from unittest import mock
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / 'test')]
+import webview  # noqa: E402
+from caster import Caster  # noqa: E402
+from contract.test_api import NAMES  # noqa: E402
+from contract.test_link import GGA, Board  # noqa: E402
+from webview.util import inject_pywebview, js_bridge_call, parse_file_type  # noqa: E402
+
+from app import api, main, store  # noqa: E402
+
+JAPANESE = r'[ぁ-んァ-ン一-龥]'
+SECRET = 'himitsu-9713'
+ARGUMENTS = 'WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'
+
+
+class Exit(BaseException):
+    """os._exit の代わり．本物は，どのスレッドから呼んでもプロセスが終わる．"""
+
+
+def fake_exit(code):
+    if threading.current_thread() is threading.main_thread():
+        raise Exit(code)
+
+
+class Gui:
+    """pywebviewの，窓を出す部品の代わり．窓が出たら work(窓) を別のスレッドで行い，終わったら窓を閉じる．"""
+
+    renderer = 'edgechromium'
+
+    def __init__(self, work=lambda window: None, picked=None):
+        self.work, self.picked = work, picked
+        self.dialogs, self.scripts, self.failure = [], [], None
+        self.closed = threading.Event()
+
+    def create_window(self, window):
+        self.window = window
+        window.events.shown.set()
+        inject_pywebview(self.renderer, window)
+        thread = threading.Thread(target=self._work, daemon=True)
+        thread.start()
+        self.closed.wait(20)
+        webview.windows.remove(window)
+        window.events.closed.set()
+
+    def _work(self):
+        try:
+            self.window.events.loaded.wait(5)
+            self.work(self.window)
+        except BaseException as error:
+            self.failure = error
+        finally:
+            self.closed.set()
+
+    def destroy_window(self, uid):
+        self.closed.set()
+
+    def evaluate_js(self, script, uid, parse_json):
+        self.scripts.append(script)
+
+    def create_file_dialog(self, dialog, directory, multiple, name, types_, uid):
+        self.dialogs.append((dialog, directory, multiple, name, types_))
+        return self.picked
+
+
+class MainCase(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        env = mock.patch.dict(os.environ, {'APPDATA': str(self.folder / '.config')})  # Windowsでも，Linuxと同じ場所になる
+        env.start()
+        self.addCleanup(env.stop)
+        self.patch(Path, 'home', return_value=self.folder)
+        self.patch(store, '_known_folder', return_value=self.folder / 'Documents')
+        self.patch(main, 'webview2_version', return_value='1.0')
+        self.edge_module = self.patch(main, 'edge_module', return_value=None)  # Windowsで動かすときも，本物は読み込まない
+        self.shown = []
+        self.patch(main, 'show_error', self.shown.append)
+        self.addCleanup(webview.windows.clear)
+
+    def patch(self, target, name, *value, **options):
+        patch = mock.patch.object(target, name, *value, **options)
+        self.addCleanup(patch.stop)
+        return patch.start()
+
+    def run_main(self, gui):
+        """run() を最後まで動かし，終了コードを返す．"""
+        self.given = self.patch(webview, 'initialize', return_value=gui)
+        self.patch(os, '_exit', side_effect=fake_exit)
+        with self.assertRaises(Exit) as raised:
+            main.run()
+        for window in webview.windows:
+            window.events.loaded.set()  # 画面を待つスレッドを残さない
+        if getattr(gui, 'failure', None):
+            raise gui.failure
+        return raised.exception.args[0]
+
+
+class WindowTest(MainCase):
+    def test_cache_folder(self):
+        """WebView2の一時フォルダは，閉じた直後に消せなくても，残さない．ActionsのWindowsで，WebView2が3秒で終わらず，残った．"""
+        seen, remove = [], main.shutil.rmtree
+
+        def busy(folder, ignore_errors=False):
+            seen.append(Path(folder))
+            if len(seen) > 2:  # はじめの2回は，まだ開いている
+                remove(folder, ignore_errors)
+
+        def work(window):
+            (Path(webview._state['storage_path']) / 'EBWebView').mkdir(parents=True)
+
+        self.patch(main.shutil, 'rmtree', busy)
+        self.assertEqual(self.run_main(Gui(work)), 0)
+        self.assertEqual((len(seen), seen[0].exists()), (3, False))
+
+        # いつまでも消せなくても，終わる
+        folder = self.folder / 'busy'
+        folder.mkdir()
+        self.patch(main.shutil, 'rmtree', lambda *args, **options: None)
+        began = time.monotonic()
+        main.sweep(folder, 0.3)
+        self.assertLess(time.monotonic() - began, 2)
+
+    def test_window(self):
+        self.patch(main, 'work_area', return_value=None)
+        gui = Gui()
+        self.assertEqual(self.run_main(gui), 0)
+        window = gui.window
+        self.assertEqual(self.given.call_args.args, ('edgechromium',))  # PYWEBVIEW_GUI で別のものにさせない
+        self.assertEqual((window.title, window.initial_width, window.initial_height), ('UM-center', 1440, 860))
+        self.assertEqual((window.min_size, window.maximized, window.initial_x), ((1024, 600), False, None))
+        self.assertTrue(window.resizable and window.text_select)
+        page = urlsplit(window.real_url)
+        self.assertEqual((page.scheme, page.fragment), ('file', 'app'))
+        self.assertEqual(Path(url2pathname(page.path)), ROOT / 'web' / 'index.html')
+        self.assertEqual(self.shown, [])
+
+    def test_file_that_grows_too_long(self):
+        """文字でないデータは，pywebviewが画面へ渡す文にすると，9倍ほどになる．文がWebView2の上限を超えるファイルは，黙って開けないので，断る．"""
+        picked, results = [], {}
+
+        def work(window):
+            for name, data in contents.items():
+                path = self.folder / f'{name}.log'
+                path.write_bytes(data)
+                picked[:] = [str(path)]
+                before = len(gui.scripts)
+                js_bridge_call(window, 'open_file', ['log'], '1')  # 本物のpywebviewの通り道
+                end = time.monotonic() + 5
+                while time.monotonic() < end and len(gui.scripts) == before:
+                    time.sleep(0.01)
+                results[name] = gui.scripts[-1]
+
+        self.assertLess(api.TEXT_LIMIT, 2**29 - 24 - 10000)  # WebView2（V8）の文字列の上限
+        self.patch(api, 'TEXT_LIMIT', 20000)
+        contents = {'乱数': bytes(range(256)) * 8, 'FF': b'\xff' * 3000, '引用符': b'"' * 3000, '円記号': b'\\' * 3000, "'": b"'" * 6000,
+                    '改行だけ': b'\n' * 5000, 'ログ': f'{GGA}\r\n'.encode() * 170, '途中から文字でない': f'{GGA}\r\n'.encode() * 100 + b'\x00' * 2000}  # fmt: skip
+        gui = Gui(work, picked)
+        self.assertEqual(self.run_main(gui), 0)
+        word = json.dumps('文字でないデータ')[1:-1].replace('\\', '')
+        refused = {name for name, script in results.items() if word in script.replace('\\', '')}
+        self.assertEqual(refused, {'FF', '引用符', '円記号', "'", '改行だけ', '途中から文字でない'})
+        for name, script in results.items():
+            self.assertLess(len(script), 20000 + 2000, name)  # 2000は，前後に付く文
+
+    def test_only_the_api_goes_to_the_page(self):
+        """本物のpywebviewが，画面へ出す関数の一覧．"""
+        gui = Gui()
+        self.run_main(gui)
+        text = re.search(r"_createApi\(JSON\.parse\('(.*?)'\)\)", '\n'.join(gui.scripts))[1]
+        self.assertEqual({item['func'] for item in json.loads(text)}, NAMES)
+
+    def test_japanese_folder(self):
+        """利用者名やフォルダ名に，日本語，空白，URLで意味のある文字があるとき．"""
+        folder = self.folder / '鳥人間 電装班' / 'a#b%20c?&d'
+        self.patch(main, 'base_dir', lambda: folder)
+        gui = Gui()
+        self.run_main(gui)
+        page = urlsplit(gui.window.real_url)
+        self.assertTrue(gui.window.real_url.isascii())
+        self.assertEqual((Path(url2pathname(page.path)), page.fragment), (folder / 'web' / 'index.html', 'app'))
+
+    def test_cannot_open(self):
+        """窓を出す部品が動かないとき．理由を出し，終了コード1で終わる．"""
+        gui = Gui()
+        gui.create_window = mock.Mock(side_effect=RuntimeError(SECRET))
+        self.assertEqual(self.run_main(gui), 1)
+        self.assertEqual(self.shown, ['画面を開けません．RuntimeError'])
+
+    def test_no_webview2(self):
+        self.patch(sys, 'platform', 'win32')
+        self.patch(main, 'webview2_version', return_value=None)
+        create = self.patch(webview, 'create_window')
+        self.assertEqual(main.run(), 1)
+        self.assertEqual(self.shown, ['画面を開けません．WebView2ランタイムがありません'])
+        create.assert_not_called()
+
+    def test_page_never_comes(self):
+        self.patch(main, 'LOAD_LIMIT', 0.01)
+        for loaded, closed, count in ((True, False, 0), (False, True, 0), (False, False, 1)):
+            window = webview.Window('x', 'x', 'x')
+            if loaded:
+                window.events.loaded.set()
+            if closed:
+                window.events.closed.set()
+            main.watch(window)
+            self.assertEqual(len(self.shown), count)
+        self.assertRegex(self.shown[0], JAPANESE)
+
+
+class SizeTest(MainCase):
+    def test_placement(self):
+        """値は手計算．場所は，表示倍率100%に直した，タスクバーを除いた範囲．"""
+        for name, area, expected in (
+            ('1920×1080', (0, 0, 1920, 1040), (1440, 860, 240, 90, (1024, 600), False)),
+            ('1440×900', (0, 0, 1440, 860), (1440, 860, 0, 0, (1024, 600), False)),
+            ('左にタスクバー', (60, 0, 1860, 1080), (1440, 860, 270, 110, (1024, 600), False)),
+            ('1366×768', (0, 0, 1366, 728), (1366, 728, 0, 0, (1024, 600), True)),
+            ('1920×1080の125%', (0, 0, 1536, 825.6), (1440, 825, 48, 0, (1024, 600), True)),
+            ('1920×1080の150%', (0, 0, 1280, 680), (1280, 680, 0, 0, (1024, 600), True)),
+            ('1366×768の150%', (0, 40 / 1.5, 1366 / 1.5, 728 / 1.5), (910, 485, 0, 26, (910, 485), True)),
+        ):
+            with self.subTest(name):
+                got = main.placement(area)
+                self.assertEqual(tuple(got[k] for k in ('width', 'height', 'x', 'y', 'min_size', 'maximized')), expected)
+                self.assertTrue(all(isinstance(got[k], int) for k in ('width', 'height', 'x', 'y')))
+
+    def test_window_fits(self):
+        """pywebviewが受け取る大きさ．"""
+        self.patch(main, 'work_area', lambda: (0, 0, 1366, 728))
+        gui = Gui()
+        self.run_main(gui)
+        window = gui.window
+        self.assertEqual((window.initial_width, window.initial_height, window.maximized), (1366, 728, True))
+
+    def test_work_area(self):
+        """150%の1920×1080で，タスクバーが上にあるとき．"""
+        user32 = mock.Mock()
+        user32.GetDpiForSystem.return_value = 144
+
+        def info(action, _, out, __):
+            self.assertEqual(action, 0x30)
+            out._obj[:] = (0, 60, 1920, 1080)
+            return 1
+
+        user32.SystemParametersInfoW.side_effect = info
+        self.patch(sys, 'platform', 'win32')
+        load = self.patch(ctypes, 'WinDLL', return_value=user32, create=True)
+        self.assertEqual(main.work_area(), (0, 40, 1280, 680))
+        self.assertEqual([call[0] for call in user32.mock_calls][0], 'SetProcessDPIAware')  # 先に呼ばないと，倍率が1になる
+        user32.SystemParametersInfoW.side_effect = lambda *_: 0
+        self.assertIsNone(main.work_area())
+        load.side_effect = OSError
+        self.assertIsNone(main.work_area())
+
+
+class DialogTest(MainCase):
+    def test_types(self):
+        """本物のpywebviewが受け付ける書き方か．窓を開く前に，ここで例外になる．"""
+        for types_ in (*main.OPEN_TYPES.values(), *main.SAVE_TYPES.values(), (main.EVERY,)):
+            for text in types_:
+                self.assertTrue(parse_file_type(text)[1].startswith('*.'))
+        self.assertEqual(set(main.OPEN_TYPES), {'log', 'config', 'rtcm'})
+
+    def test_dialogs(self):
+        logs = self.folder / 'Documents' / 'UM-center'
+        other = self.folder / '電装班'
+        other.mkdir()
+
+        def work(window):
+            api = window._js_api
+            gui.results = [api.save_file('um982_static_1.csv', '\ufeff方位\r\n')]  # やめた
+            (self.folder / 'Documents').mkdir()
+            gui.results.append(api.open_file('config'))
+            logs.mkdir()
+            gui.picked = (str(other / '結果.csv'),)
+            gui.results.append(api.save_file('um982_static_1.csv', '\ufeff方位\r\n'))
+            gui.results.append(api.open_file('log'))
+            gui.results.append(api.open_file('rtcm'))
+
+        gui = Gui(work)
+        self.run_main(gui)
+        path = str(other / '結果.csv')
+        cancel = {'ok': False, 'path': '', 'text': '', 'error': ''}
+        text = '\ufeff方位\r\n'.encode().decode('latin-1')
+        self.assertEqual(gui.results, [
+            cancel, cancel, {**cancel, 'ok': True, 'path': path}, {**cancel, 'ok': True, 'path': path, 'text': text}, {**cancel, 'ok': True, 'path': path},
+        ])  # fmt: skip
+        open_, save = webview.FileDialog.OPEN, webview.FileDialog.SAVE
+        csv, every = 'CSV (*.csv)', 'すべてのファイル (*.*)'
+        # 始めは記録のフォルダ．なければ，あるところまで戻る．選んだあとは，そのフォルダ
+        self.assertEqual(gui.dialogs, [
+            (save, str(self.folder), False, 'um982_static_1.csv', (csv, every)),
+            (open_, str(self.folder / 'Documents'), False, '', ('設定ファイル (*.txt)', every)),
+            (save, str(logs), False, 'um982_static_1.csv', (csv, every)),
+            (open_, str(other), False, '', ('ログ (*.log;*.txt;*.nmea)', every)),
+            (open_, str(other), False, '', ('RTCM (*.rtcm;*.rtcm3;*.bin;*.dat)', every)),
+        ])  # fmt: skip
+
+
+class BrowserTest(MainCase):
+    """WebView2の起動引数．"""
+
+    def edge(self, change=True):
+        """本物の edgechromium.py を，偽物の.NETの上で動かし，WebView2が始まるときに渡っている引数を返す．changeなら，set_browser() を通す．"""
+        given = []
+
+        class View(mock.MagicMock):
+            def EnsureCoreWebView2Async(self, *args):
+                given.append((self.CreationProperties.AdditionalBrowserArguments, args))
+
+        names = [
+            'clr', 'winreg', 'System', 'System.Windows', 'System.Windows.Forms', 'System.Collections', 'System.Collections.Generic',
+            'System.Diagnostics', 'System.Drawing', 'System.Globalization', 'System.Threading', 'System.Threading.Tasks',
+            'Microsoft', 'Microsoft.Web', 'Microsoft.Web.WebView2', 'Microsoft.Web.WebView2.Core', 'Microsoft.Web.WebView2.WinForms',
+        ]  # fmt: skip
+        os.environ['Path'] = ''
+        with mock.patch.dict(sys.modules, {name: mock.MagicMock() for name in names}):
+            sys.modules.pop('webview.platforms.edgechromium', None)
+            from webview.platforms import edgechromium
+
+            sys.modules.pop('webview.platforms.edgechromium')
+            edgechromium.CoreWebView2CreationProperties = lambda: types.SimpleNamespace(set_IsInPrivateModeEnabled=mock.Mock())
+            edgechromium.WebView2 = View
+            if change:
+                self.edge_module.return_value = edgechromium
+                main.set_browser(webview)
+                self.edge_module.return_value = None
+            edgechromium.EdgeChrome(mock.MagicMock(), webview.Window('x', 'x', 'x'), 'x')
+        self.assertEqual([args for _, args in given], [(None,)])  # pywebviewの呼び方のまま，1回だけ
+        return given[0][0]
+
+    def test_timers(self):
+        words = self.edge().split()
+        self.assertLessEqual(
+            {'--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'}, set(words)
+        )
+        features = [word.split('=')[1].split(',') for word in words if word.startswith('--disable-features=')]
+        self.assertEqual(len(features), 1)
+        self.assertIn('CalculateNativeWinOcclusion', features[0])
+        # pywebviewの引数を消していない
+        before = self.edge(change=False).split()
+        inner = [word for word in before if word.startswith('--disable-features=')]
+        self.assertLessEqual({name for word in inner for name in word.split('=')[1].split(',')}, set(features[0]))
+        self.assertLessEqual(set(before) - set(inner), set(words))
+
+    def test_environment(self):
+        """WebView2が読む環境変数は残さない．開発用に，遠隔操作の口を開く値を入れている人がいる．
+
+        引数を渡すのにも使わない．管理者で動くActionsのWindowsでは届かず，最小化すると間引かれた．
+        """
+        os.environ[ARGUMENTS] = '--remote-debugging-port=9222 --remote-allow-origins=*'
+        os.environ['WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER'] = 'x'
+        seen = {}
+        self.run_main(Gui(lambda window: seen.update(os.environ)))
+        self.assertTrue(seen)
+        self.assertEqual([name for name in (ARGUMENTS, 'WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER') if name in seen], [])
+        self.edge_module.assert_called_once_with()
+
+    def test_debug_port(self):
+        """遠隔操作の口は，試験用の環境変数に正しい番号があるときだけ開く．"""
+        self.addCleanup(webview.settings.__setitem__, 'REMOTE_DEBUGGING_PORT', None)
+        for value, port in ((None, None), ('9333', 9333), ('', None), ('1', None), ('0', None), ('80', None), ('yes', None), ('９３３３', None), ('99999', None), ('9222 --x', None), (None, None)):
+            with self.subTest(value=value):
+                os.environ.pop(main.DEBUG_PORT, None)
+                if value is not None:
+                    os.environ[main.DEBUG_PORT] = value
+                os.environ[ARGUMENTS] = '--remote-debugging-port=9222'
+                everything = self.edge() + ' ' + os.environ.get(ARGUMENTS, '')
+                self.assertEqual(re.findall(r'--remote-debugging\S*', everything), [f'--remote-debugging-port={port}'] if port else [])
+
+    def test_same_in_selftest(self):
+        """--selftest も，同じ引数で開く．"""
+        self.patch(main, 'work_area', return_value=None)
+        set_browser = self.patch(main, 'set_browser', side_effect=RuntimeError('ここまで'))
+        output = self.folder / 'selftest.json'
+        self.assertEqual(main.selftest(output), 1)
+        set_browser.assert_called_once()
+        result = json.loads(output.read_text(encoding='utf-8'))
+        self.assertIn('ここまで', result['error'])
+        self.assertEqual((result['documents'], result['work_area']), (str(self.folder / 'Documents'), None))
+
+
+class PasswordTest(MainCase):
+    def test_nowhere(self):
+        """pywebviewの詳しい記録を出していても，パスワードがどこにも残らない．"""
+        caster = Caster(user='wasa', password=SECRET, period=0.1)
+        caster.start()
+        self.addCleanup(caster.stop)
+        good = {'kind': 'ntrip', 'host': '127.0.0.1', 'port': caster.port, 'mount': 'TEST', 'user': 'wasa', 'password': SECRET, 'gga': 0}
+        bad = {**good, 'password': SECRET + 'x'}
+        mixed = {**good, 'host': f'wasa:{SECRET}@127.0.0.1'}
+        broken = {**good, 'port': SECRET, 'gga': SECRET}
+
+        def call(window, name, *args):
+            """画面から呼ばれたときの，本物のpywebviewの通り道．"""
+            before = len(gui.scripts)
+            js_bridge_call(window, name, list(args), '1')
+            end = time.monotonic() + 5
+            while time.monotonic() < end and not any(f'[\\"{name}\\"]' in script for script in gui.scripts[before:]):
+                time.sleep(0.01)
+            self.assertGreater(len(gui.scripts), before, name)
+
+        def work(window):
+            for config in (good, bad, mixed, broken, SECRET, [SECRET]):
+                call(window, 'corr_list', config)
+                call(window, 'corr_open', config)
+                time.sleep(0.3)
+                call(window, 'poll')
+                if config in (good, bad, mixed):  # 画面が保存する形．番号の欄には，数しか入らない
+                    call(window, 'save', {'corr': config})
+                    saved.append((self.folder / '.config' / 'UM-center' / 'settings.json').read_text(encoding='utf-8'))
+            call(window, 'corr_open')  # 引数が足りない
+            call(window, 'corr_open', good, good)  # 多い
+            with mock.patch.object(window._js_api._corr, 'open', side_effect=RuntimeError(SECRET)):
+                call(window, 'corr_open', good)
+            with mock.patch.object(window._js_api._store, 'save', side_effect=OSError(5, SECRET)):
+                call(window, 'save', {'corr': good})
+            call(window, 'open_file', SECRET)
+            call(window, 'write', SECRET)  # 命令の欄に書いてしまったとき
+
+        gui, out, log, saved = Gui(work), io.StringIO(), io.StringIO(), []
+        logger = logging.getLogger('pywebview')
+        self.addCleanup(logger.setLevel, logger.level)
+        logger.setLevel(logging.DEBUG)  # PYWEBVIEW_LOG=DEBUG と同じ
+        handler = next(h for h in logger.handlers if type(h) is logging.StreamHandler)
+        self.addCleanup(handler.setStream, handler.setStream(log))
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            self.assertEqual(self.run_main(gui), 0)
+        files = [path for path in self.folder.rglob('*') if path.is_file()]
+        self.assertEqual([path.name for path in files], ['settings.json'])
+        everything = {
+            '標準出力': out.getvalue(), '記録': log.getvalue(), '画面': '\n'.join(gui.scripts), '知らせ': '\n'.join(self.shown),
+            '設定': '\n'.join(saved),
+        }  # fmt: skip
+        self.assertEqual(everything['設定'].count('"user": "wasa"'), 3)
+        self.assertIn('loaded event fired', everything['記録'])  # 記録を本当に取れているか
+        # 画面へ渡す文は，JSONの \\u8a8d の形で，記号が何重かになっている．記号を除いて比べる
+        self.assertIn(json.dumps('認証の失敗')[1:-1].replace('\\', ''), everything['画面'].replace('\\', ''))
+        words = [SECRET, 'himitsu', *(base64.b64encode(f'wasa:{word}'.encode()).decode()[:20] for word in (SECRET, SECRET + 'x'))]
+        for place, text in everything.items():
+            for word in words:
+                self.assertNotIn(word, text, place)
+
+
+# ---- 終わり方 ----
+
+
+class Part:
+    def __init__(self, name, log, seconds=0.0, error=None):
+        self.name, self.log, self.seconds, self.error = name, log, seconds, error
+
+    def close(self):
+        self.log.append(self.name)
+        time.sleep(self.seconds)
+        if self.error:
+            raise self.error
+
+
+class EndingTest(MainCase):
+    def finish(self, *parts, code=0):
+        exit_ = self.patch(os, '_exit', side_effect=fake_exit)
+        ending = main.Ending(*parts)
+        started = time.monotonic()
+        with self.assertRaises(Exit):
+            ending.finish(code)
+        exit_.assert_called_once_with(code)
+        return time.monotonic() - started
+
+    def test_order(self):
+        log = []
+        self.assertLess(self.finish(Part('corr', log, 0.1), Part('link', log)), 1)
+        self.assertEqual(log, ['corr', 'link'])
+
+    def test_error(self):
+        log = []
+        self.finish(Part('corr', log, error=RuntimeError(SECRET)), Part('link', log), code=1)
+        self.assertEqual(log, ['corr', 'link'])
+
+    def test_closed_first(self):
+        """窓が閉じたらすぐに閉じ始め，2度は閉じない．待つ長さは，閉じたときから数える．"""
+        log = []
+        ending = main.Ending(Part('corr', log), Part('link', log, 30))
+        ending.WAIT = 0.6
+        self.patch(os, '_exit', side_effect=fake_exit)
+        started = time.monotonic()
+        ending.start()
+        ending.start()
+        time.sleep(0.4)
+        with self.assertRaises(Exit):
+            ending.finish(0)
+        self.assertAlmostEqual(time.monotonic() - started, 0.6, delta=0.2)
+        self.assertEqual(log, ['corr', 'link'])
+        self.assertEqual(main.Ending.WAIT, 3)
+
+    def test_run_closes_both(self):
+        log = []
+        self.patch(main.Corr, 'close', lambda _: log.append('corr'))
+        self.patch(main.Link, 'close', lambda _: log.append('link'))
+        self.run_main(Gui())
+        self.assertEqual(log, ['corr', 'link'])
+
+    def test_quit(self):
+        """画面の「終了」．"""
+        answers = []
+
+        def work(window):
+            answers.append(window._js_api.quit())
+            time.sleep(20)  # 窓が閉じても，残っているスレッド
+
+        started = time.monotonic()
+        self.assertEqual(self.run_main(Gui(work)), 0)
+        self.assertLess(time.monotonic() - started, 2)
+        self.assertEqual(answers, [{'ok': True, 'error': ''}])
+
+
+class ProcessTest(unittest.TestCase):
+    """本当にプロセスが終わるか．別のプロセスで run() を動かす．"""
+
+    def start(self, mode, *args):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        env = {**os.environ, **dict.fromkeys(('HOME', 'USERPROFILE', 'TMPDIR', 'TEMP', 'TMP'), folder.name), 'PYTHONUTF8': '1'}
+        process = subprocess.Popen(
+            [sys.executable, __file__, 'child', mode, *args], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        )
+        self.addCleanup(process.stdout.close)
+        self.addCleanup(process.stderr.close)
+        self.addCleanup(lambda: process.poll() is None and process.kill())
+        return process
+
+    def ended(self, process):
+        """「閉じる」と出てから終わるまでの秒数．"""
+        for line in process.stdout:
+            if line.strip() == b'close':
+                break
+        started = time.monotonic()
+        self.assertEqual(process.wait(20), 0, process.stderr.read().decode())
+        return time.monotonic() - started
+
+    def test_recording(self):
+        """記録しながら補正データも受けている最中に窓を閉じても，記録は，届いた分がそのまま残る．"""
+        board, caster = Board(), Caster(period=0.05)
+        self.addCleanup(board.close)
+        caster.start()
+        self.addCleanup(caster.stop)
+        process = self.start('record', board.url, str(caster.port))
+        board._server.settimeout(30)  # 別のプロセスが起動するのを待つ長さ
+        board.accept()
+        data = b''.join(b'%06d,' % n + GGA.encode() + b'\r\n' for n in range(200000))
+        sent, live = 0, True
+        board.line.settimeout(0.5)
+
+        def feed():
+            nonlocal sent, live
+            try:
+                while sent < len(data):
+                    sent += board.line.send(data[sent : sent + 5000])
+                    time.sleep(0.002)
+            except OSError:
+                pass
+            live = False
+
+        thread = threading.Thread(target=feed)
+        thread.start()
+        self.assertLess(self.ended(process), 2)
+        thread.join(5)
+        self.assertFalse(live)  # 相手から見て，接続が切れている
+        (log,) = (self.folder / 'Documents' / 'UM-center').iterdir()
+        kept = log.read_bytes()
+        self.assertGreaterEqual(len(kept), 100000)
+        self.assertEqual(kept, data[: len(kept)])
+
+    def test_stuck(self):
+        """記録先の書き込みが戻らず，link.close() が止まるとき．最大3秒で終わる．"""
+        board = Board()
+        self.addCleanup(board.close)
+        process = self.start('stuck', board.url)
+        board._server.settimeout(30)
+        board.accept()
+        for _ in range(20):
+            board.send(GGA + '\r\n')
+            time.sleep(0.02)
+        self.assertTrue(2.5 < self.ended(process) < 4)
+        (log,) = (self.folder / 'Documents' / 'UM-center').iterdir()
+        kept = log.read_bytes()
+        self.assertTrue(kept)
+        self.assertEqual(kept, ((GGA + '\r\n') * 20).encode()[: len(kept)])
+
+    def test_window_never_returns(self):
+        """WebView2の後始末が戻らないとき．それでも必ず終わる．"""
+        process = self.start('never')
+        self.assertTrue(0.5 < self.ended(process) < 2)
+
+
+def child(mode, *args):
+    def work(window):
+        api = window._js_api
+        if args:
+            assert api.open(args[0], 115200)['ok']
+            assert api.record(True)['ok']
+        if mode == 'record':
+            assert api.corr_open({'kind': 'ntrip', 'host': '127.0.0.1', 'port': int(args[1]), 'mount': 'TEST'})['ok']
+            while not (now := api.poll())['corr']['sent'] or now['rec']['bytes'] < 100000:
+                time.sleep(0.02)
+        if mode == 'stuck':
+            while api.poll()['rec']['bytes'] < 300:
+                time.sleep(0.01)
+            file = api._link._session._file
+            api._link._session._file = mock.Mock(write=lambda data: time.sleep(60), close=file.close)
+            time.sleep(0.1)  # 次の行で，書き込みが止まる
+        threading.Thread(target=time.sleep, args=(60,)).start()  # 画面の返事を待ったまま残るスレッド
+        print('close', flush=True)
+
+    gui = Gui(work)
+    if mode == 'never':
+        main.Ending.GIVE_UP = 1
+        real = gui.create_window
+        gui.create_window = lambda window: (real(window), time.sleep(60))
+    webview.initialize = lambda _: gui
+    store._known_folder = lambda _: Path.home() / 'Documents'  # 本物の「ドキュメント」に書かない
+    main.webview2_version = lambda: '1.0'
+    main.edge_module = lambda: None
+    main.show_error = lambda text: print(text, file=sys.stderr)  # 小さな窓を出して止まらない
+    main.run()
+
+
+if __name__ == '__main__':
+    if sys.argv[1:2] == ['child']:
+        child(*sys.argv[2:])
+    else:
+        unittest.main()
