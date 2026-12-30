@@ -114,6 +114,14 @@ suite(() => {
     }
   });
 
+  scene('設定を読むのが遅く，先に1回描かれても，起動の待ちは，読んだあとの描画まで待つ', async (ui) => {
+    ui.keepSettings({ version: 1, prefs: { 'diag.bad': '3' } });
+    await ui.page.context().addInitScript(() => { const real = window.fetch; window.fetch = async (url, ...rest) => { if (/\/api\/load$/.test(url)) await new Promise((done) => setTimeout(done, 250)); return real(url, ...rest); }; });
+    const seen = [];
+    for (let i = 0; i < 5; i++) { await ui.page.reload(); await ui.booted(); seen.push((await ui.status()).say); }
+    A.deepEqual(seen, Array(5).fill('環境設定　使えない値 1　読めない行の割合の上限'));
+  });
+
   scene('補正データの「無音で切るまで」：つないでいる間に変えた値で，黙った配信局を切ってつなぎ直す', async (ui) => {
     const c = await ui.caster({ version: 1 });
     await fill(ui, to(c));
