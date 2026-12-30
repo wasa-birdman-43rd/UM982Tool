@@ -9,7 +9,7 @@ const FIXED = '変えられないキー　Esc，Enter，Tab，矢印，Alt，Alt
 
 let win = null, from = null; // from は，開く前にフォーカスのあった所
 let find, only, count, side, page, head, group = '', rows = [], opened = null, catching = null;
-let pressed = false, late = false; // 行のどこかを押している間と，その間に待たせた書き直し
+let pressed = false, late = false, presses = 0; // 行のどこかを押している間と，その間に待たせた書き直し．押した回数
 let going = null; // 欄を離れて値を決める間の，フォーカスの移り先
 let left = 0, top = 0, focusBack = null;
 let folded = false, fold = null; // 見出しだけにしているか．そのボタン
@@ -258,10 +258,10 @@ function sync() {
 PREFS.on(sync);
 /* 欄に打ったあと，ほかの行を押すと，押し下げで欄の値が決まる．そこで行が消えたり伸びたりすると，離すときには別の所になり，押したことにならない．
    離すまで，表を動かさない */
-document.addEventListener('pointerdown', (e) => { pressed = !!win && page.contains(e.target) && e.target !== page; }, true); // 送りの棒は page 自身．離した知らせが来ないことがある
+document.addEventListener('pointerdown', (e) => { presses++; pressed = !!win && page.contains(e.target) && e.target !== page; }, true); // 送りの棒は page 自身．離した知らせが来ないことがある
 const unpress = () => { pressed = false; if (late) sync(); };
 document.addEventListener('click', (e) => { if (e.target.type === 'checkbox') pressed = false; else unpress(); }, true); // 箱は，もう入れ替わっている．書き直しは，その値を受けたあと
-for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, () => setTimeout(unpress), true); // clickのあと．clickにならない押し方もある
+for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, () => { const own = presses; setTimeout(() => { if (own === presses || !pressed) unpress(); }); }, true); // clickのあと．clickにならない押し方もある．混んでいると，次に押したあとまで遅れるので，そのときは何もしない
 
 /* ---- 窓 ---- */
 /* 置ける所．ステータスバーには重ねない．「偽データ」の字を隠さないため */

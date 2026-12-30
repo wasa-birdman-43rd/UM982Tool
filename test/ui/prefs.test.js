@@ -391,6 +391,27 @@ test('「変えた項目だけ」：初期値へ書き直した行が消えて�
   A.deepEqual([await shown(), await ev(() => document.querySelector('#prefs').contains(document.activeElement))], [[], true]);
 });
 
+test('「変えた項目だけ」：前に離した分の後始末が，次に押したあとに来ても，離すまで表は動かない', async () => {
+  await p.locator('#prefs .top input[type=checkbox]').check();
+  const got = await ev(async () => {
+    PREFS.resetAll();
+    for (const [k, v] of [['diag.bad', 5], ['diag.useCorr', false], ['diag.len', 4]]) PREFS.set(k, v);
+    const box = (id) => document.querySelector(`#prefs tr[data-id="${id}"] input`), rows = () => [...document.querySelectorAll('#prefs tr[data-id]')].map((n) => n.dataset.id), send = (n, type) => n.dispatchEvent(new PointerEvent(type, { bubbles: true })), wait = () => new Promise((r) => setTimeout(r, 50));
+    const next = box('diag.useCorr'), out = [];
+    box('diag.bad').focus();
+    box('diag.bad').value = '2';
+    send(document.querySelector('#prefs-find'), 'pointerup'); // 混んでいると，この後始末は，下の押し下げのあとになる
+    send(next, 'pointerdown');
+    box('diag.bad').blur();
+    await wait();
+    out.push(PREFS.get('diag.bad'), rows());
+    send(next, 'pointerup');
+    await wait();
+    return [...out, rows()];
+  });
+  A.deepEqual(got, [2, ['diag.bad', 'diag.len', 'diag.useCorr'], ['diag.len', 'diag.useCorr']]);
+});
+
 test('戻す：1つは確認なし．全部は確認し，はじめに選んでいるのは「やめる」', async () => {
   await ev(() => { PREFS.set('zz.number', 5); PREFS.set('diag.len', 4); });
   A.ok(await row('zz.number').evaluate((n) => n.classList.contains('W')));
