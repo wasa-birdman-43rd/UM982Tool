@@ -194,9 +194,10 @@
 
 | こと | 今の扱い | どうすれば片付くか |
 |---|---|---|
-| ESP用のファイルに入る部品の内訳．ESP-IDFの中のFreeRTOS，newlib，lwIP，Mbed TLSなど | 確かめていない．載せたのはarduino-esp32とESP-IDFの2つだけ．手元の写しに，ほかの部品の材料がなかった | Actionsの組み立てで，結び付けたものの一覧（`.map`）を残し，入った部品の条文を写して足す |
+| ESP用のファイルに入る部品の内訳．ESP-IDFの中のFreeRTOS，newlib，lwIP，Mbed TLSなど | 確かめていない．載せたのはarduino-esp32とESP-IDFの2つだけ．手元の写しに，ほかの部品の材料がなかった．文書，README，リリースの説明に「全部ではない」と書いた．**配る前に片付けるのがよい．** 少なくともFreeRTOS（MIT）は，表示を載せる条件がある | Actionsの`esp`の注釈「ESP用のファイルに結び付いた部品」と，成果物`artifacts-esp`の`.map`を見て，入った部品の条文を写して足す |
+| `arduino-esp32-source.tar.gz` | 作る命令は，同じ形の空のファイルでだけ動かした．Actionsでは，まだ作っていない | PRのActionsの`esp`と`package`の結果を見る |
 | ESP-IDFの条文 | 手元のESP-IDFのファイルにあるライセンスの印（`Apache-2.0`）だけで書いた．ESP-IDFの配布物の`LICENSE`は見ていない | ESP-IDFの同じ版の`LICENSE`と見比べる |
 | Windows用のPythonに入っているXZ Utils，HACL*，libffiの版 | 版は分からないと書いた．XZ Utilsの条文は，5.8.4のもの | Python 3.12.10のWindows用の組み立ての材料を見て，その版の条文に替える |
 | Pythonの中の部品の一覧 | Pythonの文書のライセンスのページは，3.12.10のものでなく，手元で取れた新しい版の写しから，3.12.10に入っているものを選んだ．このページにない部品（BLAKE2など）は，調べきれていない | 3.12.10のソースの配布物で見比べる |
 | proxy_toolsのライセンス | 情報の欄（MIT）と，ソースの表示（BSD）が食い違う．両方を書いた | 作者に聞くか，使わないpywebviewの版を待つ |
-| Actionsで組み立てた本物のexeの中身 | 手元のWine（Python 3.12.10，PyInstaller 6.22.3）で組んだexeで，文書が入っていることと，載せ忘れがないことを見た．Windowsでは，まだ見ていない | PRのActionsの`windows`の結果を見る |
+| Actionsで組み立てた本物のexeの中身 | 手元のWine（Python 3.12.10，PyInstaller 6.22.3）で組んだexeで，文書が入っていることと，載せ忘れがないことを見た．PATHにUniversal C Runtimeがあるときに，それが外れることも，手元のWineで見た．Windowsでは，まだ見ていない．外したexeが起動することも，本物のWindows 10と11では見ていない | PRのActionsの`windows`の結果と，注釈の「入っているDLL」を見る |

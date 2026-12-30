@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / 'tools'), str(ROOT / 'packaging')]
 import version  # noqa: E402
 from check import annotate, digest, kill_tree  # noqa: E402
+from licenses import windows_own  # noqa: E402
 
 ICON = ROOT / 'packaging' / 'UM-center.ico'
 LICENSES = ('LICENSE', 'THIRD_PARTY_LICENSES.txt', 'web/licenses.js')
@@ -93,13 +94,23 @@ def icon_faults(exe, icon=ICON):
     return [f'{head[0] or 256} pxの絵が違う' for (head, one), (_, other) in zip(have, want) if one != other]
 
 
-def license_faults(exe):
-    """exeに入っているライセンスの文書と，元のファイルの違い．なければ空．"""
+def contents(exe):
     from PyInstaller.archive.readers import CArchiveReader
 
-    archive = CArchiveReader(str(exe))
+    return CArchiveReader(str(exe))
+
+
+def dlls(exe):
+    """exeに入っているDLLの名前"""
+    return sorted(Path(name.replace('\\', '/')).name for name in contents(exe).toc if name.lower().endswith('.dll'))
+
+
+def license_faults(exe):
+    """exeに入っているライセンスの文書と，元のファイルの違い．文書に載せていない，Windowsの部品．なければ空．"""
+    archive = contents(exe)
     inside = {name.replace('\\', '/'): name for name in archive.toc}
     faults = [f'{name}：入っていない' for name in LICENSES if name not in inside]
+    faults += [f'{name}：Windowsに付いているのに，入っている' for name in dlls(exe) if windows_own(name)]
     return faults + [f'{name}：元のファイルと違う' for name in LICENSES if name in inside and archive.extract(inside[name]) != (ROOT / name).read_bytes()]
 
 
@@ -147,6 +158,7 @@ def main(target):
                 print('exeのライセンスの文書が違う', *lack, sep='\n')
                 return 1
             lines.append(f'ライセンス：{"，".join(LICENSES)} が，元と同じ中身で入っている')
+            lines.append(f'入っているDLL：{"，".join(dlls(exe))}')
             japanese = folder / '鳥人間 電装班'
             (japanese / 'temp').mkdir(parents=True)
             moved = shutil.copy(exe, japanese / exe.name)

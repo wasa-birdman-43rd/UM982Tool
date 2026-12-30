@@ -1,17 +1,22 @@
 """部品のライセンスの文書（tools/licenses.py）の試験．作ったものとのずれ，部品の版とのずれ，exeに入るものの載せ忘れ．"""
 
+import contextlib
 import importlib.metadata
+import io
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / 'tools'), str(ROOT / 'packaging')]
 import licenses  # noqa: E402
+import run_selftest  # noqa: E402
 import version  # noqa: E402
 
 SITE = 'C:\\Python\\Lib\\site-packages\\'
@@ -20,6 +25,37 @@ SITE = 'C:\\Python\\Lib\\site-packages\\'
 def words(text):
     """改行と空白の違いを除いた文"""
     return ' '.join(text.split())
+
+
+def original_faults(path=None):
+    """手元に入っている部品に付いてきたものと，文書の原文の違い．path：部品を探すフォルダの一覧．(違い，見た部品の名前)
+
+    ・その部品の条文は，1件の本文に入っている
+    ・部品の中に写された部品（setuptools/_vendor/）の条文は，その部品の1件と比べる．文書にないものは見ない（exeに入ったら，組み立てが止まる）
+    ・本文の「---- 場所」の下は，その場所のファイルにある文と同じ
+    """
+    entries = {licenses.plain(e['名前'].split('（')[0]) + e.get('入っている所', '').partition(' ')[0]: e for e in licenses.parts() if e['id'].startswith('exe-')}
+    faults, seen = [], set()
+    for name in licenses.requirements():
+        found = next(iter(importlib.metadata.distributions(name=name, **({} if path is None else {'path': path}))), None)
+        if found is None:
+            continue  # exeのための部品は，Windowsにだけある
+        for file in found.files or []:
+            place = file.as_posix()
+            text = re.fullmatch(r'(?:(\w+)/_vendor/([^/]+)-([^/-]+)|[^/]+)\.dist-info/(?:licenses/)?(?:LICENSE|COPYING)[^/]*', place)
+            entry = entries.get(licenses.plain(text[2]) + text[1] if text and text[2] else name)
+            if not entry:
+                continue
+            seen.add(entry['id'])
+            blocks = re.findall(rf'^---- {re.escape(place)}\n\n(.*?)(?=\n---- |\Z)', entry['本文'], re.M | re.S)
+            if not text and not blocks:
+                continue
+            body = words(file.locate().read_text(encoding='utf-8'))
+            if text and body not in words(entry['本文']) or any(words(block) not in body for block in blocks):
+                faults.append(f'{place}：{entry["id"]} の本文と違う')
+            if text and text[3] and text[3] != entry['版']:
+                faults.append(f'{place}：{entry["id"]} の版は {entry["版"]}')
+    return faults, seen
 
 
 class RepositoryTest(unittest.TestCase):
@@ -61,18 +97,29 @@ class RepositoryTest(unittest.TestCase):
 
     def test_originals(self):
         """手元に入っている部品に付いてきた条文が，文書の原文と同じ．版を変えたとき，番号だけを直しても落ちる"""
-        listed = {licenses.plain(e['名前'].split('（')[0]): e for e in licenses.parts() if '入っている所' not in e}
-        seen = set()
-        for name in licenses.requirements():
-            try:
-                files = importlib.metadata.distribution(name).files or []
-            except importlib.metadata.PackageNotFoundError:
-                continue  # exeのための部品は，Windowsにだけある
-            for file in files:
-                if name in listed and re.search(r'\.dist-info/(licenses/)?(LICENSE|COPYING)[^/]*$', file.as_posix()):
-                    self.assertIn(words(file.locate().read_text(encoding='utf-8')), words(listed[name]['本文']), file)
-                    seen.add(name)
-        self.assertLessEqual({'pywebview', 'bottle', 'typing-extensions'}, seen)
+        faults, seen = original_faults()
+        self.assertEqual(faults, [])
+        self.assertLessEqual({'exe-pywebview', 'exe-bottle', 'exe-typing-extensions'}, seen)
+
+    def test_notices_inside(self):
+        """部品の中の，別の人の表示．条文のファイルがなく，見落としやすいもの"""
+        body = {e['id']: e['本文'] for e in licenses.parts()}
+        mit = (ROOT / 'LICENSE').read_text(encoding='utf-8').split('\n\n', 2)[2]
+        for name, needs in {
+            'exe-python-core': ('Unicode Character Database\n---', 'UNICODE LICENSE V3', 'Copyright © 1991-2026 Unicode, Inc.', 'this copyright and permission notice appear in\n  associated Documentation.'),
+            'exe-packaging': ('# Copyright (c) 2017-present Ofek Lev <oss@ofek.dev>', '# The above copyright notice and this permission notice shall be included in all copies'),
+            'exe-pywebview-npo': ('v0.8.1 (c) Kyle Simpson', '配布物の原文ではない', mit),
+        }.items():
+            for need in needs:
+                self.assertIn(words(need), words(body[name]), name)
+
+    def test_firmware_is_not_complete(self):
+        """.bin に入る部品の内訳を確かめるまで，全部だと読める書き方をしない．文書，README，リリースの説明のどれにも書く"""
+        esp = licenses.make()[licenses.TEXT].split('\nESP用のファイルに入っている部品\n')[1]
+        self.assertIn('この一覧は，全部ではない．', esp.split('\n- ')[0])
+        self.assertIn('FreeRTOS', esp.split('\n- ')[0])
+        for name in ('README.md', 'packaging/release.md'):
+            self.assertRegex((ROOT / name).read_text(encoding='utf-8').split('\n## ライセンス\n')[1].split('\n## ')[0], 'ESP用のファイル.*全部では(ない|ありません)', name)
 
     def test_goes_into_the_exe(self):
         """exeに入れるものと，--selftest が見るもの．本物のexeの中身は packaging/run_selftest.py が見る"""
@@ -106,6 +153,45 @@ class ExeTest(unittest.TestCase):
             [],
         )  # fmt: skip
 
+    def spec(self, *binaries):
+        """packaging/UM-center.spec を，PyInstallerの偽物で動かす．exeに入れるDLLなどの一覧を返す"""
+        given = {}
+        analysis = types.SimpleNamespace(scripts=[], pure=[], datas=[], binaries=[(re.split(r'[\\/]', path)[-1], path, 'BINARY') for path in binaries])
+        listed = next(e['版'] for e in licenses.parts() if e['id'] == 'exe-python')
+        # 英語のWindowsの組み立ては，出力の文字コードがcp1252．出せない字があると，標準出力は例外になり，標準エラーは番号に替わる
+        out, said = (io.TextIOWrapper(io.BytesIO(), 'cp1252', errors=errors) for errors in ('strict', 'backslashreplace'))
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(said), tempfile.TemporaryDirectory() as work, mock.patch('platform.python_version', return_value=listed):
+            names = {'SPECPATH': str(ROOT / 'packaging'), 'workpath': work, 'Analysis': lambda *_, **__: analysis, 'PYZ': lambda pure: pure}
+            names['EXE'] = lambda _pyz, _scripts, inside, *_, **__: given.update(inside=[name for name, *_ in inside])
+            exec(compile((ROOT / 'packaging/UM-center.spec').read_text(encoding='utf-8'), 'UM-center.spec', 'exec'), names)
+        said.flush()
+        return given['inside'], said.buffer.getvalue().decode('cp1252')
+
+    def test_windows_own(self):
+        """PATHのどこかにUniversal C Runtimeがあると，PyInstallerが入れようとする．Windows 10と11に付いているので，外す"""
+        own = ('ucrtbase.dll', 'api-ms-win-crt-runtime-l1-1-0.dll', 'api-ms-win-core-file-l1-2-0.dll', 'API-MS-Win-core-xstate-l2-1-0.dll')
+        ours = ('C:\\Python\\python312.dll', 'C:\\Python\\VCRUNTIME140.dll', 'C:\\Python\\DLLs\\_ssl.pyd', SITE + 'webview\\lib\\runtimes\\win-x64\\native\\WebView2Loader.dll')
+        inside, said = self.spec(*ours, *(f'C:\\Program Files\\jdk\\bin\\{name}' for name in own))
+        self.assertEqual(inside, ['python312.dll', 'VCRUNTIME140.dll', '_ssl.pyd', 'WebView2Loader.dll'])
+        for name in [*inside, *own]:  # 組み立ての記録に，入れたものと外したものが残る
+            self.assertIn(name, said)
+        self.assertEqual(self.faults(own[0]), ['ucrtbase.dll：packaging/licenses/ にない'])  # 認めたのではなく，入れない
+        for name in ('ucrtbased.dll', 'msvcp140.dll', 'my-api-ms-win-crt.dll', 'api-ms-win-crt-runtime-l1-1-0.dll.exe', 'sqlite3.dll'):
+            self.assertFalse(licenses.windows_own(name), name)
+        with self.assertRaises(SystemExit) as stopped:
+            self.spec(*ours, 'C:\\x\\msvcp140.dll')
+        self.assertIn('msvcp140.dll：packaging/licenses/ にない', str(stopped.exception))
+
+    def test_built_exe(self):
+        """できたexeの中身を見る所．Windowsの部品が入っていれば落ちる．入っているDLLの一覧を出す"""
+        files = {name: (ROOT / name).read_bytes() for name in run_selftest.LICENSES}
+        for more, faults in ((['python312.dll', 'sub\\libssl-3.dll', '_ssl.pyd'], []), (['ucrtbase.dll'], ['ucrtbase.dll：Windowsに付いているのに，入っている'])):
+            inside = {**files, **dict.fromkeys(more, b'')}
+            reader = types.SimpleNamespace(CArchiveReader=lambda _, inside=inside: types.SimpleNamespace(toc=inside, extract=inside.get))
+            with mock.patch.dict(sys.modules, {'PyInstaller': types.ModuleType('PyInstaller'), 'PyInstaller.archive': types.ModuleType('a'), 'PyInstaller.archive.readers': reader}):
+                self.assertEqual(run_selftest.license_faults('x.exe'), faults)
+                self.assertEqual(run_selftest.dlls('x.exe'), sorted(name.split('\\')[-1] for name in more if name.endswith('.dll')))
+
     def test_unknown(self):
         for file, name in (
             (SITE + 'numpy\\core\\a.py', 'numpy/core/a.py'),
@@ -118,6 +204,89 @@ class ExeTest(unittest.TestCase):
         ):
             self.assertEqual(self.faults(file), [f'{name}：packaging/licenses/ にない'])
         self.assertEqual(self.faults(python='3.12.99'), ['Python：組み立てるのは 3.12.99，packaging/licenses/ は 3.12.10'])
+
+
+class OriginalsTest(unittest.TestCase):
+    """Windowsにだけある部品の条文を見比べる所．部品のフォルダの作り物で見る"""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.site = Path(folder.name).resolve()
+        body = {e['id']: e['本文'] for e in licenses.parts()}
+        needs = licenses.requirements()
+        self.tool, self.pack = (f'{name}-{needs[name]}.dist-info' for name in ('setuptools', 'packaging'))
+        self.version = next(e['版'] for e in licenses.parts() if e['id'] == 'exe-setuptools-tomli')
+        self.tomli = f'setuptools/_vendor/tomli-{self.version}.dist-info/licenses/LICENSE'
+        self.files = {
+            f'{self.tool}/licenses/LICENSE': body['exe-setuptools'],
+            self.tomli: body['exe-setuptools-tomli'],
+            # exeに入らないので，文書にないもの
+            'setuptools/_vendor/autocommand-2.2.2.dist-info/LICENSE': 'GNU LESSER GENERAL PUBLIC LICENSE\nVersion 3',
+            f'{self.pack}/licenses/LICENSE.BSD': re.search(r'^---- LICENSE.BSD\n\n(.*?)(?=\n---- |\Z)', body['exe-packaging'], re.M | re.S)[1],
+            'packaging/licenses/__init__.py': '####\n' + (re.findall(r'^---- packaging/licenses/__init__.py\n\n(.*)', body['exe-packaging'], re.M | re.S) or [''])[0] + '\nimport re\n',
+        }
+
+    def faults(self):
+        shutil.rmtree(self.site)
+        for info in (self.tool, self.pack):
+            (self.site / info).mkdir(parents=True)
+            own = [name for name in self.files if name.startswith((info, info.split('-')[0] + '/'))]
+            (self.site / info / 'METADATA').write_text(f'Metadata-Version: 2.1\nName: {info.split("-")[0]}\nVersion: 1\n')
+            (self.site / info / 'RECORD').write_text(''.join(f'{name},,\n' for name in own))
+        for name, text in self.files.items():
+            (self.site / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.site / name).write_text(text, encoding='utf-8')
+        return original_faults([str(self.site)])
+
+    def test_same(self):
+        self.assertEqual(self.faults(), ([], {'exe-setuptools', 'exe-setuptools-tomli', 'exe-packaging'}))
+
+    def test_changed(self):
+        for name in self.files:
+            if 'autocommand' in name:
+                continue
+            with self.subTest(name=name):
+                kept = self.files[name]
+                self.files[name] = kept.replace('Permission', 'permission').replace('Redistribution', 'redistribution')
+                self.assertEqual([fault.split('：')[0] for fault in self.faults()[0]], [name])
+                self.files[name] = kept
+        newer = self.tomli.replace(self.version, '99.0')
+        self.files[newer] = self.files.pop(self.tomli)
+        self.assertEqual(self.faults()[0], [f'{newer}：exe-setuptools-tomli の版は {self.version}'])
+
+
+class LinkedTest(unittest.TestCase):
+    """.map から，ESP用のファイルに結び付いた部品を読む"""
+
+    # GNU ldの.mapの形．上の表にあるものだけが，結び付いたもの
+    MAP = """Archive member included to satisfy reference by file (symbol)
+
+/x/tools/esp32/lib/libfreertos.a(tasks.c.obj)
+                              /x/tools/esp32/lib/libesp_system.a(startup.c.obj) (vTaskStartScheduler)
+/x/esp-elf/lib/no-rtti/libc.a(libc_a-memcpy.o)
+                              /x/core/core.a(main.cpp.o) (memcpy)
+
+Discarded input sections
+
+ .text          0x00000000        0x0 /x/tools/esp32/lib/libunused.a(a.c.obj)
+
+Memory Configuration
+
+LOAD /x/tools/esp32/lib/libbt.a
+"""
+
+    def test_linked(self):
+        self.assertEqual(licenses.linked(self.MAP), ['core.a', 'libc.a', 'libesp_system.a', 'libfreertos.a'])
+        self.assertEqual(licenses.linked('Memory Configuration\n'), [])
+
+    def test_command(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'a.ino.map'
+            for text, code in ((self.MAP, 0), ('', 1)):
+                path.write_text(text)
+                done = subprocess.run([sys.executable, str(ROOT / 'tools/licenses.py'), '--map', str(path)], capture_output=True, text=True, encoding='utf-8', timeout=60)
+                self.assertEqual((done.returncode, 'libfreertos.a' in done.stdout), (code, not code), done.stdout + done.stderr)
 
 
 class CopyTest(unittest.TestCase):

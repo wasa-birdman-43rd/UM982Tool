@@ -238,4 +238,4 @@ Claude Codeのクラウドの環境にはじめからPlaywrightが入ってい�
 
 UM-centerは[MITライセンス](LICENSE)です．著作権は「WASA 43代 鳥人間電装班」にあります．
 
-中で使っている部品には，それぞれのライセンスがあります．名前，版，著作権の表示，条文は，[THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt)にまとめてあります．exeでは，「ヘルプ」メニューの「版の情報」の「ライセンス」で読めます．
+中で使っている部品には，それぞれのライセンスがあります．名前，版，著作権の表示，条文は，[THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt)にまとめてあります．exeでは，「ヘルプ」メニューの「版の情報」の「ライセンス」で読めます．ESP用のファイル（擬似UM982の`.bin`）の部品は，まだ全部ではありません．FreeRTOS，newlibなどの内訳と条文は，確かめていません．

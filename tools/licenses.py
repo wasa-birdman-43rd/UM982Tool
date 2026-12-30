@@ -3,6 +3,7 @@
 
     python tools/licenses.py           書き出す
     python tools/licenses.py --check   今のファイルと合うか，部品の版と合うかだけを見る．違えば終了コード1
+    python tools/licenses.py --map 組み立てで出た.map…   ESP用のファイルに結び付いた部品の名前を出す．Actionsでは注釈にも出す
 
 作るもの（どちらも，手で直さない）
     THIRD_PARTY_LICENSES.txt   リリースに添え，exeの中にも入れる
@@ -23,12 +24,17 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / 'tools'))
+from check import annotate  # noqa: E402
+
 FOLDER = 'packaging/licenses'
 TEXT = 'THIRD_PARTY_LICENSES.txt'
 SCREEN = 'web/licenses.js'
 FIELDS = ('名前', '版', 'ライセンス', '著作権', '入っている所', '中身', '写した元')
 # requirements のうち，exeを組み立てるときだけ使い，exeには入らないもの
 BUILD_ONLY = {'altgraph', 'pefile', 'pyinstaller-hooks-contrib', 'pywin32-ctypes'}
+# Windows 10と11に付いている，Universal C Runtimeの部品．PATHのどこかにあると，PyInstallerが入れるので，exeを組み立てるときに外す
+WINDOWS_OWN = re.compile(r'(api-ms-win-[\w-]+|ucrtbase)\.dll', re.I)
 
 TOP = """\
 UM-centerに入っている，ほかの人の部品のライセンス
@@ -42,11 +48,17 @@ PARTS = {
     'esp': (
         'ESP用のファイルに入っている部品',
         """\
+この一覧は，全部ではない．
+    fake_um982-esp32.binとfake_um982-esp32s3.binには，ESP-IDFの中のFreeRTOS（MIT）も入る．ほかに，newlibやGCCの実行時の部品（libgcc，libstdc++）なども入るはず．
+    どれが入っているかと，その著作権の表示と条文は，まだ確かめていない．
+
 fake_um982-esp32.binとfake_um982-esp32s3.binは，擬似UM982のスケッチ（UM-centerの一部．MIT）を，arduino-esp32 {core}と組み合わせたもの．
 arduino-esp32はLGPL-2.1なので，部品を直したものに入れ替えて，組み直せる．
 
 arduino-esp32のソース
-    https://github.com/espressif/arduino-esp32/tree/{core}
+    arduino-esp32-source.tar.gz．.binと同じ所（リリースの「Assets」か，成果物の同じzip）にある．ほかの人に.binを渡すときは，これも一緒に渡す．
+    中身は，.binを組み立てたときに使ったもののうち，スケッチが使う所（cores，libraries/Preferences，ESP32とESP32-S3の設定）．手は入れていない．
+    元は https://github.com/espressif/arduino-esp32/tree/{core}
 arduino-esp32が使う，組み立て済みのもの（ESP-IDFなど）
     https://github.com/espressif/esp32-arduino-lib-builder
 スケッチのソース
@@ -141,6 +153,11 @@ def version_faults(root=ROOT):
     return faults
 
 
+def windows_own(name):
+    """Windowsに付いている部品か．name は，ファイルの名前か場所"""
+    return bool(WINDOWS_OWN.fullmatch(re.split(r'[\\/]', name)[-1]))
+
+
 def exe_faults(files, python, root=ROOT):
     """exeに入れるもののうち，文書にないもの．files は，元のファイルの場所の一覧．packaging/UM-center.spec が，組み立てる前に呼ぶ．"""
     entries = [e for e in parts(root) if e['id'].startswith('exe-')]
@@ -167,12 +184,29 @@ def exe_faults(files, python, root=ROOT):
     return out
 
 
+def linked(text):
+    """GNU ldの.mapから，結び付いた部品（.a）の名前．始めの表（どの部品が，どこから呼ばれて入ったか）だけを見る"""
+    head = re.split(r'^(?:Allocating common symbols|Discarded input sections|Memory Configuration)', text, maxsplit=1, flags=re.M)[0]
+    return sorted(set(re.findall(r'([\w.+-]+\.a)\(', head)))
+
+
+def show_linked(paths):
+    names = {path.name: linked(path.read_text(encoding='utf-8', errors='replace')) for path in paths}
+    text = '\n'.join(f'{name}：{"，".join(found) or "読めない"}' for name, found in names.items())
+    annotate('notice', 'ESP用のファイルに結び付いた部品', text)
+    print(text)
+    return 0 if all(names.values()) else 1
+
+
 def main(argv=None):
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding='utf-8', errors='replace')
     parser = argparse.ArgumentParser(description='部品のライセンスの文書を作る')
     parser.add_argument('--check', action='store_true', help='合うかだけを見る')
+    parser.add_argument('--map', nargs='+', type=Path, help='.mapから，結び付いた部品を出す')
     args = parser.parse_args(argv)
+    if args.map:
+        return show_linked(args.map)
     faults = version_faults()
     for name, text in make().items():
         path = ROOT / name

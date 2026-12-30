@@ -21,11 +21,13 @@ WASA電装班の自作ソフト．u-blox，Unicoreとは関係ありません．
 
 `fake_um982-esp32.bin`と`fake_um982-esp32s3.bin`は，ESP32かESP32-S3の基板を，偽データを出す擬似UM982にするものです．UM982の基板には書き込みません．使い方は[擬似UM982の説明]({site}/blob/{commit}/firmware/README.md#できあがったファイルを書き込む)にあります．
 
-この2つは，LGPL-2.1の部品（arduino-esp32）を含みます．部品のソースの場所，この版のスケッチのソースと組み直し方，条文は，`THIRD_PARTY_LICENSES.txt`の「ESP用のファイル」の所にあります．ほかの人に渡すときは，`LICENSE`と`THIRD_PARTY_LICENSES.txt`も一緒に渡します．
+この2つは，LGPL-2.1の部品（arduino-esp32）を含みます．部品のソースは，「Assets」の`arduino-esp32-source.tar.gz`です．この版のスケッチのソースの場所，組み直し方，条文は，`THIRD_PARTY_LICENSES.txt`の「ESP用のファイル」の所にあります．ほかの人に渡すときは，`LICENSE`，`THIRD_PARTY_LICENSES.txt`，`arduino-esp32-source.tar.gz`も一緒に渡します．
 
 ## ライセンス
 
 UM-centerはMITライセンスです（`LICENSE`）．中で使っている部品には，それぞれのライセンスがあります（`THIRD_PARTY_LICENSES.txt`）．exeでは，「ヘルプ」メニューの「版の情報」の「ライセンス」で，同じ文を読めます．
+
+ESP用のファイル（`fake_um982-*.bin`）の部品は，まだ全部ではありません．FreeRTOS，newlibなどの内訳と条文は，確かめていません．
 
 ## 警告
 

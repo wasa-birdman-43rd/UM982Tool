@@ -5,6 +5,7 @@
 # できるもの：dist/UM-center.exe
 import platform
 import runpy
+import sys
 from pathlib import Path
 
 HERE = Path(SPECPATH)
@@ -28,9 +29,14 @@ a = Analysis(
     # pyserialは，socket:// の部品を実行中に名前で探すので，自動では見つからない
     hiddenimports=['serial.tools.list_ports', 'serial.urlhandler.protocol_socket'],
 )
+tool = runpy.run_path(str(ROOT / 'tools' / 'licenses.py'))
+own = [name for name, *_ in a.binaries if tool['windows_own'](name)]
+a.binaries = [row for row in a.binaries if row[0] not in own]
+print('exeに入れるDLLなど：', *sorted(name for name, *_ in a.binaries), file=sys.stderr)  # 標準出力は，英語のWindowsでは日本語を出せずに止まる
+print('Windowsに付いているので外したDLL：', *sorted(own) or ['なし'], file=sys.stderr)
 # 部品のライセンスの文書にないものが入るなら，ここで止める．版と文書のずれは test/test_licenses.py が見る
 sources = [source for _, source, _ in [*a.scripts, *a.pure, *a.binaries, *a.datas] if source]
-if faults := runpy.run_path(str(ROOT / 'tools' / 'licenses.py'))['exe_faults'](sources, platform.python_version()):
+if faults := tool['exe_faults'](sources, platform.python_version()):
     raise SystemExit('部品のライセンスの文書を直す（docs/HANDOFF.md）\n' + '\n'.join(faults))
 pyz = PYZ(a.pure)
 

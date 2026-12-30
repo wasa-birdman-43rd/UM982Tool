@@ -4,23 +4,26 @@
 """
 
 import hashlib
+import io
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path[:0] = [str(ROOT), str(ROOT / 'packaging')]
+sys.path[:0] = [str(ROOT), str(ROOT / 'packaging'), str(ROOT / 'tools')]
+import licenses  # noqa: E402
 import version  # noqa: E402
 
 COMMIT = '0123456789abcdef0123456789abcdef01234567'
-FILES = ['UM-center.exe', 'fake_um982-esp32.bin', 'fake_um982-esp32s3.bin', 'LICENSE', 'THIRD_PARTY_LICENSES.txt']
-LICENSE, THIRD = ((ROOT / name).read_bytes() for name in FILES[3:])
+FILES = ['UM-center.exe', 'fake_um982-esp32.bin', 'fake_um982-esp32s3.bin', 'LICENSE', 'THIRD_PARTY_LICENSES.txt', 'arduino-esp32-source.tar.gz']
+LICENSE, THIRD = ((ROOT / name).read_bytes() for name in FILES[3:5])
 URL = 'https://github.example/o/r/releases/tag/untagged-1'
 FAKE_GH = f'''
 import hashlib, json, os, sys
@@ -61,6 +64,22 @@ def esp(boot, chip):
 
 
 ESP32, ESP32S3 = esp(0x1000, 0), esp(0, 9)
+CORE = licenses.core(licenses.parts())
+
+
+def source(core=CORE, lack='', more=b''):
+    """arduino-esp32のソースの書庫の作り物．lack の入った名前は入れない"""
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode='w:gz') as tar:
+        for name in ('cores/esp32/Arduino.h', 'cores/esp32/main.cpp', 'libraries/Preferences/src/Preferences.cpp', 'variants/esp32/pins_arduino.h', 'variants/esp32s3/pins_arduino.h', 'platform.txt', 'boards.txt'):
+            if not lack or lack not in name:
+                info = tarfile.TarInfo(f'esp32/{core}/{name}')
+                info.size = len(more)
+                tar.addfile(info, io.BytesIO(more))
+    return data.getvalue()
+
+
+SOURCE = source()
 
 
 class Copy(unittest.TestCase):
@@ -72,7 +91,7 @@ class Copy(unittest.TestCase):
         self.root = Path(folder.name).resolve()
         for name in ('packaging', 'app', 'tools'):
             shutil.copytree(ROOT / name, self.root / name, ignore=shutil.ignore_patterns('__pycache__'))
-        for name in FILES[3:]:
+        for name in FILES[3:5]:
             shutil.copyfile(ROOT / name, self.root / name)
         self.path = self.root / 'gh'
         self.path.mkdir()
@@ -187,7 +206,7 @@ class Parts(Copy):
         """部品を作り直す．changes は 名前の最初の語 → 中身（Noneなら置かない）"""
         shutil.rmtree(self.parts, ignore_errors=True)
         self.parts.mkdir()
-        contents = {'exe': exe(self.number()), 'esp32': ESP32, 'esp32s3': ESP32S3, 'license': LICENSE, 'third': THIRD} | changes
+        contents = {'exe': exe(self.number()), 'esp32': ESP32, 'esp32s3': ESP32S3, 'license': LICENSE, 'third': THIRD, 'source': SOURCE} | changes
         for name, key in zip(FILES, contents, strict=True):
             if contents[key] is not None:
                 (self.parts / name).write_bytes(contents[key])
@@ -233,6 +252,11 @@ class PackTest(Parts):
             ('fake_um982-esp32s3.bin：ない', {'esp32s3': None}),
             ('LICENSE：ない', {'license': None}),
             ('THIRD_PARTY_LICENSES.txt：ない', {'third': None}),
+            ('arduino-esp32-source.tar.gz：ない', {'source': None}),
+            ('arduino-esp32-source.tar.gz：書庫として読めない', {'source': b'x' * 100}),
+            ('arduino-esp32-source.tar.gz：書庫として読めない', {'source': source(more=os.urandom(5000))[:-3000]}),
+            (f'arduino-esp32-source.tar.gz：esp32/{CORE}/cores/esp32/main.cpp がない', {'source': source('3.0.0')}),
+            (f'arduino-esp32-source.tar.gz：esp32/{CORE}/libraries/Preferences/src/Preferences.cpp がない', {'source': source(lack='Preferences')}),
             ('LICENSE：リポジトリのものと違う', {'license': LICENSE.replace(b'2026', b'2025')}),
             ('THIRD_PARTY_LICENSES.txt：リポジトリのものと違う', {'third': THIRD + b'x'}),
             ('UM-center.exe：版の情報が9.9.9', {'exe': exe('9.9.9')}),
@@ -281,7 +305,9 @@ class PackTest(Parts):
         esp = next(line for line in text.split('\n') if 'LGPL-2.1' in line)
         for need in ('arduino-esp32', '組み直し方', '`THIRD_PARTY_LICENSES.txt`の「ESP用のファイル」の所'):
             self.assertIn(need, esp)
+        self.assertIn('arduino-esp32-source.tar.gz', esp)
         self.assertIn('\nESP用のファイルに', THIRD.decode())
+        self.assertIn('\n    arduino-esp32-source.tar.gz．.binと同じ所', THIRD.decode())
         self.assertRegex(text, r'\n## ライセンス\n\nUM-centerはMITライセンスです（`LICENSE`）')
 
     def test_links_in_the_notes(self):

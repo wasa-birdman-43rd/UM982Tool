@@ -186,6 +186,24 @@ jobs:
               python3 packaging/annotated.py "$name-$board.bin" -- install -D -m 644 "build/esp/$board/$name.ino.merged.bin" "build/bin/$name-$board.bin"
             done
           done
+      # どの部品が結び付いたかの記録．条文を足すときに使う（docs/OPEN.md の「ライセンス」）
+      - name: 結び付いた部品
+        continue-on-error: true
+        run: python3 tools/licenses.py --map build/esp/*/*.map
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: artifacts-esp
+          path: build/esp/*/*.map
+          if-no-files-found: ignore
+          retention-days: 14
+          overwrite: true
+      # .bin と同じ所から，LGPLの部品のソースも受け取れるようにする．入れるのは，スケッチが使う所だけ
+      - name: arduino-esp32のソース
+        run: >
+          python3 packaging/annotated.py 'arduino-esp32のソース' --
+          tar -czf build/bin/arduino-esp32-source.tar.gz -C "$HOME/.arduino15/packages/esp32/hardware"
+          "esp32/$CORE/cores" "esp32/$CORE/libraries/Preferences" "esp32/$CORE/variants/esp32" "esp32/$CORE/variants/esp32s3"
+          "esp32/$CORE/tools/partitions" "esp32/$CORE/boards.txt" "esp32/$CORE/platform.txt"
       # .bin だけを受け取った人にも，LGPLの部品の条文と，組み直し方が届くように，一緒に入れる．exeには，中に入っている
       - name: ライセンスの文書
         run: cp LICENSE THIRD_PARTY_LICENSES.txt build/bin/

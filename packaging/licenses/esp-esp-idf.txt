@@ -3,7 +3,7 @@
 ライセンス：Apache-2.0（下の2つのファイル）
 著作権：2015-2025 Espressif Systems (Shanghai) CO LTD
 入っている所：arduino-esp32 3.3.13
-写した元：ESP-IDFのrelease/v5.5の，2つのファイルの始めの表示．条文は，上のPyInstallerのCOPYING.txtの中の「Apache License 2.0」と同じ
+写した元：ESP-IDFのrelease/v5.5の，2つのファイルの始めの表示．条文は，この表示の「Apache-2.0」から，上のPyInstallerのCOPYING.txtの中の「Apache License 2.0」と同じだと見なした．ESP-IDFのLICENSEは見ていない
 
 ---- components/esp_driver_uart/src/uart.c
 
