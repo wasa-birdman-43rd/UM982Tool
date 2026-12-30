@@ -3,6 +3,7 @@
 #   pip install --no-deps -r packaging/requirements-windows.txt
 #   pyinstaller --noconfirm packaging/UM-center.spec
 # できるもの：dist/UM-center.exe
+import platform
 import runpy
 from pathlib import Path
 
@@ -21,10 +22,16 @@ a = Analysis(
         (str(ROOT / 'web'), 'web'),
         (str(ROOT / 'app' / 'selftest.html'), 'app'),
         (str(HERE / 'UM-center.ico'), 'packaging'),  # 窓とタスクバーの絵
+        (str(ROOT / 'LICENSE'), '.'),
+        (str(ROOT / 'THIRD_PARTY_LICENSES.txt'), '.'),  # 画面に出すのは web/licenses.js．同じ文
     ],
     # pyserialは，socket:// の部品を実行中に名前で探すので，自動では見つからない
     hiddenimports=['serial.tools.list_ports', 'serial.urlhandler.protocol_socket'],
 )
+# 部品のライセンスの文書にないものが入るなら，ここで止める．版と文書のずれは test/test_licenses.py が見る
+sources = [source for _, source, _ in [*a.scripts, *a.pure, *a.binaries, *a.datas] if source]
+if faults := runpy.run_path(str(ROOT / 'tools' / 'licenses.py'))['exe_faults'](sources, platform.python_version()):
+    raise SystemExit('部品のライセンスの文書を直す（docs/HANDOFF.md）\n' + '\n'.join(faults))
 pyz = PYZ(a.pure)
 
 exe = EXE(

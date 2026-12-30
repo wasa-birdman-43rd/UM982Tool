@@ -147,7 +147,7 @@ test('シリアル：全部の項目が働く', async () => {
     A.equal(got[4][1], 'config');
     A.equal(got[6][1].host, 'ntrip.example.jp');
     await press('ヘルプ', '版の情報');
-    A.equal(await p.locator('#ask p').textContent(), 'UM-center　1.2.3\n作者　WASA 43代 鳥人間電装班\n© 2026 WASA 43代 鳥人間電装班\nWASA電装班の自作ソフト．u-blox，Unicoreとは関係ありません');
+    A.equal(await p.locator('#ask p').textContent(), 'UM-center　1.2.3\n作者　WASA 43代 鳥人間電装班\n© 2026 WASA 43代 鳥人間電装班\nライセンス　MIT\nWASA電装班の自作ソフト．u-blox，Unicoreとは関係ありません');
     await p.keyboard.press('Escape');
     await press('受信機', '切断');
     await until('切断', () => p.evaluate(() => APP.link.state === 'closed'));
@@ -190,7 +190,7 @@ test('ブラウザで開いたとき：使えないものは押せず，ファ�
     A.match(await save('ファイル', 'CSVで書き出す'), /^um982_\d{8}_\d{6}_sim\.csv$/);
     A.match(await save('ファイル', '設定ファイルを保存'), /^um982_config_\d{8}_\d{6}\.txt$/);
     await press('ヘルプ', '版の情報');
-    A.equal(await p.locator('#ask p').textContent(), 'UM-center　—\n作者　WASA 43代 鳥人間電装班\n© 2026 WASA 43代 鳥人間電装班\nWASA電装班の自作ソフト．u-blox，Unicoreとは関係ありません');
+    A.equal(await p.locator('#ask p').textContent(), 'UM-center　—\n作者　WASA 43代 鳥人間電装班\n© 2026 WASA 43代 鳥人間電装班\nライセンス　MIT\nWASA電装班の自作ソフト．u-blox，Unicoreとは関係ありません');
     await p.keyboard.press('Escape');
     const choose = async (name) => { const [c] = await Promise.all([p.waitForEvent('filechooser'), press('ファイル', name)]); return c; };
     await (await choose('設定ファイルを開く')).setFiles({ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('GPRMC 0.5') });

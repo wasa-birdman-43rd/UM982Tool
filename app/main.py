@@ -687,7 +687,7 @@ def selftest(output):
             result['error'] = traceback.format_exc()
 
     try:
-        for need in ('web/index.html', 'app/selftest.html'):
+        for need in ('web/index.html', 'web/licenses.js', 'app/selftest.html', 'LICENSE', 'THIRD_PARTY_LICENSES.txt'):
             if not (base_dir() / need).is_file():
                 raise FileNotFoundError(f'{need} が入っていない')
 

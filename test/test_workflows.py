@@ -200,6 +200,13 @@ class WorkflowTest(unittest.TestCase):
         names = {f'{sketch.stem}-{board}.bin' for sketch in (ROOT / 'firmware').glob('*/*.ino') for board in boards}
         self.assertEqual(names, set(release.ESP))
 
+    def test_licenses_go_with_the_firmware(self):
+        """.bin の成果物に，ライセンスの文書を一緒に入れる．中身は，まとめる道具が待つものの，exeのほかの全部"""
+        job = CHECK['jobs']['esp']['steps']
+        self.assertEqual(job[-1]['with']['path'], 'build/bin/')
+        self.assertEqual(job[-2]['run'], f'cp {" ".join(release.TEXTS)} build/bin/')
+        self.assertEqual(set(release.FILES), {release.EXE, *release.ESP, *release.TEXTS})
+
     def test_tools_exist(self):
         for workflow in WORKFLOWS.values():
             for job in workflow['jobs'].values():

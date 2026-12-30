@@ -362,7 +362,7 @@
 - 補正データの接続の失敗は，枠の`corr.error`のほかに，「補正データ　理由」とステータスバーにも出す．枠が閉じているか，下に隠れていることがあるため．
 - 「配信局の一覧」は，2台目のシリアルかファイルでつないでいる間は押せない．一覧を取ると，受け取り方がNTRIPに変わるため．
 - `APP.api`がないとき（ブラウザで開いたとき）は，ポート，記録，補正データの接続，終了も押せない．版は`—`．ファイルを開く，保存するは，ブラウザの機能で代える．
-- 終了：`await APP.save()`のあと`api.quit()`．版の情報：`api.info()`の`version`．
+- 終了：`await APP.save()`のあと`api.quit()`．版の情報：`api.info()`の`version`．「ライセンス」は`window.LICENSES`（`web/licenses.js`．`LICENSE`と`THIRD_PARTY_LICENSES.txt`をつなげた文．`tools/licenses.py`で作る）．起動を遅くしないため，選んだときに初めて読む．読めなければ「licenses.jsを読めません」．
 
 ### 枠の細部（UI.mdに書いていないこと）
 

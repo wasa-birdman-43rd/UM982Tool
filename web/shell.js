@@ -746,7 +746,7 @@ const ACTS = {
   home: { label: '配布ページ', run: () => browse('home') },
   bug: { label: '不具合の報告', run: () => browse('report') },
   copyInfo: { label: '報告用の情報をコピー', run: async () => APP.say((await copyText(await report())) ? '報告用の情報　コピー済み' : 'コピーできません') },
-  about: { label: '版の情報', run: async () => { const r = APP.api ? await call('info') : {}; await dialog('版の情報', `UM-center　${r.version || '—'}\n作者　WASA 43代 鳥人間電装班\n© 2026 WASA 43代 鳥人間電装班\nWASA電装班の自作ソフト．u-blox，Unicoreとは関係ありません`, ['閉じる']); } },
+  about: { label: '版の情報', run: async () => { const r = APP.api ? await call('info') : {}; if (await dialog('版の情報', `UM-center　${r.version || '—'}\n作者　WASA 43代 鳥人間電装班\n© 2026 WASA 43代 鳥人間電装班\nライセンス　MIT\nWASA電装班の自作ソフト．u-blox，Unicoreとは関係ありません`, ['閉じる', 'ライセンス']) === 1) await showLicenses(); } },
   console: { can: () => has('console'), run: () => { show('console'); requestAnimationFrame(() => { const i = document.querySelector('#cmd input'); if (i) i.focus(); }); } },
 };
 const label = (a) => (typeof a.label === 'function' ? a.label() : a.label);
@@ -1252,25 +1252,35 @@ function drawStatus() {
 
 /* ---- 確認 ---- */
 let asking = null, askQueue = Promise.resolve();
-/* buttonsの1つ目が既定で，Escと同じ．押した番号を返す */
-function dialog(title, text, buttons) {
+/* buttonsの1つ目が既定で，Escと同じ．押した番号を返す．longは，等幅の長い文．矢印，Page Up／Down，Home，End，Spaceで送る */
+function dialog(title, text, buttons, long) {
   const job = askQueue.then(() => new Promise((done) => {
     closePop();
     unhint();
     const from = document.activeElement, end = (i) => { asking = null; node.remove(); if (from && from.isConnected) from.focus(); done(i); };
     const bs = buttons.map((b, i) => el('button', { class: 'btn', onclick: () => end(i) }, b));
-    const node = el('div', { id: 'ask' }, el('div', { role: 'dialog', 'aria-modal': 'true', 'aria-label': title }, el('h2', null, title), el('p', null, text), el('footer', null, [...bs].reverse())));
+    const node = el('div', { id: 'ask' }, el('div', { role: 'dialog', 'aria-modal': 'true', 'aria-label': title }, el('h2', null, title), long ? el('p', { class: 'long', tabindex: 0 }, text) : el('p', null, text), el('footer', null, [...bs].reverse())));
     document.body.append(node);
-    asking = { bs, end };
-    bs[0].focus();
+    asking = { bs, end, long: long && node.querySelector('p') };
+    (asking.long || bs[0]).focus();
   }));
   askQueue = job;
   return job;
 }
+/* 自分のLICENSEと，部品のライセンス．大きいので，選ばれたときに1回だけ読む */
+async function showLicenses() {
+  if (!root.LICENSES) await new Promise((done) => document.head.append(el('script', { src: 'licenses.js', onload: done, onerror: done })));
+  await dialog('ライセンス', root.LICENSES || 'licenses.jsを読めません', ['閉じる'], true);
+}
 APP.ask = async (text, yes) => (await dialog('確認', text, ['やめる', yes])) === 1;
 function askKey(e) {
-  const { bs, end } = asking, i = bs.indexOf(document.activeElement);
+  const { bs, end, long } = asking, i = bs.indexOf(document.activeElement);
   if (e.key === 'Escape') { end(0); return true; }
+  if (long) { // 送るのと写すのは，ブラウザの働きにまかせる
+    if (/^(Arrow(Up|Down)|Page(Up|Down)|Home|End)$/.test(e.key) || (e.key === ' ' && i < 0)) { long.focus(); return false; }
+    if (e.key === 'Tab') { (i < 0 ? bs[0] : long).focus(); return true; }
+    if (e.ctrlKey && e.code === 'KeyC') return false;
+  }
   if (['Tab', 'ArrowLeft', 'ArrowRight'].includes(e.key)) { bs[(i + 1) % bs.length].focus(); return true; }
   if ((e.key === 'Enter' || e.key === ' ') && i >= 0) { if (e.repeat) return true; return false; } // ボタンの働きにまかせる．押し続けは無視
   return true;

@@ -24,7 +24,9 @@ from check import annotate  # noqa: E402
 EXE = 'UM-center.exe'
 # 擬似UM982．名前 → 起動の部分がある番地と，ESPの種類の番号（esptoolの IMAGE_CHIP_ID）
 ESP = {'fake_um982-esp32.bin': (0x1000, 0), 'fake_um982-esp32s3.bin': (0x0, 9)}
-FILES = [EXE, *ESP]
+# 自分のライセンスと，部品のライセンスの文書．リポジトリの一番上のものと同じ中身
+TEXTS = ['LICENSE', 'THIRD_PARTY_LICENSES.txt']
+FILES = [EXE, *ESP, *TEXTS]
 SUMS = 'SHA256SUMS.txt'
 NOTES = 'notes.md'  # リリースの説明．添付はしない
 FLASH = 4 * 1024 * 1024
@@ -61,6 +63,7 @@ def part_faults(folder, number):
     for name, (boot, chip) in ESP.items():
         if name in found and (fault := esp_fault((folder / name).read_bytes(), boot, chip)):
             faults.append(f'{name}：{fault}')
+    faults += [f'{name}：リポジトリのものと違う' for name in TEXTS if name in found and (folder / name).read_bytes() != (HERE.parent / name).read_bytes()]
     return faults
 
 

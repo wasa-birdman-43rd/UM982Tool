@@ -6,7 +6,7 @@
 exeは，リポジトリの外の，日本語と空白の入ったフォルダへ写したものでも試す．
 利用者名やデスクトップの名前が日本語のPCで，展開先を読めなくなることがあるため．
 版の番号が，動いたツールと，exeのプロパティの「詳細」の両方で，app/__init__.py と同じこと，
-「詳細」の会社名と著作権，入っているアイコンも見る．
+「詳細」の会社名と著作権，入っているアイコンとライセンスの文書も見る．
 """
 
 import base64
@@ -26,6 +26,7 @@ import version  # noqa: E402
 from check import annotate, digest, kill_tree  # noqa: E402
 
 ICON = ROOT / 'packaging' / 'UM-center.ico'
+LICENSES = ('LICENSE', 'THIRD_PARTY_LICENSES.txt', 'web/licenses.js')
 LIMIT = 120  # 秒．--selftest 自身は60秒で終わる
 
 
@@ -92,6 +93,16 @@ def icon_faults(exe, icon=ICON):
     return [f'{head[0] or 256} pxの絵が違う' for (head, one), (_, other) in zip(have, want) if one != other]
 
 
+def license_faults(exe):
+    """exeに入っているライセンスの文書と，元のファイルの違い．なければ空．"""
+    from PyInstaller.archive.readers import CArchiveReader
+
+    archive = CArchiveReader(str(exe))
+    inside = {name.replace('\\', '/'): name for name in archive.toc}
+    faults = [f'{name}：入っていない' for name in LICENSES if name not in inside]
+    return faults + [f'{name}：元のファイルと違う' for name in LICENSES if name in inside and archive.extract(inside[name]) != (ROOT / name).read_bytes()]
+
+
 def summary(seconds, result):
     page = result['page']
     trip = result['roundtrip']
@@ -131,6 +142,11 @@ def main(target):
                 print('exeのアイコンが違う', *lack, sep='\n')
                 return 1
             lines.append(f'アイコン：{ICON.name} と同じ絵が入っている')
+            if lack := license_faults(exe):
+                annotate('error', 'exeのライセンスの文書が違う', '\n'.join(lack))
+                print('exeのライセンスの文書が違う', *lack, sep='\n')
+                return 1
+            lines.append(f'ライセンス：{"，".join(LICENSES)} が，元と同じ中身で入っている')
             japanese = folder / '鳥人間 電装班'
             (japanese / 'temp').mkdir(parents=True)
             moved = shutil.copy(exe, japanese / exe.name)

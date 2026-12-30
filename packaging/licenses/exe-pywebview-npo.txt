@@ -1,0 +1,22 @@
+名前：Native Promise Only
+版：0.8.1
+ライセンス：MIT
+著作権：(c) Kyle Simpson
+入っている所：pywebview 6.2.1
+中身：webview/js/lib/polyfill.jsの一部
+写した元：pywebview 6.2.1のwebview/js/lib/polyfill.jsの中の表示と，npmの配布物native-promise-only 0.8.1のREADME.md．どちらにも条文のファイルはない
+
+---- polyfill.js
+
+/*! Native Promise Only
+    v0.8.1 (c) Kyle Simpson
+    MIT License: http://getify.mit-license.org
+*/
+
+---- README.md
+
+## License
+
+The code and all the documentation are released under the MIT license.
+
+http://getify.mit-license.org/

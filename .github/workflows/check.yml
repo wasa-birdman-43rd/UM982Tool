@@ -186,6 +186,9 @@ jobs:
               python3 packaging/annotated.py "$name-$board.bin" -- install -D -m 644 "build/esp/$board/$name.ino.merged.bin" "build/bin/$name-$board.bin"
             done
           done
+      # .bin だけを受け取った人にも，LGPLの部品の条文と，組み直し方が届くように，一緒に入れる．exeには，中に入っている
+      - name: ライセンスの文書
+        run: cp LICENSE THIRD_PARTY_LICENSES.txt build/bin/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fake-um982

@@ -19,7 +19,8 @@ sys.path[:0] = [str(ROOT), str(ROOT / 'packaging')]
 import version  # noqa: E402
 
 COMMIT = '0123456789abcdef0123456789abcdef01234567'
-FILES = ['UM-center.exe', 'fake_um982-esp32.bin', 'fake_um982-esp32s3.bin']
+FILES = ['UM-center.exe', 'fake_um982-esp32.bin', 'fake_um982-esp32s3.bin', 'LICENSE', 'THIRD_PARTY_LICENSES.txt']
+LICENSE, THIRD = ((ROOT / name).read_bytes() for name in FILES[3:])
 URL = 'https://github.example/o/r/releases/tag/untagged-1'
 FAKE_GH = f'''
 import hashlib, json, os, sys
@@ -71,6 +72,8 @@ class Copy(unittest.TestCase):
         self.root = Path(folder.name).resolve()
         for name in ('packaging', 'app', 'tools'):
             shutil.copytree(ROOT / name, self.root / name, ignore=shutil.ignore_patterns('__pycache__'))
+        for name in FILES[3:]:
+            shutil.copyfile(ROOT / name, self.root / name)
         self.path = self.root / 'gh'
         self.path.mkdir()
         self.env = {name: value for name, value in os.environ.items() if not name.startswith(('GITHUB_', 'GH_', 'RELEASE_'))}
@@ -184,8 +187,8 @@ class Parts(Copy):
         """部品を作り直す．changes は 名前の最初の語 → 中身（Noneなら置かない）"""
         shutil.rmtree(self.parts, ignore_errors=True)
         self.parts.mkdir()
-        contents = {'exe': exe(self.number()), 'esp32': ESP32, 'esp32s3': ESP32S3} | changes
-        for name, key in zip(FILES, ('exe', 'esp32', 'esp32s3')):
+        contents = {'exe': exe(self.number()), 'esp32': ESP32, 'esp32s3': ESP32S3, 'license': LICENSE, 'third': THIRD} | changes
+        for name, key in zip(FILES, contents, strict=True):
             if contents[key] is not None:
                 (self.parts / name).write_bytes(contents[key])
 
@@ -228,6 +231,10 @@ class PackTest(Parts):
             ('UM-center.exe：ない', {'exe': None}),
             ('fake_um982-esp32.bin：ない', {'esp32': None}),
             ('fake_um982-esp32s3.bin：ない', {'esp32s3': None}),
+            ('LICENSE：ない', {'license': None}),
+            ('THIRD_PARTY_LICENSES.txt：ない', {'third': None}),
+            ('LICENSE：リポジトリのものと違う', {'license': LICENSE.replace(b'2026', b'2025')}),
+            ('THIRD_PARTY_LICENSES.txt：リポジトリのものと違う', {'third': THIRD + b'x'}),
             ('UM-center.exe：版の情報が9.9.9', {'exe': exe('9.9.9')}),
             ('UM-center.exe：版の情報がNone', {'exe': b'MZ' + bytes(500)}),
             ('fake_um982-esp32.bin：起動の部分が', {'esp32': ESP32S3}),
@@ -250,7 +257,7 @@ class PackTest(Parts):
         self.assertEqual((code, 'extra.dll：知らないファイル' in out), (1, True), out)
         shutil.rmtree(self.parts)
         code, out = self.pack()
-        self.assertEqual((code, out.count('：ない')), (1, 3), out)
+        self.assertEqual((code, out.count('：ない')), (1, len(FILES)), out)
 
     def test_number_not_written(self):
         """入れた番号が，写しに書き込まれていないとき"""
@@ -267,6 +274,15 @@ class PackTest(Parts):
         """作った所と，関係のない会社を，変更点より前に書く"""
         text = (ROOT / 'packaging/release.md').read_text(encoding='utf-8')
         self.assertIn('\nWASA電装班の自作ソフト．u-blox，Unicoreとは関係ありません．\n', text.split('## 変更点')[0])
+
+    def test_licenses_in_the_notes(self):
+        """ライセンスの文書と，LGPLの部品を含むことの案内．「ESP用のファイル」は，文書の見出しにある"""
+        text = (ROOT / 'packaging/release.md').read_text(encoding='utf-8')
+        esp = next(line for line in text.split('\n') if 'LGPL-2.1' in line)
+        for need in ('arduino-esp32', '組み直し方', '`THIRD_PARTY_LICENSES.txt`の「ESP用のファイル」の所'):
+            self.assertIn(need, esp)
+        self.assertIn('\nESP用のファイルに', THIRD.decode())
+        self.assertRegex(text, r'\n## ライセンス\n\nUM-centerはMITライセンスです（`LICENSE`）')
 
     def test_links_in_the_notes(self):
         """説明から開く見出しが，本当にあること"""
@@ -369,8 +385,8 @@ class GitHubTest(Parts):
                     + ['--title', f'UM-center {tag}', '--notes-file', notes],
                 )
                 listed = dict(line.split('  ')[::-1] for line in (self.folder / 'SHA256SUMS.txt').read_text().splitlines())
-                self.assertEqual({Path(name).name: value for name, value in seen.items() if name not in files[3:] + [notes]}, listed)
-                self.assertEqual(seen[files[3]], sums)
+                self.assertEqual({Path(name).name: value for name, value in seen.items() if name not in (files[-1], notes)}, listed)
+                self.assertEqual(seen[files[-1]], sums)
                 self.assertIn(f'::notice title=下書きを作った {tag}::{URL}%0A', out)
 
     def test_draft_stops_if_the_number_exists(self):
@@ -397,6 +413,8 @@ class GitHubTest(Parts):
             ('SHA256SUMS.txt：まとめた仕事の控え（', both),
             ('fake_um982-esp32s3.bin：ない', (self.folder / FILES[2]).unlink),
             ('SHA256SUMS.txt：ない', (self.folder / 'SHA256SUMS.txt').unlink),
+            ('THIRD_PARTY_LICENSES.txt：ない', (self.folder / FILES[4]).unlink),
+            ('LICENSE：SHA-256がSHA256SUMS.txtと違う', lambda: (self.folder / FILES[3]).write_bytes(b'x')),
             ('extra.txt：知らないファイル', lambda: (self.folder / 'extra.txt').write_bytes(b'')),
             ('notes.md：番号，コミット，SHA-256のどれかが違う', other_notes),
         )

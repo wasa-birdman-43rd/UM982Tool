@@ -1,0 +1,22 @@
+名前：ESP-IDF
+版：idf-release_v5.5-a45de8cc-v1（arduino-esp32 3.3.13が使う，組み立て済みのもの）
+ライセンス：Apache-2.0（下の2つのファイル）
+著作権：2015-2025 Espressif Systems (Shanghai) CO LTD
+入っている所：arduino-esp32 3.3.13
+写した元：ESP-IDFのrelease/v5.5の，2つのファイルの始めの表示．条文は，上のPyInstallerのCOPYING.txtの中の「Apache License 2.0」と同じ
+
+---- components/esp_driver_uart/src/uart.c
+
+/*
+ * SPDX-FileCopyrightText: 2015-2025 Espressif Systems (Shanghai) CO LTD
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+---- components/esp_ringbuf/ringbuf.c
+
+/*
+ * SPDX-FileCopyrightText: 2023-2025 Espressif Systems (Shanghai) CO LTD
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
