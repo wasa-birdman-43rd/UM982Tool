@@ -187,6 +187,7 @@ jobs:
             done
           done
       # どの部品が結び付いたかの記録．条文を足すときに使う（docs/OPEN.md の「ライセンス」）
+      # 起動の部分（bootloader）は，組み立て済みのものが merged.bin に入るだけで，.map に出ない．別に見る
       - name: 結び付いた部品
         continue-on-error: true
         run: python3 tools/licenses.py --map build/esp/*/*.map

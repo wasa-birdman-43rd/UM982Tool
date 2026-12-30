@@ -194,7 +194,7 @@
 
 | こと | 今の扱い | どうすれば片付くか |
 |---|---|---|
-| ESP用のファイルに入る部品の内訳．ESP-IDFの中のFreeRTOS，newlib，lwIP，Mbed TLSなど | 確かめていない．載せたのはarduino-esp32とESP-IDFの2つだけ．手元の写しに，ほかの部品の材料がなかった．文書，README，リリースの説明に「全部ではない」と書いた．**配る前に片付けるのがよい．** 少なくともFreeRTOS（MIT）は，表示を載せる条件がある | Actionsの`esp`の注釈「ESP用のファイルに結び付いた部品」と，成果物`artifacts-esp`の`.map`を見て，入った部品の条文を写して足す |
+| ESP用のファイルに入る部品の内訳．ESP-IDFの中のFreeRTOS，newlib，lwIP，Mbed TLSなど | 確かめていない．載せたのはarduino-esp32とESP-IDFの2つだけ．手元の写しに，ほかの部品の材料がなかった．文書，README，リリースの説明に「全部ではない」と書いた．**配る前に片付けるのがよい．** 少なくともFreeRTOS（MIT）は，表示を載せる条件がある | Actionsの`esp`の注釈「ESP用のファイルに結び付いた部品」と，成果物`artifacts-esp`の`.map`を見て，入った部品の条文を写して足す．**起動の部分（bootloader）は`.map`に出ない．** 配る`.bin`には入るので，ESP-IDFのbootloaderの部品を別に見る．中身は，まだ見ていない．両方がそろったら，「全部ではない」の文を消す（`tools/licenses.py`，README，`packaging/release.md`の始めの行と「ライセンス」，[HANDOFF.md](HANDOFF.md#60-esp用の部品の条文)の6.0と，そこを指す所，`test/test_licenses.py`の`test_firmware_is_not_complete`と`test_release_waits_for_the_firmware_parts`）．**それまでは，リリースからESP用のファイルを外して公開する** |
 | `arduino-esp32-source.tar.gz` | 作る命令は，同じ形の空のファイルでだけ動かした．Actionsでは，まだ作っていない | PRのActionsの`esp`と`package`の結果を見る |
 | ESP-IDFの条文 | 手元のESP-IDFのファイルにあるライセンスの印（`Apache-2.0`）だけで書いた．ESP-IDFの配布物の`LICENSE`は見ていない | ESP-IDFの同じ版の`LICENSE`と見比べる |
 | Windows用のPythonに入っているXZ Utils，HACL*，libffiの版 | 版は分からないと書いた．XZ Utilsの条文は，5.8.4のもの | Python 3.12.10のWindows用の組み立ての材料を見て，その版の条文に替える |

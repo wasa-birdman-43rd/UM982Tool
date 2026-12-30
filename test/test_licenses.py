@@ -121,6 +121,27 @@ class RepositoryTest(unittest.TestCase):
         for name in ('README.md', 'packaging/release.md'):
             self.assertRegex((ROOT / name).read_text(encoding='utf-8').split('\n## ライセンス\n')[1].split('\n## ')[0], 'ESP用のファイル.*全部では(ない|ありません)', name)
 
+    def test_release_waits_for_the_firmware_parts(self):
+        """条文がそろうまで，リリースの手順に，先に足すことと，.bin を外して公開することを書く．起動の部分は .map に出ないことも"""
+
+        def read(name):
+            return (ROOT / name).read_text(encoding='utf-8')
+
+        handoff = read('docs/HANDOFF.md')
+        todo = next(line for line in handoff.split('\n') if line.startswith('| 次にすること |'))
+        self.assertIn('(#60-esp用の部品の条文)', todo)
+        first, rest = handoff.split('\n## 6. リリースを出す\n')[1].split('\n### 6.1 ')
+        self.assertIn('\n### 6.0 ESP用の部品の条文\n', first)
+        for need in ('artifacts-esp', '`.map`', 'bootloader', '`fake_um982-esp32.bin`', '`fake_um982-esp32s3.bin`', '外して公開'):
+            self.assertIn(need, first)
+        publish = rest.split('\n### 6.2 ')[1].split('\n### 6.3 ')[0]
+        self.assertLess(publish.index('(#60-esp用の部品の条文)'), publish.index('「Publish release」'))
+        # 公開する人が，説明を直すときに必ず見る1行
+        self.assertRegex(read('packaging/release.md').split('\n')[0], '^<!-- .*条文がそろうまでは.*`fake_um982-.*外.* -->$')
+        row = next(line for line in read('docs/OPEN.md').split('\n') if line.startswith('| ESP用のファイルに入る部品の内訳'))
+        for text in (row, read('.github/workflows/check.yml').split('- name: 結び付いた部品')[0].split('\n      - ')[-1]):
+            self.assertRegex(text, r'bootloader.*`?\.map`? ?に(は)?出ない')
+
     def test_goes_into_the_exe(self):
         """exeに入れるものと，--selftest が見るもの．本物のexeの中身は packaging/run_selftest.py が見る"""
         spec = (ROOT / 'packaging/UM-center.spec').read_text(encoding='utf-8')
