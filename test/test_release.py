@@ -4,26 +4,23 @@
 """
 
 import hashlib
-import io
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path[:0] = [str(ROOT), str(ROOT / 'packaging'), str(ROOT / 'tools')]
-import licenses  # noqa: E402
+sys.path[:0] = [str(ROOT), str(ROOT / 'packaging')]
 import version  # noqa: E402
 
 COMMIT = '0123456789abcdef0123456789abcdef01234567'
-FILES = ['UM-center.exe', 'fake_um982-esp32.bin', 'fake_um982-esp32s3.bin', 'LICENSE', 'THIRD_PARTY_LICENSES.txt', 'arduino-esp32-source.tar.gz']
-LICENSE, THIRD = ((ROOT / name).read_bytes() for name in FILES[3:5])
+FILES = ['UM-center.exe', 'LICENSE', 'THIRD_PARTY_LICENSES.txt']
+LICENSE, THIRD = ((ROOT / name).read_bytes() for name in FILES[1:])
 URL = 'https://github.example/o/r/releases/tag/untagged-1'
 FAKE_GH = f'''
 import hashlib, json, os, sys
@@ -54,33 +51,6 @@ def exe(number):
     return b'MZ' + bytes(98) + size.to_bytes(2, 'little') + (len(value) // 2).to_bytes(2, 'little') + b'\1\0' + key + value + b'\xff' * 50
 
 
-def esp(boot, chip):
-    """0番地から書ける4 MBの作り物．先頭の印は0xE9，12バイト目から種類の番号，0x8000に区画の表（0xAA 0x50）"""
-    data = bytearray(b'\xff' * 0x400000)
-    for at in (boot, 0x10000):
-        data[at : at + 14] = b'\xe9' + bytes(11) + chip.to_bytes(2, 'little')
-    data[0x8000:0x8002] = b'\xaa\x50'
-    return bytes(data)
-
-
-ESP32, ESP32S3 = esp(0x1000, 0), esp(0, 9)
-CORE = licenses.core(licenses.parts())
-
-
-def source(core=CORE, lack='', more=b''):
-    """arduino-esp32のソースの書庫の作り物．lack の入った名前は入れない"""
-    data = io.BytesIO()
-    with tarfile.open(fileobj=data, mode='w:gz') as tar:
-        for name in ('cores/esp32/Arduino.h', 'cores/esp32/main.cpp', 'libraries/Preferences/src/Preferences.cpp', 'variants/esp32/pins_arduino.h', 'variants/esp32s3/pins_arduino.h', 'platform.txt', 'boards.txt'):
-            if not lack or lack not in name:
-                info = tarfile.TarInfo(f'esp32/{core}/{name}')
-                info.size = len(more)
-                tar.addfile(info, io.BytesIO(more))
-    return data.getvalue()
-
-
-SOURCE = source()
-
 
 class Copy(unittest.TestCase):
     """道具の写し．RELEASE_TAG などは，いま動かしている環境のものを持ち込まない（リリースの仕事の中でも，この試験は動く）"""
@@ -91,7 +61,7 @@ class Copy(unittest.TestCase):
         self.root = Path(folder.name).resolve()
         for name in ('packaging', 'app', 'tools'):
             shutil.copytree(ROOT / name, self.root / name, ignore=shutil.ignore_patterns('__pycache__'))
-        for name in FILES[3:5]:
+        for name in FILES[1:]:
             shutil.copyfile(ROOT / name, self.root / name)
         self.path = self.root / 'gh'
         self.path.mkdir()
@@ -206,7 +176,7 @@ class Parts(Copy):
         """部品を作り直す．changes は 名前の最初の語 → 中身（Noneなら置かない）"""
         shutil.rmtree(self.parts, ignore_errors=True)
         self.parts.mkdir()
-        contents = {'exe': exe(self.number()), 'esp32': ESP32, 'esp32s3': ESP32S3, 'license': LICENSE, 'third': THIRD, 'source': SOURCE} | changes
+        contents = {'exe': exe(self.number()), 'license': LICENSE, 'third': THIRD} | changes
         for name, key in zip(FILES, contents, strict=True):
             if contents[key] is not None:
                 (self.parts / name).write_bytes(contents[key])
@@ -245,27 +215,14 @@ class PackTest(Parts):
                 self.assertNotRegex(notes, r'[{}]')
 
     def test_wrong_parts(self):
-        app_only = b'\xe9' + bytes(300_000)
         cases = (
             ('UM-center.exe：ない', {'exe': None}),
-            ('fake_um982-esp32.bin：ない', {'esp32': None}),
-            ('fake_um982-esp32s3.bin：ない', {'esp32s3': None}),
             ('LICENSE：ない', {'license': None}),
             ('THIRD_PARTY_LICENSES.txt：ない', {'third': None}),
-            ('arduino-esp32-source.tar.gz：ない', {'source': None}),
-            ('arduino-esp32-source.tar.gz：書庫として読めない', {'source': b'x' * 100}),
-            ('arduino-esp32-source.tar.gz：書庫として読めない', {'source': source(more=os.urandom(5000))[:-3000]}),
-            (f'arduino-esp32-source.tar.gz：esp32/{CORE}/cores/esp32/main.cpp がない', {'source': source('3.0.0')}),
-            (f'arduino-esp32-source.tar.gz：esp32/{CORE}/libraries/Preferences/src/Preferences.cpp がない', {'source': source(lack='Preferences')}),
             ('LICENSE：リポジトリのものと違う', {'license': LICENSE.replace(b'2026', b'2025')}),
             ('THIRD_PARTY_LICENSES.txt：リポジトリのものと違う', {'third': THIRD + b'x'}),
             ('UM-center.exe：版の情報が9.9.9', {'exe': exe('9.9.9')}),
             ('UM-center.exe：版の情報がNone', {'exe': b'MZ' + bytes(500)}),
-            ('fake_um982-esp32.bin：起動の部分が', {'esp32': ESP32S3}),
-            ('fake_um982-esp32s3.bin：起動の部分が', {'esp32s3': ESP32}),
-            ('fake_um982-esp32.bin：大きさが300001バイト', {'esp32': app_only}),
-            ('fake_um982-esp32.bin：区画の表が', {'esp32': ESP32.replace(b'\xaa\x50', b'\xff\xff')}),
-            ('fake_um982-esp32.bin：本体が', {'esp32': ESP32[:0x10000] + ESP32[:0x1000] + ESP32[0x11000:]}),
         )
         for reason, changes in cases:
             with self.subTest(reason=reason):
@@ -276,9 +233,11 @@ class PackTest(Parts):
                 self.assertFalse(self.folder.exists())
                 self.assertNotIn('::notice', out)
         self.fill()
-        (self.parts / 'extra.dll').write_bytes(b'x')
-        code, out = self.pack()
-        self.assertEqual((code, 'extra.dll：知らないファイル' in out), (1, True), out)
+        for name in ('extra.dll', 'fake_um982-esp32.bin'):  # ESP用のファイルは，中の部品の条文がそろっていないので，配らない
+            (self.parts / name).write_bytes(b'x')
+            code, out = self.pack()
+            self.assertEqual((code, f'{name}：知らないファイル' in out, self.folder.exists()), (1, True, False), out)
+            (self.parts / name).unlink()
         shutil.rmtree(self.parts)
         code, out = self.pack()
         self.assertEqual((code, out.count('：ない')), (1, len(FILES)), out)
@@ -300,15 +259,17 @@ class PackTest(Parts):
         self.assertIn('\nWASA電装班の自作ソフト．u-blox，Unicoreとは関係ありません．\n', text.split('## 変更点')[0])
 
     def test_licenses_in_the_notes(self):
-        """ライセンスの文書と，LGPLの部品を含むことの案内．「ESP用のファイル」は，文書の見出しにある"""
         text = (ROOT / 'packaging/release.md').read_text(encoding='utf-8')
-        esp = next(line for line in text.split('\n') if 'LGPL-2.1' in line)
-        for need in ('arduino-esp32', '組み直し方', '`THIRD_PARTY_LICENSES.txt`の「ESP用のファイル」の所'):
-            self.assertIn(need, esp)
-        self.assertIn('arduino-esp32-source.tar.gz', esp)
-        self.assertIn('\nESP用のファイルに', THIRD.decode())
-        self.assertIn('\n    arduino-esp32-source.tar.gz．.binと同じ所', THIRD.decode())
         self.assertRegex(text, r'\n## ライセンス\n\nUM-centerはMITライセンスです（`LICENSE`）')
+
+    def test_firmware_is_given_as_a_sketch(self):
+        """擬似UM982は，できあがったファイルでなく，スケッチで渡す．説明が，ないファイルを案内しない"""
+        for name in ('packaging/release.md', 'firmware/README.md', 'README.md'):
+            text = (ROOT / name).read_text(encoding='utf-8')
+            for old in ('fake_um982-', 'fake-um982', 'arduino-esp32-source', 'esptool'):
+                self.assertNotIn(old, text, name)
+        self.assertIn('/firmware/README.md#書き込む)', (ROOT / 'packaging/release.md').read_text(encoding='utf-8'))
+        self.assertIn('できあがったファイルは配っていません', (ROOT / 'firmware/README.md').read_text(encoding='utf-8'))
 
     def test_links_in_the_notes(self):
         """説明から開く見出しが，本当にあること"""
@@ -428,7 +389,7 @@ class GitHubTest(Parts):
         def both():  # ファイルとSHA256SUMS.txtを，そろえて差し替える
             (self.folder / FILES[1]).write_bytes(b'other')
             path = self.folder / 'SHA256SUMS.txt'
-            path.write_bytes(path.read_bytes().replace(sha256(ESP32).encode(), sha256(b'other').encode()))
+            path.write_bytes(path.read_bytes().replace(sha256(LICENSE).encode(), sha256(b'other').encode()))
 
         def other_notes():
             path = self.folder / 'notes.md'
@@ -437,10 +398,9 @@ class GitHubTest(Parts):
         cases = (
             ('UM-center.exe：SHA-256がSHA256SUMS.txtと違う', lambda: (self.folder / FILES[0]).write_bytes(exe('1.0.0-rc.1') + b'x')),
             ('SHA256SUMS.txt：まとめた仕事の控え（', both),
-            ('fake_um982-esp32s3.bin：ない', (self.folder / FILES[2]).unlink),
             ('SHA256SUMS.txt：ない', (self.folder / 'SHA256SUMS.txt').unlink),
-            ('THIRD_PARTY_LICENSES.txt：ない', (self.folder / FILES[4]).unlink),
-            ('LICENSE：SHA-256がSHA256SUMS.txtと違う', lambda: (self.folder / FILES[3]).write_bytes(b'x')),
+            ('THIRD_PARTY_LICENSES.txt：ない', (self.folder / FILES[2]).unlink),
+            ('LICENSE：SHA-256がSHA256SUMS.txtと違う', lambda: (self.folder / FILES[1]).write_bytes(b'x')),
             ('extra.txt：知らないファイル', lambda: (self.folder / 'extra.txt').write_bytes(b'')),
             ('notes.md：番号，コミット，SHA-256のどれかが違う', other_notes),
         )

@@ -165,7 +165,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(steps(RELEASE, 'upload-artifact'), [])
         for job, value in steps(CHECK, 'download-artifact'):
             self.assertIn(uploads[value['name']], before(CHECK, job))
-        self.assertEqual({value['name'] for _, value in steps(CHECK, 'download-artifact')}, {'UM-center-exe', 'fake-um982'})
+        self.assertEqual({value['name'] for _, value in steps(CHECK, 'download-artifact')}, {'UM-center-exe'})
         self.assertEqual([(job, uploads[value['name']]) for job, value in steps(RELEASE, 'download-artifact')], [('draft', 'package')])
         for _, value in steps(CHECK, 'upload-artifact'):  # 配るものがなければ，そこで落ちる
             self.assertEqual(value['if-no-files-found'], 'ignore' if value['name'].startswith('artifacts') else 'error')
@@ -189,44 +189,30 @@ class WorkflowTest(unittest.TestCase):
         checks = {name: [step['run'] for step in job['steps'] if 'tools/check.py' in step.get('run', '')] for name, job in CHECK['jobs'].items()}
         self.assertEqual(checks, {'linux': ['python tools/check.py --final'], 'windows': ['python tools/check.py --windows'], 'esp': [], 'package': []})
         days = {value['name']: value['retention-days'] for _, value in steps(CHECK, 'upload-artifact')}
-        self.assertEqual(days, {'artifacts': '3', 'artifacts-windows': '14', 'artifacts-esp': '14', 'UM-center-exe': '14', 'fake-um982': '14', 'UM-center-release': '14'})
+        self.assertEqual(days, {'artifacts': '3', 'artifacts-windows': '14', 'UM-center-exe': '14', 'UM-center-release': '14'})
         self.assertIn('実行から14日の間', (ROOT / 'README.md').read_text(encoding='utf-8'))
 
-    def test_fake_um982_names(self):
-        """espの仕事が作る名前と，まとめる道具が待つ名前が同じ"""
-        run = next(step['run'] for step in CHECK['jobs']['esp']['steps'] if step.get('name') == 'コンパイル')
-        self.assertIn('"build/bin/$name-$board.bin"', run)
-        boards = re.search(r'for board in (.*); do', run)[1].split()
-        names = {f'{sketch.stem}-{board}.bin' for sketch in (ROOT / 'firmware').glob('*/*.ino') for board in boards}
-        self.assertEqual(names, set(release.ESP))
+    def test_firmware_is_only_compiled(self):
+        """擬似UM982は，2種類の基板でコンパイルが通るかだけを見る．できたファイルは，中の部品の条文がそろっていないので，どこにも残さない"""
+        esp = CHECK['jobs']['esp']
+        run = esp['steps'][-1]['run']
+        self.assertEqual(re.search(r'for board in (.*); do', run)[1].split(), ['esp32', 'esp32s3'])
+        self.assertIn(' -- arduino-cli compile --fqbn "esp32:esp32:$board" ', run)
+        self.assertNotIn('continue-on-error', esp['steps'][-1])
+        self.assertEqual([job for job, _ in steps(CHECK, 'upload-artifact') if job == 'esp'], [])
+        self.assertFalse([name for name in release.FILES if name.endswith('.bin')])
 
-    def test_licenses_go_with_the_firmware(self):
-        """.bin の成果物に，ライセンスの文書を一緒に入れる．中身は，まとめる道具が待つものの，exeのほかの全部"""
-        job = CHECK['jobs']['esp']['steps']
-        self.assertEqual(job[-1]['with']['path'], 'build/bin/')
-        self.assertEqual(job[-2]['run'], f'cp {" ".join(release.TEXTS)} build/bin/')
-        self.assertEqual(set(release.FILES), {release.EXE, *release.ESP, *release.TEXTS, release.SOURCE})
+    def test_same_core_as_the_guide(self):
+        """書き込む人に入れてもらうESPのコアは，コンパイルを確かめた版"""
+        guide = (ROOT / 'firmware/README.md').read_text(encoding='utf-8')
+        self.assertEqual(re.findall(r'「esp32」（Espressif Systems）\*\*([\d.]+)\*\*', guide), [CHECK['jobs']['esp']['env']['CORE']])
 
-    def test_source_goes_with_the_firmware(self):
-        """LGPLの部品のソースを，.bin と同じ所に置く．組み立てに使ったものから作り，スケッチが使う所と，作るボードの設定が入る"""
-        job = CHECK['jobs']['esp']
-        run = next(step['run'] for step in job['steps'] if release.SOURCE in step.get('run', ''))
-        self.assertIn(f'tar -czf build/bin/{release.SOURCE} -C "$HOME/.arduino15/packages/esp32/hardware" ', run)
-        inside = re.findall(r'"esp32/\$CORE/([^"]+)"', run)
-        sketch = '\n'.join(path.read_text(encoding='utf-8') for path in (ROOT / 'firmware').glob('*/*.ino'))
-        libraries = {f'libraries/{name}' for name in re.findall(r'#include <(\w+)\.h>', sketch) if name != 'Arduino'}
-        self.assertEqual({name for name in inside if name.startswith('libraries')}, libraries)
-        self.assertLessEqual({'cores', 'variants/esp32', 'variants/esp32s3', 'boards.txt', 'platform.txt', 'tools/partitions'}, set(inside))
-        for name in release.SOURCE_NEEDS:  # まとめる道具が待つもの
-            self.assertTrue(any(name == one or name.startswith(f'{one}/') for one in inside), name)
-
-    def test_map_is_kept(self):
-        """ESP用のファイルに入った部品の内訳を，注釈と成果物に残す．記録なので，読めなくても，組み立ては止めない"""
-        job = CHECK['jobs']['esp']['steps']
-        show = next(step for step in job if 'tools/licenses.py --map' in step.get('run', ''))
-        self.assertEqual(show['run'], 'python3 tools/licenses.py --map build/esp/*/*.map')
-        self.assertEqual(show['continue-on-error'], 'true')
-        self.assertIn({'name': 'artifacts-esp', 'path': 'build/esp/*/*.map', 'if-no-files-found': 'ignore', 'retention-days': '14', 'overwrite': 'true'}, [step.get('with') for step in job])
+    def test_licenses_go_with_the_release(self):
+        """exeのほかに配るものは，ライセンスの文書だけ．まとめる前に置く"""
+        runs = [step['run'] for step in CHECK['jobs']['package']['steps'] if 'run' in step]
+        self.assertEqual(runs[-2], f'cp {" ".join(release.TEXTS)} build/parts/')
+        self.assertIn('release.py pack', runs[-1])
+        self.assertEqual(release.FILES, [release.EXE, *release.TEXTS])
 
     def test_tools_exist(self):
         for workflow in WORKFLOWS.values():

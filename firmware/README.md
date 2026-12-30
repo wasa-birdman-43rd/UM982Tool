@@ -4,13 +4,6 @@ ESP32かESP32-S3の基板を，UM982のふりをする偽物にします．実�
 
 出すのは全部偽データです．版は`SIM-ESP32`と返すので，ツールには「擬似UM982」と出ます．実機の代わりに，精度や受信のよしあしを判断するのには使えません．
 
-書き込み方は2つあります．どちらでも，同じものが入ります．
-
-| 書き込み方 | 向いているとき |
-|---|---|
-| [できあがったファイルを書き込む](#できあがったファイルを書き込む) | 使うだけのとき．Arduino IDEもリポジトリも要らない |
-| [Arduino IDEで書き込む](#arduino-ideで書き込む) | 中身を直すとき |
-
 ## 用意する基板
 
 USB-シリアル変換ICが載った，ESP32かESP32-S3の基板（DevKitなど）です．フラッシュ（プログラムを入れるメモリ）は4 MB以上のものを使います．ESP32-S2，C3などでは動きません．
@@ -19,36 +12,9 @@ USB-シリアル変換ICが載った，ESP32かESP32-S3の基板（DevKitなど�
 
 **ESP32-S3のDevKitでは，「UART」と書かれた側の端子につなぎます．** 「USB」側（S3内蔵のUSB）は使いません．通信速度の設定に関係なくつながるため，速度の自動判定を試せないからです．
 
-## できあがったファイルを書き込む
+## 書き込む
 
-[リリースのページ](https://github.com/wasa-birdman-43rd/UM982Tool/releases)の「Assets」から，基板に合うファイルを1つ受け取ります．まだリリースがないときや，「Assets」にこのファイルがないときは，[`check`の実行](https://github.com/wasa-birdman-43rd/UM982Tool/actions/workflows/check.yml)のうち，緑のチェックが付いた一番上を開き，下の「Artifacts」の`fake-um982`を受け取ります．zipの中に，2つとも入っています．一緒に入っている`LICENSE`と`THIRD_PARTY_LICENSES.txt`はライセンスの文書，`arduino-esp32-source.tar.gz`は部品のソースです．使うだけなら，どれも要りません．**部品の条文がまだ全部そろっていないので，班の中で使うだけにし，外の人には渡しません．**
-
-| ファイル | 基板 |
-|---|---|
-| `fake_um982-esp32.bin` | ESP32（部品の金属のふたに`ESP32-WROOM-32`などと書いてある） |
-| `fake_um982-esp32s3.bin` | ESP32-S3（同じく`ESP32-S3-WROOM-1`など） |
-
-起動の部分から本体までを1つにまとめてあるので，**書き込む番地は，どちらも`0x0`です．** 4 MBの全部を書き換えるので，前に`SAVECONFIG`で保存した設定も消えます．
-
-ChromeかEdgeで書き込む手順です．ソフトを入れる必要はありません．
-
-1. Espressif（ESP32のメーカー）の[esptool-js](https://espressif.github.io/esptool-js/)を開く．
-2. 「Program」の「Connect」を押し，基板のポートを選ぶ．つながらないときは，BOOTボタンを押したままRST（EN）を押して離し，それからBOOTを離して，やり直す．
-3. 「Flash Address」を`0x0`に直す．**はじめに入っている`0x1000`のままでは動きません．** 「File」で，受け取ったファイルを選ぶ．ほかの欄は，はじめのまま．
-4. 「Program」のボタンを押し，終わるのを待つ．
-5. 「Disconnect」を押し，ページを閉じる．開いたままだと，ツールがポートを使えない．
-6. 基板のRST（EN）を押す．
-
-Pythonのあるパソコンでは，命令でも書き込めます．`COM3`は，基板のポートに替えます．
-
-```
-python -m pip install esptool
-python -m esptool --port COM3 write-flash 0x0 fake_um982-esp32.bin
-```
-
-ファイルをほかの人に渡すときは，`LICENSE`，`THIRD_PARTY_LICENSES.txt`，`arduino-esp32-source.tar.gz`も一緒に渡します．LGPL-2.1の部品（arduino-esp32）が入っているためです．最後の1つが，その部品のソースです．組み直し方は，`THIRD_PARTY_LICENSES.txt`の「ESP用のファイル」の所にあります．リポジトリを見られない人には，`fake_um982`フォルダの`fake_um982.ino`と`fake_um982.h`も渡します．
-
-## Arduino IDEで書き込む
+Arduino IDEで書き込みます．できあがったファイルは配っていません．中に入る，ほかの人の部品（FreeRTOSなど）のライセンスの条文が，そろっていないためです．**自分で組み立てたファイルを，ほかの人に渡すこともしません．** 使いたい人には，このリポジトリの写しを渡し，書き込んでもらいます．
 
 次の2つを用意します．
 
@@ -64,8 +30,11 @@ https://espressif.github.io/arduino-esp32/package_esp32_index.json
 続けて，次の順に行います．
 
 1. Arduino IDEで`firmware/fake_um982/fake_um982.ino`を開く．
-2. ボードは「ESP32 Dev Module」か「ESP32S3 Dev Module」．ほかの設定は初めのまま．
+2. ボードを選ぶ．部品の金属のふたに`ESP32-WROOM-32`などと書いてあれば「ESP32 Dev Module」，`ESP32-S3-WROOM-1`などなら「ESP32S3 Dev Module」．ほかの設定は初めのまま．
 3. ポートを選んで「書き込み」．始まらないときは，BOOTボタンを押したままRST（EN）を押して離し，それからBOOTを離す．
+4. 書き込みが終わったら，基板のRST（EN）を1回押す．
+
+`SAVECONFIG`で保存した設定は，書き込み直しても残ります（初めの設定では，全部は消さないため）．はじめの状態に戻すときは，つないでから`FRESET`を送ります．
 
 書き込んだあとは，IDEのシリアルモニタを閉じます．開いたままだと，ツールがポートを使えません．
 
@@ -122,4 +91,4 @@ UM-centerのポートの一覧には，COMポートだけが出るので，こ�
 
 ## 確かめたこと
 
-本体と`.ino`の試験は`test/host/`にあり，PCで動かしています．`.ino`の試験は，Arduinoの部分を代わりのものに置き換えています．ESPのコンパイルはGitHub Actionsで行い，できあがったファイルの，起動の部分，区画の表，本体の番地と，ESPの種類も，そこで調べています．**本物の基板には，まだ書き込んでいません．どちらの書き込み方も，手順は資料だけで確かめたものです．**
+本体と`.ino`の試験は`test/host/`にあり，PCで動かしています．`.ino`の試験は，Arduinoの部分を代わりのものに置き換えています．ESPのコンパイルは，GitHub Actionsで，ESP32とESP32-S3の両方で通ることを見ています．**本物の基板には，まだ書き込んでいません．書き込みの手順は，資料だけで確かめたものです．**
