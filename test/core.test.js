@@ -17,6 +17,7 @@ test('出力の停止と再開がデモに効く',()=>{const {d}=run('ok');d.com
 /* ======== 出典のある実例の行 ========
    SF＝SparkFun Unicore GNSS Arduino Library 2.0.3（UM980の例．cpp，structs.h，Ex番号のあとは行の番号）
    PX＝PX4-GPSDrivers 7c04b48（BSD-3-Clause）．nmea.cppとashtech.cppの注釈の行は一般のNMEAの例で，Unicore製とは限らない
+   ST＝s-taka.orgの記事（高橋賢，2022-12-29）．UM982 R4.10Build5251の実機の記録．昌樹さんが保存したPDFで読んだ
    検索＝ウェブ検索の要約に出てきた行．原文は読んでいない
    どれも検査の値が合う（下の xorOf と crcOf で，core.js とは別に計算する）．実機で確かめた行は1つもない */
 const EXAMPLES=[ // [行，出典，種類（nmea，uni，rs返事）]
@@ -41,6 +42,8 @@ const EXAMPLES=[ // [行，出典，種類（nmea，uni，rs返事）]
   [REAL,'PX tests/gps-parser-test.cpp:82','uni'],
   ['#UNIHEADINGA,88,GPS,FINE,2251,175391000,0,0,18,13;SOL_COMPUTED,NARROW_INT,0.3500,88.4714,-1.5969,0.0000,1.0175,2.8484,"999",28,18,18,12,3,01,3,f3*2888f737','PX tests/gps-parser-test.cpp:103','uni'],
   ['#AGRICA,68,GPS,FINE,2063,454587000,0,0,18,38;GNSS,236,19,7,26,6,16,9,4,4,12,10,9,306.7191,10724.0176,-16.4796,0.0089,0.0070,0.0181,67.9651,29.3584,0.0000,0.003,0.003,0.001,-0.002,0.021,0.039,0.025,40.07896719907,116.23652055432,67.3108,-2160482.7849,4383625.2350,4084735.7632,0.0140,0.0125,0.0296,0.0107,0.0198,0.0128,40.07627310896,116.11079363322,65.3740,0.00000000000,0.00000000000,0.0000,454587000,38.000,16.723207,-9.406086,0.000000,0.000000,8,0,0,0*e9402e02','PX tests/gps-parser-test.cpp:123','uni'],
+  ['#VERSIONA,61,GPS,FINE,2242,374462000,0,0,18,187;"UM982","R4.10Build5251","HRPT00-S10C-P","2310415000002-LR21B3223211894","ff2706a52d661a3d","2021/11/26"*8f89b0b8','ST','uni'],
+  ['#GPSIONA,90,GPS,FINE,2242,375034000,0,0,18,25;2.048909664154053e-08,0.000000000000000e+00,-5.960464477539062e-08,1.192092895507812e-07,1.413120000000000e+05,-1.966080000000000e+05,0.000000000000000e+00,1.966080000000000e+05,27,0,0,0*e2747736','ST','uni'],
   ['#VERSION,92,GPS,FINE,2289,167126600,0,0,18,155;UM980,R4.10Build7923,HRPT00-S10C-P,2310415000001-MD22B1224961040,ff3bd496fd7ca68b,2022/09/28*45d62771','SF cpp:1866','uni'],
   ['#VERSION,98,GPS,UNKNOWN,1,711000,0,0,18,144;UM980,R4.10Build7923,HRPT00-S10C-P,2310415000001-MD22B1224961040,ff3bd496fd7ca68b,2022/09/28*55f61e51','SF structs.h:83','uni'],
   ['$command,MODE,response: OK*5D','SF cpp:428','rs'],
@@ -51,7 +54,11 @@ const EXAMPLES=[ // [行，出典，種類（nmea，uni，rs返事）]
   ['$command,CONFIG BASEANTENNAMODEL "ADVNULLANTENNA" "a0001" 0 NO,response: OK*37','SF Ex22:56','rs'],
   ['$command,CONFIG BASEANTENNAMODEL 0123456789012345678901234567890 0123456789012345678901234567890 123 USER,response: OK*50','SF Ex22:62','rs'],
   ['$command,CONFIG BASEANTENNAMODEL "0123456789012345678901234567" "0123456789012345678901234567" 123 USER,response: OK*50','SF Ex22:71','rs'],
-  ['$command,config eth1 dhcp,response: OK*03','検索（s-taka.org）','rs'],
+  ...['config eth1 dhcp,response: OK*03','unlog,response: OK*21','gngga 10,response: OK*17','unlog gngga,response: OK*69','config sbas enable msas,response: OK*7A','versiona,response: OK*45','versionb,response: OK*46',
+    'rtcm1077 10,response: OK*76','rtcm1230 10,response: PARSING FAILD NO MATCHING FUNC  RTCM1230*61','obsvma,response: OK*5A','gpsiona onchanged,response: OK*70','gpsephemerisa 10,response: OK*02','qzssephemerisa 10,response: OK*6D',
+    'navicephema 10,response: PARSING FAILD NO MATCHING FUNC  NAVICEPHEMA*41','navicephemerisa 10,response: PARSING FAILD NO MATCHING FUNC  NAVICEPHEMERISA*41',
+    'irnssephema 10,response: PARSING FAILD NO MATCHING FUNC  IRNSSEPHEMA*41','irnssephemerisa 10,response: PARSING FAILD NO MATCHING FUNC  IRNSSEPHEMERISA*41'].map((x)=>['$command,'+x,'ST','rs']),
+  ...['HEADING2,CONFIG HEADING2 FIXLENGTH*6F','HEADING,CONFIG HEADING FIXLENGTH*6F','UNDULATION,CONFIG UNDULATION AUTO*2B'].map((x)=>['$CONFIG,'+x,'ST','rs']),
   ['$devicename,COM3*65','SF cpp:174','rs'],
   ['#MODE,97,GPS,FINE,2389,337235000,0,0,18,969;MODE ROVER SURVEY,*18','SF cpp:484','rs'],
   ['#MODE,97,GPS,FINE,2389,338172000,0,0,18,968;MODE BASE TIME 60,*72','SF cpp:485','rs'],
@@ -64,8 +71,8 @@ const EXAMPLES=[ // [行，出典，種類（nmea，uni，rs返事）]
   ['$CONFIG,MASK,MASK 5.0*25','SF cpp:772','rs'],
 ];
 // 推測の形．実例ではない．擬似UM982と同じ形で，検査の値だけ計算したもの（docs/UM982.md）
-const GUESSED=['$CONFIG,SIGNALGROUP,CONFIG SIGNALGROUP 3 6*01','$CONFIG,SIGNALGROUP,CONFIG SIGNALGROUP 4 5*05','$CONFIG,HEADING,CONFIG HEADING FIXLENGTH*6F','$CONFIG,HEADING,CONFIG HEADING OFFSET 0.0 0.0*29',
-  '$CONFIG,UNDULATION,CONFIG UNDULATION AUTO*2B','$CONFIG,COM1,CONFIG COM1 460800*2E','$command,UNLOG,response: OK*01','$command,SAVECONFIG,response: OK*55','$command,RESET,response: OK*0B',
+const GUESSED=['$CONFIG,SIGNALGROUP,CONFIG SIGNALGROUP 3 6*01','$CONFIG,SIGNALGROUP,CONFIG SIGNALGROUP 4 5*05','$CONFIG,HEADING,CONFIG HEADING OFFSET 0.0 0.0*29',
+  '$CONFIG,COM1,CONFIG COM1 460800*2E','$command,UNLOG,response: OK*01','$command,SAVECONFIG,response: OK*55','$command,RESET,response: OK*0B',
   '$command,FRESET,response: OK*4D','$command,UNILOGLIST,response: OK*4A','$command,GPGSVH 1,response: OK*52'];
 // 出典に書いてあるが，どちらの計算でも検査が合わない行．資料の誤記か，作りかけの例とみて，読まない
 const WRONG=['$CONFIG,COM1,CONFIG COM1 460800*65'/*公式資料（検索）*/,'$GPZDA,172809.456,12,07,1996,00,00*45'/*PX nmea.cpp:130*/,'$GNGLL,3150.712345,N,11711.912345,E,062735.00,A,A*76'/*PX nmea.cpp:170*/,
@@ -84,6 +91,7 @@ const sound=(text)=>{
   const reply=mark==='$'?/^(command|config|devicename),/i.test(body):/^(MODE|UNILOGLIST),/i.test(body);
   return sum.length===2&&((mark==='$'&&xorOf(body)===v)||(reply&&(xorOf(body)===v||xorOf(mark+body)===v)));
 };
+const example=(start)=>EXAMPLES.find(([l])=>l.startsWith(start))[0]; // 行を足しても，ずれない
 const near=(a,b,eps=1e-9)=>A.ok(a!==null&&Math.abs(a-b)<=eps,`${a} と ${b}`);
 const feed=(...lines)=>{const r=new U.Rx();lines.forEach((l)=>r.feed(l,1000));return r};
 const pick=(o,...keys)=>keys.map((k)=>o[k]);
@@ -119,6 +127,17 @@ test('実例の行：版',()=>{
   const {ver}=feed(...EXAMPLES.map(([l])=>l).filter((l)=>!l.startsWith('$devicename')));
   A.deepEqual([ver.model,ver.date],['UM980','2022/09/28']);
 });
+test('実例の行：UM982の実機の一覧（ST）．版は引用符を外して読む．HEADING2を，HEADINGと取り違えない．送った綴りで返事が届く',()=>{
+  const lines=EXAMPLES.filter(([,from])=>from==='ST').map(([l])=>l),r=feed(...lines);
+  A.deepEqual([r.lines,r.bad,...pick(r.ver,'model','fw','date','sim')],[22,0,'UM982','R4.10Build5251','2021/11/26',false]);
+  A.deepEqual(r.replies.filter((x)=>!x.ok).map((x)=>x.cmd),['rtcm1230 10','navicephema 10','navicephemerisa 10','irnssephema 10','irnssephemerisa 10']);
+  A.deepEqual(r.cfg,{}); // 値のない書き方（FIXLENGTH）から，基線長を作らない
+  A.deepEqual(feed('$CONFIG,HEADING2,CONFIG HEADING2 LENGTH 100 5*00'.replace(/^\$(.*)\*00$/,(_,b)=>nmeaOf(b))).cfg,{});
+});
+test('実例の頭：QZSSEPHEMERISAだけは，ポートの名前から始まり，時刻が秒．ほかの行と同じ並びとみなして，時刻を決めない（ST．記事では途中までなので，検査の値は計算したもの）',()=>{
+  const line=uniOf('QZSSEPHEMERISA,COM1,0,90.0,FINE,2242,381050.000,2364033,0,18;194,378690.0,0,197,197,2242,2242,381600.0'),r=feed(line);
+  A.deepEqual([r.bad,r.msgs.QZSSEPHEMERISA.n,r._clocks.length],[0,1,0]);
+});
 test('実例の行：検査が合わないものは読まない',()=>{
   for(const line of WRONG){A.ok(!sound(line),line);const r=feed(line);A.deepEqual([r.bad,r.last,r.raw[0].kind],[1,null,'er'],line)}
 });
@@ -138,10 +157,10 @@ test('実例の値：GSV．受信強度が空の衛星，負の仰角，QZSSの2
   near(r.avg('m',1000),34);
 });
 test('実例の値：設定の一覧から入る項目',()=>{
-  const r=feed(...EXAMPLES.filter((e)=>e[0].startsWith('$CONFIG')).map((e)=>e[0]),EXAMPLES[35][0]);
+  const r=feed(...EXAMPLES.filter((e)=>e[0].startsWith('$CONFIG')).map((e)=>e[0]),example('#MODE,81,'));
   A.deepEqual(U.values(r.cfg),{SIGNALGROUP:'2',COM1:115200,COM2:115200,COM3:115200,MODE:'ROVER SURVEY'});
-  A.equal(feed(EXAMPLES[34][0]).cfg.MODE.value,'BASE -1280206.5680 -4716804.4030 4086665.4840');
-  A.equal(feed(EXAMPLES[33][0]).cfg.MODE.value,'BASE TIME 60');
+  A.equal(feed(example('#MODE,97,GPS,FINE,2283,')).cfg.MODE.value,'BASE -1280206.5680 -4716804.4030 4086665.4840');
+  A.equal(feed(example('#MODE,97,GPS,FINE,2389,338172000,')).cfg.MODE.value,'BASE TIME 60');
 });
 test('実例：途中までしか分からない行は，読めない行にする．形を推測して補えば，解なしになる',()=>{
   // 検索（R1.15）．資料の要約が途中で切れている
@@ -263,7 +282,7 @@ test('返事の中の命令に，$，#，* が入っていても読む',()=>{
     ['$GPGSV,4,1,13,02,02,213,,03,-3,000,,11,00,121,,14,13,172,05*67$command,CONFIG BASEANTENNAMODEL "ADVNULLANTENNA" "Unknown" 123 NO,resp,213,,03,-3,000,,11,00,121,,14,13,172,05*67$command,CONFIG BASEANTENNAMODEL "ADVNULLANTENNA" "Unknown" 123 NO,response: OK*1F','CONFIG BASEANTENNAMODEL "ADVNULLANTENNA" "Unknown" 123 NO'],
     ['$command,badResponse,response: PARSING FAILDM1,CONFIG COM1 115200*23$CONFIG,SIGNALGROUG SIGNALGROUP 2*16$command,badResponse,response: PARSING FAILD NO MATCHING FUNC  BADRESPONSE*40','badResponse'],
   ]){const r=feed(line);A.deepEqual([r.bad,r.replies.map((x)=>x.cmd)],[1,[cmd]],line)}
-  const cfg=(cmd)=>Object.keys(feed(GUESSED[3],EXAMPLES[35][0],re(cmd)).cfg).length;
+  const cfg=(cmd)=>Object.keys(feed(GUESSED.find((l)=>l.includes('HEADING OFFSET')),example('#MODE,81,'),re(cmd)).cfg).length;
   A.deepEqual([cfg('CONFIG'),cfg('$RESET*55'),cfg('$MODE ROVER UAV*12')],[3,0,2]);
 });
 test('MODEの返事は，新しい版がCRC-32で送ってきても設定として読む（推測の形）',()=>{
