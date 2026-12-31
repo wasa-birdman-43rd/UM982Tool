@@ -224,6 +224,28 @@ class _Splitter:
         return lines
 
 
+class Worker(threading.Thread):
+    """終わりを，何か所から同時に待ってもよいスレッド．待つのは wait() だけにし，join() と is_alive() は使わない．
+
+    Python 3.12の join() は，2か所で同時に待つと，終わったときに，まれに例外（AssertionError か RuntimeError）になる．
+    1人が錠を返した瞬間に，もう1人が取るため（threading.py の _wait_for_tstate_lock と _stop）．
+    """
+
+    def __init__(self, work, name):
+        super().__init__(target=work, name=name, daemon=True)
+        self._ended = threading.Event()
+
+    def run(self):
+        try:
+            super().run()
+        finally:
+            self._ended.set()
+
+    def wait(self, limit):
+        """終わるまで，limit秒まで待つ．終わっていれば真．"""
+        return self._ended.wait(limit)
+
+
 class _Tape:
     """記録1回．待ち行列，書くスレッド，状態を，1つずつ持つ．
 
@@ -253,7 +275,7 @@ class _Tape:
         self._size = 0  # 今のファイルに書いた量
         self._began = 0.0  # 今のファイルに書き始めた時刻[秒]
 
-        self._thread = threading.Thread(target=self._work, name='record', daemon=True)
+        self._thread = Worker(self._work, 'record')
         self._thread.start()
 
     # ---- 外から呼ばれるもの ----
@@ -302,7 +324,7 @@ class _Tape:
             return {'ok': True, 'path': self._path, 'bytes': self._bytes, 'error': error}
 
     def join(self):
-        self._thread.join(DRAIN)
+        self._thread.wait(DRAIN)
 
     @property
     def path(self):
@@ -537,7 +559,7 @@ class _Session:
         with self._lock:
             if self._stop.is_set():
                 return
-            self._thread = threading.Thread(target=self._work, name='link', daemon=True)
+            self._thread = Worker(self._work, 'link')
             self._thread.start()
 
     def wait(self):
@@ -561,8 +583,8 @@ class _Session:
             thread, opened = self._thread, self._port is not None
         if thread is None:
             return True
-        thread.join(CLOSE_WAIT if opened else LEAVE)
-        return not (opened and thread.is_alive())
+        ended = thread.wait(CLOSE_WAIT if opened else LEAVE)
+        return ended or not opened
 
     def _settle(self, error, baud=None):
         """open()の返事を決める．先に決まっていれば，変えない．"""
@@ -829,8 +851,9 @@ class _Session:
         if tape is None:
             return {'ok': True, 'path': '', 'bytes': 0, 'error': ''}
         result = tape.end()
-        if tape.over and not result['error']:  # 失敗は，次に始めるか止めるまで，poll() で返す
-            self.tape = None
+        with self._lock:
+            if self.tape is tape and tape.over and not result['error']:  # 失敗は，次に始めるか止めるまで，poll() で返す．待つ間に始まった次の記録は，消さない
+                self.tape = None
         return result
 
 
@@ -972,13 +995,13 @@ class Link:
 
     def _open_ends(self):
         """_past のうち，書き終えていないか，失敗をまだ出していないもの．_lockの中で呼ぶ．"""
-        return [s for s in self._past if s.tape and s.tape.pending()]
+        return [s for s in self._past if (tape := s.tape) and tape.pending()]
 
     def unsaved(self):
         """プロセスを終える前に，利用者に出すこと．書けていない記録と，まだ出していない失敗．なければ ''．"""
         with self._lock:
             sessions = [*self._past, self._session]
-        return '\n'.join(filter(None, (s.tape.unsaved() for s in sessions if s and s.tape)))
+        return '\n'.join(filter(None, (tape.unsaved() for s in sessions if s and (tape := s.tape))))
 
     def close(self):
         """閉じる．記録も終える．{ok, error}．記録を書き終わらなかったこと，書けなかったことは，poll() の rec に入る．"""
@@ -1008,7 +1031,7 @@ class Link:
         recの left は，止めたあとも書いているファイル．recの error は，閉じた接続の記録と，切れている間に書けなかった記録のこと．どちらも，あるときだけ入る．
         """
         with self._lock:
-            session, opens, past = self._session, self._opens, [s.tape for s in self._past if s.tape]
+            session, opens, past = self._session, self._opens, [tape for s in self._past if (tape := s.tape)]
         if session:
             state, room = session.poll(opens), self._room
             if room and state['rec']['path'] == room[1] and time.monotonic() - room[0] <= ROOM_KEEP:

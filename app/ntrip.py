@@ -22,7 +22,7 @@ from pathlib import Path
 import serial
 
 from app import __version__
-from app.link import now_ms, open_error, setting
+from app.link import Worker, now_ms, open_error, setting
 
 TICK = 0.05  # 秒．受信を待つ区切り．この間隔で，中止，位置の送信，途切れを見る
 GAP = 200  # ms．シリアルで，枠の途中でこれより長くあいたら，次に届いたものが続きか，次の枠かを見分ける
@@ -190,7 +190,7 @@ class _Run:
         self.finish()
         end = time.monotonic() + seconds
         for thread in self.threads:
-            thread.join(max(0, end - time.monotonic()))
+            thread.wait(max(0, end - time.monotonic()))
 
     def poll(self):
         with self.cond:
@@ -620,8 +620,8 @@ class Corr:
                 return {'ok': False, 'error': str(error)}
             run = _Run(source.kind, source.name, 'connecting')
             run.threads = [  # 書く側から動かす．受ける側は，書く側が終わるのを待つことがある
-                threading.Thread(target=lambda: self._write(run), name='corr-out', daemon=True),
-                threading.Thread(target=lambda: self._work(run, source), name='corr-in', daemon=True),
+                Worker(lambda: self._write(run), 'corr-out'),
+                Worker(lambda: self._work(run, source), 'corr-in'),
             ]
             self._run = run
             for thread in run.threads:
@@ -676,8 +676,8 @@ class Corr:
                 run.cut()
                 run.finish()
                 writer = run.threads[0]
-                while writer.is_alive() and not run.stop.is_set():  # 残りを書き終えてから閉じる
-                    writer.join(TICK)
+                while not writer.wait(TICK) and not run.stop.is_set():  # 残りを書き終えてから閉じる
+                    pass
                 run.refused = ''
                 run.become('closed', '' if run.passed else f'{source.name}にRTCMなし')
                 return
