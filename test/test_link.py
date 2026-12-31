@@ -52,7 +52,12 @@ REAL = {name: getattr(link_module, name) for name in ('RETRY', 'WAIT', 'WRITE_WA
 
 
 def link_threads():
-    return [t for t in threading.enumerate() if t.name == 'link']
+    """動いているlinkのスレッド．仕事を終えて，一覧から外れるだけのものは，外れるまで待って数えない．"""
+    found = [t for t in threading.enumerate() if t.name == 'link']
+    for thread in found:
+        if thread.wait(0):
+            thread.join(5)
+    return [t for t in found if t.is_alive()]
 
 
 class LinkCase(Contract):
@@ -114,13 +119,22 @@ class LinkCase(Contract):
 
     def background(self, work):
         """別のスレッドで動かす．結果は，返す関数を呼ぶと取れる．"""
-        results = []
-        thread = threading.Thread(target=lambda: results.append(work()))
+        results, faults = [], []
+
+        def run():
+            try:
+                results.append(work())
+            except BaseException as error:  # 待つ側で出す．落ちた訳が分かるように
+                faults.append(error)
+
+        thread = threading.Thread(target=run)
         thread.start()
 
         def result(limit=5):
             thread.join(limit)
             self.assertFalse(thread.is_alive(), '戻ってこない')
+            if faults:
+                raise faults[0]
             return results[0]
 
         return result
@@ -1083,8 +1097,8 @@ class RecordTest(LinkCase):
                 start = self.background(lambda began=began: began.append(link.record(True, self.folder)['ok']))
                 sys.setswitchinterval(1e-6)
                 gate.set()
-                more = 60
-                while more:  # 始まるまで続け，始まってからも，しばらく
+                more, limit = 60, time.monotonic() + 30
+                while more and time.monotonic() < limit:  # 始まるまで続け，始まってからも，しばらく
                     lines.append(b'$%d\r\n' % len(lines))
                     session._take(lines[-1], splitter)
                     more -= bool(began)
@@ -1095,6 +1109,55 @@ class RecordTest(LinkCase):
             link.record(False)
             got = b''.join(written)
             self.assertTrue(got and b''.join(lines).endswith(got), (turn, got))
+
+    def test_two_wait_for_the_same_end(self):
+        """前の記録の終わりを，止める側と始める側が同時に待っても，例外を出さない．
+
+        Python 3.12の Thread.join() は，2か所で待つと，まれに例外になる．その隙間だけを広げる．処理は標準ライブラリと同じ．
+        """
+
+        def slow(thread, block=True, timeout=-1):
+            lock = thread._tstate_lock
+            if lock is None:
+                return
+            if lock.acquire(block, timeout):
+                time.sleep(0.02)
+                lock.release()
+                time.sleep(0.005)
+                thread._stop()
+
+        _, link = self.connect()
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        self.record_to(link, lambda data: gate.wait(20) and len(data))
+        with mock.patch.object(link_module, 'HAND', 0):
+            link._session.tape.put(b'$1\r\n')
+        with mock.patch.object(threading.Thread, '_wait_for_tstate_lock', slow):
+            stop = self.background(lambda: link.record(False))
+            self.wait(lambda: not link._session.path)
+            start = self.background(lambda: link.record(True, self.folder))
+            time.sleep(0.05)  # どちらも待っている
+            gate.set()
+            self.assertEqual([stop()['ok'], start()['ok']], [True, True])
+
+    def test_stop_that_returns_late_keeps_the_next_record(self):
+        """止めるのを待っている間に，次の記録が始まったら，次のほうは消さない．消すと，止める方法のない記録が残る．"""
+        _, link = self.connect()
+        link.record(True, self.folder)
+        real, began = link_module._Tape.end, []
+
+        def end(tape):
+            result = real(tape)
+            if not began:  # 止め終えて，片付けるまでの間に，次が始まる
+                began.append(link.record(True, self.folder)['path'])
+            return result
+
+        with mock.patch.object(link_module._Tape, 'end', end):
+            self.assertTrue(link.record(False)['ok'])
+        rec = link.poll()['rec']
+        self.assertEqual((rec['on'], rec['path']), (True, began[0]))
+        self.assertEqual(link.record(False)['path'], began[0])
+        self.assertFalse(link.poll()['rec']['on'])
 
     def test_lost_and_closed(self):
         board, link = self.connect()
