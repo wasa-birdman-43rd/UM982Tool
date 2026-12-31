@@ -20,7 +20,7 @@
 'use strict';
 
 /* 色の名前と，style.css の変数．値は paint() が読む．入れ物は替えない．枠は，描くときに読む（写しておくと，配色を替えても残る） */
-const COLOR = {}, NAMES = { main: 'main', sub: 'slave', grid: 'grid', line: 'line', ink: 'ink', gray: 'sub', off: 'off', old: 'old', ring: 'ring', cross: 'cross', tick: 'tick', dial: 'dial', pane: 'pane' };
+const COLOR = {}, NAMES = { main: 'main', sub: 'slave', both: 'both', grid: 'grid', line: 'line', ink: 'ink', gray: 'sub', off: 'off', old: 'old', ring: 'ring', cross: 'cross', tick: 'tick', dial: 'dial', pane: 'pane' };
 let font = 'sans-serif';
 function paint() {
   const css = root.getComputedStyle(root.document.documentElement), of = (name) => css.getPropertyValue(`--${name}`).trim();

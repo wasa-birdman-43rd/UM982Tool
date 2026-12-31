@@ -19,7 +19,7 @@ const BANDS = {
   age: { title: '補正の古さ', unit: 's', digits: 1, least: 1, floor: 0 },
   cn: { title: '受信強度', kind: 'cn', unit: 'dB-Hz', digits: 0, least: 5, floor: 0, keys: [['cm', 'main', '主'], ['cs', 'sub', '副']] },
 };
-const keysOf = (id) => BANDS[id].keys || [[id === 'alt' ? UNITS.heightKey() : id, 'main', '']];
+const keysOf = (id) => BANDS[id].keys || [[id === 'alt' ? UNITS.heightKey() : id, ['hdg', 'pitch', 'hs', 'ps', 'len'].includes(id) ? 'both' : 'main', '']];
 /* 値がなくても，前からのσと目盛りは残る．長さの単位を変えているときは，単位も残す */
 const show = (id, v) => { const b = BANDS[id]; return v == null ? (b.kind === 'length' && PREFS.changed('fmt.length') ? `— ${UNITS.unit(b.kind)}` : '—') : b.show ? b.show(v) : `${b.kind ? UNITS[b.kind](v) : APP.num(v, b.digits)} ${b.unit || UNITS.unit(b.kind)}`; };
 /* 目盛りの字．角度は0〜360に直してから．σは，値より1桁細かく．方位のσは角度の差なので，±180にしない */
@@ -77,7 +77,7 @@ function build(ids, top, height) {
   sigmaAt = -Infinity;
   labels.forEach((l) => l.node.remove());
   labels = ids.map((id, i) => {
-    const values = keysOf(id).map(([k, , who]) => el('p', { class: who === '副' ? 'slave' : 'main' })), sigma = BANDS[id].spread && height >= TALL ? el('small') : null;
+    const values = keysOf(id).map(([k, color]) => el('p', { class: color === 'sub' ? 'slave' : color })), sigma = BANDS[id].spread && height >= TALL ? el('small') : null;
     const node = el('div', { class: `band${height < SHORT ? ' flat' : height < TALL ? ' low' : ''}`, 'data-help': `series.${id}` }, el('div', null, BANDS[id].title), values, sigma);
     node.style.top = `${top[i] + 1}px`;
     node.style.height = `${Math.floor(height) - 1}px`;

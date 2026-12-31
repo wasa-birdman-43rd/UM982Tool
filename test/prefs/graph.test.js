@@ -19,7 +19,7 @@ const swing = async (ui) => { await at('std')(ui); await ui.draw(); await run(ui
 const thick = async (ui) => ui.ev(() => {
   const c = document.querySelector('#p-series canvas'), d = c.getContext('2d').getImageData(c.width - 200, 0, 1, c.height).data;
   let sum = 0;
-  for (let i = 0; i < d.length; i += 4) if (d[i + 2] - d[i] > 10) sum += (d[i + 3] / 255) * (180 - d[i]) / 180; // 主の色は #0050b4．地は透明
+  for (let i = 0; i < d.length; i += 4) if (d[i + 1] - d[i] > 40) sum += d[i + 3] / 255; // 方位の線は緑 #00704a．地は透明
   return Math.round(sum);
 });
 
