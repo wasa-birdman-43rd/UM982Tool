@@ -42,6 +42,9 @@ SECRET = 'himitsu-9713'
 ARGUMENTS = 'WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'
 
 
+KEEP = main.CloseKeeper.start  # 本物．ふだんの試験では，試験のスレッドに付けないように，偽物に替える
+
+
 class Exit(BaseException):
     """os._exit の代わり．本物は，どのスレッドから呼んでもプロセスが終わる．"""
 
@@ -110,6 +113,7 @@ class MainCase(unittest.TestCase):
         self.patch(main, 'show_error', self.shown.append)
         self.addCleanup(webview.windows.clear)
         self.locked = self.patch(main.faulthandler, 'dump_traceback_later')  # 本物は，試験のプロセスを終わらせる．本物で見るのは ProcessTest
+        self.keep = self.patch(main.CloseKeeper, 'start')
         main.user32.cache_clear()
         self.addCleanup(main.user32.cache_clear)
 
@@ -735,7 +739,10 @@ class CloseKeeperTest(MainCase):
         self.patch(ctypes, 'WinDLL', return_value=self.user, create=True)
         self.patch(ctypes, 'WINFUNCTYPE', ctypes.CFUNCTYPE, create=True)
         self.keeper = main.CloseKeeper()
-        self.keeper.start(0x1234)
+        KEEP(self.keeper, 0x1234)
+        self.assertTrue(self.keeper.on)
+        self.assertIs(self.keeper._call, self.user.SetWindowsHookExW.call_args[0][1])  # 持っていないと，Pythonが片付け，Windowsがないものを呼ぶ
+        self.assertEqual(self.user.PostMessageW.argtypes, (ctypes.c_void_p, ctypes.c_uint32, ctypes.c_size_t, ctypes.c_size_t))  # 窓の番号と値は，64ビット
 
         def call(kind, number, hwnd=0x1234, code=0, how=1):
             message = ctypes.wintypes.MSG(hwnd, kind, number, 0)
@@ -768,19 +775,28 @@ class CloseKeeperTest(MainCase):
     def test_failure(self):
         """付けられなくても，起動は続く．"""
         self.patch(ctypes, 'WinDLL', side_effect=OSError, create=True)
-        main.CloseKeeper().start(0x1234)
+        keeper = main.CloseKeeper()
+        KEEP(keeper, 0x1234)
+        self.assertFalse(keeper.on)
+        self.start(**{'SetWindowsHookExW.return_value': 1})
+        self.user.SetWindowsHookExW.return_value = 0  # Windowsが断った
+        main.user32.cache_clear()
+        KEEP(keeper, 0x1234)
+        self.assertFalse(keeper.on)
 
     def test_run(self):
-        """起動すると，窓を出す前に付く．Windowsのほかでは付けない．"""
-        start = self.patch(main.CloseKeeper, 'start')
+        """起動すると，窓を出す前に，窓のスレッドで付く．Windowsのほかでは付けない．"""
+        self.patch(sys, 'platform', 'linux')
         self.run_main(Gui())
-        self.assertFalse(start.called)
+        self.assertFalse(self.keep.called)
         self.patch(sys, 'platform', 'win32')
         self.patch(ctypes, 'WinDLL', return_value=mock.Mock(**{'GetSystemMetrics.return_value': 0}), create=True)
         main.user32.cache_clear()
         self.patch(main, 'placement', return_value={'width': 1040, 'height': 736})
-        self.run_main(Gui())
-        start.assert_called_once_with(0x1234)
+        gui, seen = Gui(), []
+        self.keep.side_effect = lambda hwnd: seen.append((hwnd, threading.get_ident(), gui.window.events.shown.is_set()))
+        self.run_main(gui)
+        self.assertEqual(seen, [(0x1234, threading.get_ident(), False)])
 
 
 class FlashTest(MainCase):
@@ -1163,7 +1179,7 @@ class ProcessTest(unittest.TestCase):
             'place = sys.argv[1]\n'
             "events = types.SimpleNamespace(closing=threading.Event(), closed=threading.Event())\n"
             "sys.modules['webview'] = types.SimpleNamespace(windows=[types.SimpleNamespace(events=events)])\n"
-            'threading.Thread(target=main.stacks_on_request, args=(place,), daemon=True).start()\n'
+            'threading.Thread(target=main.stacks_on_request, args=(place, types.SimpleNamespace(on=True)), daemon=True).start()\n'
             'for step in (None, events.closing, events.closed):\n'
             '    step and step.set()\n'
             "    Path(f'{place}.ask').write_text('0.2')\n"
@@ -1171,7 +1187,7 @@ class ProcessTest(unittest.TestCase):
         )
         subprocess.run([sys.executable, '-c', script, str(out)], cwd=Path(__file__).parents[1], check=True, timeout=60)
         rows = re.findall(r'^窓　(.*)$', out.read_text(encoding='utf-8'), re.M)
-        self.assertEqual(rows, [f'閉じる前の知らせ {a}　閉じた知らせ {b}' for a, b in ((False, False), (True, False), (True, True))])
+        self.assertEqual(rows, [f'閉じる前の知らせ {a}　閉じた知らせ {b}　送り直し True' for a, b in ((False, False), (True, False), (True, True))])
 
     def test_stacks_after_the_guard_is_replaced(self):
         """窓が閉じたあとは，見張りがEndingのものに替わっている．それでも，頼んだ時刻に，1回だけ書く．"""
@@ -1183,7 +1199,7 @@ class ProcessTest(unittest.TestCase):
             'from pathlib import Path\n'
             'from app import main\n'
             'place = sys.argv[1]\n'
-            'threading.Thread(target=main.stacks_on_request, args=(place,), daemon=True).start()\n'
+            'threading.Thread(target=main.stacks_on_request, args=(place, main.CloseKeeper()), daemon=True).start()\n'
             "ask = Path(f'{place}.ask')\n"
             "for cancel in (False, True):\n"
             "    ask.write_text('0.3')\n"

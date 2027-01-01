@@ -436,7 +436,8 @@ class CloseKeeper:
     """
 
     def __init__(self):
-        self._hook = self._call = None  # Windowsが呼ぶ関数．窓がある間，捨てられないように持つ
+        self.on = False  # 付いたか
+        self._call = None  # Windowsが呼ぶ関数．窓がある間，捨てられないように持つ
 
     def start(self, hwnd):
         """窓のスレッドで呼ぶ．付けられなければ，何もしないときと同じに動く．"""
@@ -458,7 +459,7 @@ class CloseKeeper:
                 return user.CallNextHookEx(None, code, how, place)
 
             self._call = kind(taken)
-            self._hook = user.SetWindowsHookExW(3, self._call, None, threading.get_native_id())  # WH_GETMESSAGE
+            self.on = bool(user.SetWindowsHookExW(3, self._call, None, threading.get_native_id()))  # WH_GETMESSAGE
         except Exception:
             pass
 
@@ -555,12 +556,12 @@ def close_seen():
     return f'閉じる前の知らせ {events.closing.is_set()}　閉じた知らせ {events.closed.is_set()}'
 
 
-def stacks_on_request(place):
+def stacks_on_request(place, keeper):
     """試験用．「place.ask」というファイルに秒数が書かれたら，それを消し，その秒数のあとに，全部のスレッドの場所を place に書く．
 
     書くのはfaulthandlerの見張りで，GILが要らない．Pythonが止まってからでは頼めないので，試験の台は，窓を閉じる前に頼んでおく．
     見張りは1つしかなく，窓が閉じるとEndingのものに替わる．そのあとは，ここのスレッドが書く．
-    終わりに，close_seen() も書く．×が窓に届かなかったのか，届いてから取り消されたのかを見分けるため．
+    終わりに，close_seen() と，keeper（CloseKeeper）が付いているかも書く．×が窓に届かなかったのか，届いてから取り消されたのかを見分けるため．
     """
     ask, out, due = Path(f'{place}.ask'), open(place, 'w', encoding='utf-8'), None
     while True:
@@ -572,7 +573,7 @@ def stacks_on_request(place):
                 out.flush()
                 faulthandler.dump_traceback(out)
             if seen := close_seen():
-                out.write(f'窓　{seen}\n')
+                out.write(f'窓　{seen}　送り直し {keeper.on}\n')
                 out.flush()
         try:
             seconds = float(ask.read_text())
@@ -590,12 +591,13 @@ def run():
     if sys.platform == 'win32' and webview2_version() is None:
         show_error('画面を開けません．WebView2ランタイムがありません')
         return 1
+    keeper = CloseKeeper()
     if STACKS in os.environ:
-        threading.Thread(target=stacks_on_request, args=(os.environ[STACKS],), name='stacks', daemon=True).start()
+        threading.Thread(target=stacks_on_request, args=(os.environ[STACKS], keeper), name='stacks', daemon=True).start()
     link = Link()
     corr = Corr(link.write, lambda: link.last_gga)
     store = Store()
-    box, keeper = LastBox(store), CloseKeeper()
+    box = LastBox(store)
     ending = Ending(box, corr, link)  # 記録の終わりを待つlinkは，最後
     try:
         import webview

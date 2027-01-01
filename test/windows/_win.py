@@ -651,7 +651,9 @@ if os.name == 'nt':
             if 'UM_TRACE' in os.environ:  # 一時的な調査
                 name, kind = ctypes.create_unicode_buffer(600), kernel32.GetFileType(ctypes.c_void_p(self._held))
                 size = kernel32.GetFinalPathNameByHandleW(ctypes.c_void_p(self._held), name, 600, 0)
-                return {'前': self._seen, '今': [size, name.value, kind, ctypes.get_last_error()], '閉じた': [t for t in TRACE if t[0] == self._held][:5], '全部': len(TRACE)}
+                told = {'前': self._seen, '今': [size, name.value, kind, ctypes.get_last_error()], '閉じた': [t for t in TRACE if t[0] == self._held][:5], '全部': len(TRACE)}
+                told['放した'] = [kernel32.CloseHandle(self._held), ctypes.get_last_error()]
+                return told
             if not kernel32.CloseHandle(self._held):
                 raise ctypes.WinError(ctypes.get_last_error())
 

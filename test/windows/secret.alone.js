@@ -66,10 +66,12 @@ suite(() => {
     fs.writeFileSync(named, '');
     fs.writeFileSync(held, CORE);
     if (WINDOWS) await exe.win('hold', held);
-    const trial = look(), freed = WINDOWS ? await exe.win('release') : null, key = ([at, name]) => `${at}　${name}`;
+    const quick = () => { try { fs.readFileSync(held); return '読めた'; } catch (e) { return e.code; } }, was = [quick()];
+    const trial = look(), freed = was.push(quick()) && WINDOWS ? await exe.win('release') : null, key = ([at, name]) => `${at}　${name}`;
     for (const one of made) A.ok(trial.found.some((f) => key(f) === key(one)), `わざと置いたものを見つけられない：${key(one)}`);
     A.ok(trial.found.some((f) => key(f) === key([named, '名前'])));
-    A.equal(trial.unread.some(([at]) => at === held), WINDOWS, `つかんだファイルを読めないはず　${JSON.stringify(short(trial))}　${trial.found.some(([at]) => at === held) ? '読めた' : '読めていない'}　${JSON.stringify(freed)}`); // 開いていて読めないファイルは，読めないと分かる
+    A.equal(trial.unread.some(([at]) => at === held), WINDOWS, `つかんだファイルを読めないはず　${trial.unread.length}　${trial.found.some(([at]) => at === held) ? '読めた' : '読めていない'}　${was}　${JSON.stringify(freed)}`);
+    if (process.env.UM_TRACE) exe.note('つかみ', JSON.stringify([was, freed])); // 開いていて読めないファイルは，読めないと分かる
     A.equal(trial.found.some(([at]) => at === held), !WINDOWS);
     for (const at of [...made.map(([at]) => at), named, held]) fs.unlinkSync(at);
     if (!existed) fs.rmdirSync(exe.logs);
