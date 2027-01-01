@@ -160,6 +160,30 @@ class WindowTest(MainCase):
         main.sweep(folder, 0.3)
         self.assertLess(time.monotonic() - began, 2)
 
+    def test_slow_cache_folder(self):
+        """一時フォルダを消すのが遅くても，待ちきらずに，ふつうに終わる．ActionsのWindowsで，消し終わる前に見張りが終わらせ，終了コードが1になった（実行53159469094の2回目）．"""
+        free = threading.Event()
+        self.addCleanup(free.set)
+        self.patch(main.shutil, 'rmtree', lambda *args, **options: free.wait(20))  # 1つのファイルで止まったまま
+        self.patch(main.sweep, '__defaults__', (3, 0.3))
+        self.patch(main.Ending, 'GIVE_UP', 5)
+        told = self.patch(main, 'show_error')
+        self.patch(main.Link, 'unsaved', lambda _: '記録の終わりを書き込み中')
+
+        def work(window):
+            (Path(webview._state['storage_path']) / 'EBWebView').mkdir(parents=True)
+
+        began = time.monotonic()
+        self.assertEqual(self.run_main(Gui(work)), 0)
+        self.assertLess(time.monotonic() - began, 3)
+        told.assert_called_once_with('記録の終わりを書き込み中')  # 見張りが先に終わらせると，出ない
+
+    def test_cleanup_fits(self):
+        """WebView2の終わりを待つ3秒と，消す長さを足しても，見張りより前に終わる．"""
+        limit, most = main.sweep.__defaults__
+        self.assertLess(limit, most)
+        self.assertLessEqual(3 + most + 1, main.Ending.GIVE_UP)
+
     def test_window(self):
         self.patch(main, 'work_area', return_value=None)
         gui = Gui()
@@ -818,8 +842,8 @@ class FlashTest(MainCase):
 class BrowserTest(MainCase):
     """WebView2の起動引数．"""
 
-    def edge(self, change=True):
-        """本物の edgechromium.py を，偽物の.NETの上で動かし，WebView2が始まるときに渡っている引数を返す．changeなら，set_browser() を通す．"""
+    def edge(self, change=True, **options):
+        """本物の edgechromium.py を，偽物の.NETの上で動かし，WebView2が始まるときに渡っている引数を返す．changeなら，set_browser() を通す．作った部品は self.made に残す．"""
         given = []
 
         class View(mock.MagicMock):
@@ -841,9 +865,9 @@ class BrowserTest(MainCase):
             edgechromium.WebView2 = View
             if change:
                 self.edge_module.return_value = edgechromium
-                main.set_browser(webview)
+                main.set_browser(webview, **options)
                 self.edge_module.return_value = None
-            edgechromium.EdgeChrome(mock.MagicMock(), webview.Window('x', 'x', 'x'), 'x')
+            self.made = edgechromium, edgechromium.EdgeChrome(mock.MagicMock(), webview.Window('x', 'x', 'x'), 'x')
         self.assertEqual([args for _, args in given], [(None,)])  # pywebviewの呼び方のまま，1回だけ
         return given[0][0]
 
@@ -864,6 +888,22 @@ class BrowserTest(MainCase):
     def test_sound(self):
         """窓を1回も押していなくても，診断の知らせの音を鳴らせる．"""
         self.assertIn('--autoplay-policy=no-user-gesture-required', self.edge().split())
+
+    def test_cleanup(self):
+        """閉じるとき，pywebviewは，WebView2を閉じて終わりを待つだけで，一時フォルダは消さない．消すのは sweep()．自己診断では，pywebviewが消す．"""
+        self.patch(webview, '_state', {**webview._state, 'private_mode': True})
+        for sweeps in (True, False):
+            with self.subTest(sweeps=sweeps):
+                folder = self.folder / str(sweeps)
+                folder.mkdir()
+                self.edge(sweeps=sweeps)
+                module, browser = self.made
+                module._state, browser.user_data_folder, browser.webview = webview._state, str(folder), mock.MagicMock()
+                with self.assertNoLogs('pywebview', 'WARNING'):
+                    browser.clear_user_data()
+                browser.webview.Dispose.assert_called_once_with()
+                module.Process.GetProcessById.return_value.WaitForExit.assert_called_once_with(3000)  # この長さは test_cleanup_fits でも使う
+                self.assertEqual(folder.exists(), sweeps)
 
     def test_environment(self):
         """WebView2が読む環境変数は残さない．開発用に，遠隔操作の口を開く値を入れている人がいる．

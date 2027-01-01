@@ -26,6 +26,7 @@ import tempfile
 import threading
 import time
 import traceback
+import types
 import webbrowser
 from pathlib import Path
 
@@ -133,12 +134,13 @@ def edge_module():
     return edgechromium
 
 
-def set_browser(webview):
-    """WebView2の起動引数．
+def set_browser(webview, sweeps=False):
+    """WebView2の起動引数と，一時フォルダの片付け．
 
     pywebviewには引数を足す設定がないので，WebView2の部品を差し替えて，始まる直前に足す．
     WebView2が読む環境変数では渡さない．管理者で動かしたActionsのWindows（ランタイム158）で，環境変数の引数は届かず，こちらは届いた．
     前からあった環境変数は，遠隔操作の口を開くものかもしれないので捨てる．
+    sweepsが真なら，一時フォルダは，あとで sweep() が消す．pywebviewには，WebView2の終わりを待つところまでをさせる．pywebviewは，消し終わるまで窓のスレッドで待つので，遅いPCでは，終わるのがいつになるか分からない．
     """
     for name in ('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS', 'WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER'):
         os.environ.pop(name, None)
@@ -158,6 +160,8 @@ def set_browser(webview):
             return super().EnsureCoreWebView2Async(*args)
 
     edge.WebView2 = View
+    if sweeps:
+        edge.shutil = types.SimpleNamespace(rmtree=lambda folder: None)  # この部品がshutilを使うのは，一時フォルダを消す所だけ
 
 
 def work_area():
@@ -539,12 +543,22 @@ def watch(window):
         show_error('画面を開けません．WebView2ランタイムの応答なし')
 
 
-def sweep(folder, limit=3):
-    """WebView2の一時フォルダを消す．pywebviewは，WebView2の終わりを3秒待って1回しか試さないので，遅いPCでは残る．limitは秒．"""
-    end = time.monotonic() + limit
-    while folder.exists() and time.monotonic() < end:
-        shutil.rmtree(folder, ignore_errors=True)
-        time.sleep(0.1)
+def sweep(folder, limit=3, most=5):
+    """WebView2の一時フォルダを消す．WebView2の終わりが遅いと，はじめは消せないので，limit秒の間，試し直す．
+
+    消すのに時間がかかっても，most秒で戻る．残りは置いていく．WebView2の終わりを待つ3秒と足しても，Ending.GIVE_UPより前に，ふつうに終わるため．
+    ファイル1つを消すのにも止まることがあるので，別のスレッドで消す．
+    """
+
+    def work():
+        end = time.monotonic() + limit
+        while folder.exists() and time.monotonic() < end:
+            shutil.rmtree(folder, ignore_errors=True)
+            time.sleep(0.1)
+
+    thread = threading.Thread(target=work, name='sweep', daemon=True)
+    thread.start()
+    thread.join(most)
 
 
 def close_seen():
@@ -602,7 +616,7 @@ def run():
     try:
         import webview
 
-        set_browser(webview)
+        set_browser(webview, sweeps=True)
         ops = WindowOps(webview.FileDialog, link)
         window = ops.window = webview.create_window(
             TITLE,
