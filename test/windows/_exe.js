@@ -243,7 +243,7 @@ class Exe extends Ui {
   /* 口を開いているのが，起動したexeの子孫か．返すのは，その名前 */
   async owned() {
     const owner = await this.win('owner', this.port), all = await this.win('processes'), found = all.find((p) => p.pid === owner);
-    A.ok(found, `番号${this.port}を開いているのは${owner}で，起動したexeの子孫ではない ${inspect(all.map((p) => [p.pid, p.name]))}`);
+    if (!found) A.fail(`番号${this.port}を開いているのは${owner}で，起動したexeの子孫ではない ${inspect(all.map((p) => [p.pid, p.name]))}\n  ${inspect(await this.win('whose', owner), { depth: 4, breakLength: Infinity })}`);
     return found.name;
   }
   /* ページが，このexeの展開したものか．ソースのまま動かしているときは，このリポジトリのものか */

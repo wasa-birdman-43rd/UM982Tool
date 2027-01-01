@@ -63,6 +63,25 @@ class ProcessesTest(unittest.TestCase):
         del tool.all[10]
         self.assertEqual(self.names(tool), ['child', 'web'])  # 使い回したものが終わっても，その子を入れない
 
+    def test_number_used_again_inside(self):
+        """先に終わった子の番号を，同じexeの次の子が使い回しても，その子と，子の子を見失わない．"""
+        tool = Fake()
+        tool.all = {10: (1, 'exe', 100), 12: (10, 'short', 101)}
+        tool.follow(10)
+        self.assertEqual(self.names(tool), ['exe', 'short'])
+        tool.all = {10: (1, 'exe', 100), 11: (12, 'render', 152), 12: (10, 'web', 150), 13: (12, 'gpu', 151)}  # 子の子は，親の番号より前にも後ろにも並ぶ
+        self.assertEqual(self.names(tool), ['exe', 'gpu', 'render', 'web'])
+        tool.all = {10: (1, 'exe', 100), 12: (1, 'other', 300), 14: (12, 'others', 301)}  # 関係のないものが使い回したときは，入れない
+        self.assertEqual(self.names(tool), ['exe'])
+
+    def test_whose(self):
+        """子孫でないと言うときの文に足す，その番号の正体と，追っているもの．"""
+        tool = Fake()
+        tool.all = {10: (1, 'exe', 100), 20: (1, 'other', 90)}
+        tool.follow(10)
+        self.assertEqual(tool.whose(20), {'番号': 20, '親': 1, '名前': 'other', '作られた時刻': 90, '追っているもの': [[10, 'exe', '動いている', 100]]})
+        self.assertEqual(tool.whose(None)['名前'], None)
+
 
 class RunTest(unittest.TestCase):
     def test_tidy_removes_only_what_the_test_made(self):
