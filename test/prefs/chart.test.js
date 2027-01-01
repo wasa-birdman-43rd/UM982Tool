@@ -17,7 +17,7 @@ const marks = (d) => Object.entries(d.fills.reduce((n, { y, color }) => { const 
 test('方位：北をまたぐ範囲に，両側の値が1本の線で入る．±180°の書き方では，目盛りも負の数', async () => {
   await set({ 'graph.bands.std': ['hdg'], 'graph.y.hdg.lo': -10, 'graph.y.hdg.hi': 10 });
   await run(ui, [355, 358, 2, 5].map((hdg) => [heading({ hdg })]));
-  const d = await drawing(ui, 'series'), main = await color(ui, 'main'), ys = d.lines.filter((l) => l.color === main).map((l) => l.y);
+  const d = await drawing(ui, 'series'), both = await color(ui, 'both'), ys = d.lines.filter((l) => l.color === both).map((l) => l.y);
   A.equal(ys.length, 4); // 切れずに4点
   A.ok(ys.every((y, i) => !i || y < ys[i - 1]), `だんだん上がる ${ys}`);
   A.deepEqual(d.fills, []);
@@ -29,34 +29,34 @@ test('方位：±180°で書いても，170〜190の範囲は切れない．外�
   await set({ 'graph.bands.std': ['hdg'], 'graph.y.hdg.lo': 170, 'graph.y.hdg.hi': 190, 'fmt.heading': '180' });
   await run(ui, [172, 178, 182, 188].map((hdg) => [heading({ hdg })]));
   A.deepEqual(await scale(ui), ['170', '180', '-170']); // units.js の書き方で，180は180
-  const main = await color(ui, 'main'), many = (deg) => Array.from({ length: 40 }, () => [heading({ hdg: deg })]);
+  const both = await color(ui, 'both'), many = (deg) => Array.from({ length: 40 }, () => [heading({ hdg: deg })]);
   await run(ui, many(200));
-  A.deepEqual(marks(await drawing(ui, 'series')), [[`上 ${main}`, true]]);
+  A.deepEqual(marks(await drawing(ui, 'series')), [[`上 ${both}`, true]]);
   await run(ui, many(160));
-  A.deepEqual(marks(await drawing(ui, 'series')), [[`下 ${main}`, true]]);
+  A.deepEqual(marks(await drawing(ui, 'series')), [[`下 ${both}`, true]]);
 });
 test('方位：片方の端だけを決めても，出ている値はまとまったまま．外は▼か▲', async () => {
   await ui.set('graph.bands.std', ['hdg']);
-  const swing = Array.from({ length: 50 }, (_, i) => [heading({ hdg: 126 + 24 * Math.sin(i / 4) })]), main = await color(ui, 'main'); // 102〜150°
+  const swing = Array.from({ length: 50 }, (_, i) => [heading({ hdg: 126 + 24 * Math.sin(i / 4) })]), both = await color(ui, 'both'); // 102〜150°
   const see = async (all) => { await ui.ev(() => { for (const k of ['lo', 'hi']) PREFS.set(`graph.y.hdg.${k}`, null); }); await set(all); await run(ui, swing); const d = await drawing(ui, 'series'); return [d.texts.filter((t) => t.align === 'right').map((t) => +t.s), marks(d)]; };
   let [ticks, out] = await see({ 'graph.y.hdg.lo': 104 });
   A.ok(ticks.length > 1 && ticks.every((v, i) => v >= 104 && v <= 160 && (!i || v > ticks[i - 1])), `目盛り ${ticks}`);
-  A.deepEqual(out, [[`下 ${main}`, true]]);
+  A.deepEqual(out, [[`下 ${both}`, true]]);
   [ticks, out] = await see({ 'graph.y.hdg.hi': 140 });
   A.ok(ticks.length > 1 && ticks.every((v, i) => v >= 90 && v <= 140 && (!i || v > ticks[i - 1])), String(ticks));
-  A.deepEqual(out, [[`上 ${main}`, true]]);
+  A.deepEqual(out, [[`上 ${both}`, true]]);
   // 離れた端：全部が上に入る．北をまたぐ値も切れない
   A.deepEqual((await see({ 'graph.y.hdg.lo': 0 }))[1], []);
   await ui.ev(() => PREFS.set('graph.y.hdg.lo', -20));
   await run(ui, [355, 358, 2, 5].map((hdg) => [heading({ hdg })]));
-  const ys = (await drawing(ui, 'series')).lines.filter((l) => l.color === main).map((l) => l.y);
+  const ys = (await drawing(ui, 'series')).lines.filter((l) => l.color === both).map((l) => l.y);
   A.ok(ys.length === 4 && ys.every((y, i) => !i || y < ys[i - 1]), String(ys));
   await ui.ev(() => { PREFS.set('graph.y.hdg.lo', null); PREFS.set('graph.y.hdg.hi', 350); }); // 350〜360と0〜10は，上端の上に出す
-  A.deepEqual(marks(await drawing(ui, 'series')).map(([k]) => k), [`上 ${main}`]);
+  A.deepEqual(marks(await drawing(ui, 'series')).map(([k]) => k), [`上 ${both}`]);
 });
 test('方位：片方の端だけを決めたとき，その端が読みで内側の値は，端の近くでも消えない．0°，360°，±180°は，どの値も内側', async () => {
   await ui.set('graph.bands.std', ['hdg']);
-  const main = await color(ui, 'main'), wave = (at) => Array.from({ length: 40 }, (_, i) => [heading({ hdg: (at + 2 * Math.sin(i / 4) + 360) % 360 })]);
+  const both = await color(ui, 'both'), wave = (at) => Array.from({ length: 40 }, (_, i) => [heading({ hdg: (at + 2 * Math.sin(i / 4) + 360) % 360 })]);
   /* [書き方, 端, 決めた値, 方位, 全部見えるか]．方位は±2°で揺れる */
   for (const [form, side, edge, at, inside] of [
     ['360', 'lo', 0, 355, true], ['360', 'lo', 0, 5, true], ['360', 'hi', 360, 5, true], ['360', 'hi', 360, 355, true], ['180', 'lo', -180, 175, true], ['180', 'hi', 180, 185, true],
@@ -70,7 +70,7 @@ test('方位：片方の端だけを決めたとき，その端が読みで内�
     await ui.ev(() => { for (const k of ['lo', 'hi']) PREFS.set(`graph.y.hdg.${k}`, null); });
     await set({ 'fmt.heading': form, [`graph.y.hdg.${side}`]: edge });
     await run(ui, wave(at));
-    const d = await drawing(ui, 'series'), ys = d.lines.filter((l) => l.color === main).map((l) => l.y), jump = Math.max(...ys.slice(1).map((y, i) => Math.abs(y - ys[i])));
+    const d = await drawing(ui, 'series'), ys = d.lines.filter((l) => l.color === both).map((l) => l.y), jump = Math.max(...ys.slice(1).map((y, i) => Math.abs(y - ys[i])));
     const seen = d.fills.length === 0 && ys.length > 10 && jump < d.h / 4;
     A.equal(seen, inside, JSON.stringify([form, side, edge, at, d.fills.length, ys.length, jump, d.h]));
   }

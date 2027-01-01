@@ -33,6 +33,7 @@ APP.pane({
       const { tr, st, value } = rows[r.key];
       text(st, UM.ST[r.st]);
       text(value, r.text);
+      st.classList.toggle('G', r.st === 'ok');
       tr.classList.toggle('W', r.st === 'warn');
       tr.classList.toggle('B', r.st === 'bad');
       tr.classList.toggle('O', r.st === 'off');

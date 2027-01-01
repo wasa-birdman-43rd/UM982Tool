@@ -50,9 +50,9 @@ for (const [name, [x0, y0, w, h]] of Object.entries(AREAS)) {
   });
 }
 /* その列にある，色がちょうどcの行 */
-const rows = (img, x, y0, y1, c) => { const out = []; for (let y = y0; y < y1; y++) if (img.at(x, y).every((v) => v === c)) out.push(y); return out; };
+const rows = (img, x, y0, y1, c) => { const out = []; for (let y = y0; y < y1; y++) if (img.at(x, y).every((v, i) => v === c[i])) out.push(y); return out; };
 test('目盛りと区切りの線：位置と色が見本と同じ', () => {
-  for (const [name, x, y0, y1, c, n] of [['衛星レベルの横線', 305, 80, 279, 0xd9, 6], ['時系列の横線', 326, 305, 640, 0xd9, 17], ['段の区切り', 300, 305, 640, 0xa8, 3]]) {
+  for (const [name, x, y0, y1, c, n] of [['衛星レベルの横線', 305, 80, 279, [0xd9, 0xd9, 0xd9], 6], ['時系列の横線', 326, 305, 640, [0xd9, 0xd9, 0xd9], 17], ['段の区切り', 300, 305, 640, [0xa0, 0xa8, 0xb5], 3]]) {
     const a = rows(want, x, y0, y1, c);
     A.ok(a.length >= n - 3 && a.length <= n, `${name} 見本 ${a.length}本`); // グラフの線に隠れるものがある
     A.deepEqual(rows(got, x, y0, y1, c), a, name);

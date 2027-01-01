@@ -569,7 +569,7 @@ def run():
             TITLE,
             page_url('web/index.html') + '#app',  # #app：画面が，pywebviewの関数がそろうのを待つ印
             js_api=Api(link, corr, store, ops),
-            background_color='#F0F0F0',
+            background_color='#EDF1F6',
             text_select=True,  # 選べる場所は，web/style.css で決めている
             **placement(work_area(), store.peek()),
         )

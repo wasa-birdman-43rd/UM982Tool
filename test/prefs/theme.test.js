@@ -15,20 +15,20 @@ const ratio = (a, b) => { const [x, y] = [bright(a), bright(b)]; return (Math.ma
 
 /* 画面で重なる組の全部．名前は style.css の変数．[上の色, その下に来る地] */
 const LETTERS = [
-  ['ink', 'face pane cap act pick on th tip warn bad'], ['sub', 'face pane cap act pick th tip warn'], ['off', 'pane face pick warn'], ['old', 'pane pick'], ['dis', 'pane face pick'],
+  ['ink', 'face pane cap act pick on th tip warn bad ok'], ['both', 'pane'], ['sub', 'face pane cap act pick th tip warn'], ['off', 'pane face pick warn'], ['old', 'pane pick'], ['dis', 'pane face pick'],
   ['main', 'pane cap act pick warn bad'], ['slave', 'pane cap act'], ['pane', 'ink'], ['marked', 'mark'],
 ];
 const SHAPES = [
   ['line', 'pane face cap act'], ['grid', 'pane th'], ['ring', 'pane'], ['cross', 'pane'], ['tick', 'pane'], ['dial', 'pane'], ['rim', 'pane face'], ['rimoff', 'pane face'], ['rimdis', 'pane face'],
   ['edge', 'pane face tip'], ['tipline', 'tip'], ['onedge', 'pane face on'], ['rule', 'face'], ['hi', 'face'], ['tri', 'pane face'], ['icon', 'face on'], ['icondis', 'face'], ['rec', 'face on'], ['disrec', 'face'],
-  ['thumb', 'face'], ['thumbon', 'face'], ['cur', 'pane face'], ['main', 'pane face'], ['slave', 'pane'], ['ink', 'pane'],
+  ['thumb', 'face'], ['thumbon', 'face'], ['cur', 'pane face'], ['main', 'pane face'], ['slave', 'pane'], ['both', 'pane'], ['ink', 'pane'],
 ];
 const pairs = (table) => table.flatMap(([a, grounds]) => grounds.split(' ').map((b) => [a, b]));
 const under = (theme, table, least) => Object.fromEntries(pairs(table).map(([a, b]) => [`${a}/${b}`, ratio(THEMES[theme][a], THEMES[theme][b])]).filter(([, r]) => r < least).map(([k, r]) => [k, r.toFixed(2)]));
 
 test('配色は，標準にある色の名前を全部持ち，どの色も組の表に出てくる', () => {
   const names = Object.keys(THEMES.std);
-  A.equal(names.length, 39);
+  A.equal(names.length, 41);
   for (const theme of ['high', 'dark']) A.deepEqual(Object.keys(THEMES[theme]).sort(), [...names, 'mark', 'marked'].sort(), theme);
   A.deepEqual([...new Set([...pairs(LETTERS), ...pairs(SHAPES)].flat())].sort(), [...names, 'mark', 'marked'].sort());
 });
@@ -36,12 +36,12 @@ test('高コントラスト：字は7以上，線と図は3以上．暗い：字
   A.deepEqual([under('high', LETTERS, 7), under('high', SHAPES, 3)], [{}, {}]);
   A.deepEqual([under('dark', LETTERS, 4.5), under('dark', SHAPES, 3)], [{}, {}]);
 });
-/* 標準の色はv1.0のまま変えていない．使えない部品の字，薄い線などが届かない */
-const STD_LETTERS = { 'off/pane': '3.54', 'off/face': '3.11', 'off/pick': '2.63', 'off/warn': '3.11', 'old/pane': '2.85', 'old/pick': '2.12', 'dis/pane': '2.61', 'dis/face': '2.29', 'dis/pick': '1.94', 'slave/cap': '3.67', 'slave/act': '3.25' };
+/* 青みを足したときも，比は前より下げていない（ツールバーの上の白い線と地の1組だけ，0.01下がった）．使えない部品の字，薄い線などが届かない */
+const STD_LETTERS = { 'off/pane': '3.54', 'off/face': '3.13', 'off/pick': '2.63', 'off/warn': '3.11', 'old/pane': '2.85', 'old/pick': '2.12', 'dis/pane': '2.61', 'dis/face': '2.31', 'dis/pick': '1.94', 'slave/cap': '3.70', 'slave/act': '3.26' };
 const STD_SHAPES = {
-  'line/pane': '2.38', 'line/face': '2.09', 'line/cap': '1.84', 'line/act': '1.63', 'grid/pane': '1.41', 'grid/th': '1.31', 'ring/pane': '1.92', 'cross/pane': '1.61', 'tick/pane': '2.85',
-  'rimoff/pane': '2.05', 'rimoff/face': '1.80', 'rimdis/pane': '1.74', 'rimdis/face': '1.53', 'tipline/tip': '1.44', 'onedge/pane': '2.85', 'onedge/face': '2.50', 'onedge/on': '2.11', 'rule/face': '1.65', 'hi/face': '1.14',
-  'icondis/face': '1.90', 'disrec/face': '1.84', 'thumb/face': '1.53', 'thumbon/face': '2.29',
+  'line/pane': '2.40', 'line/face': '2.11', 'line/cap': '1.86', 'line/act': '1.64', 'grid/pane': '1.41', 'grid/th': '1.31', 'ring/pane': '1.92', 'cross/pane': '1.61', 'tick/pane': '2.85',
+  'rimoff/pane': '2.05', 'rimoff/face': '1.81', 'rimdis/pane': '1.74', 'rimdis/face': '1.54', 'tipline/tip': '1.44', 'onedge/pane': '2.85', 'onedge/face': '2.51', 'onedge/on': '2.11', 'rule/face': '1.66', 'hi/face': '1.13',
+  'icondis/face': '1.91', 'disrec/face': '1.85', 'thumb/face': '1.54', 'thumbon/face': '2.31',
 };
 test('標準：4.5（線と図は3）に届かない組は，下の表のものだけ．色を変えて増やさない', () => {
   A.deepEqual(under('std', LETTERS.filter(([a]) => a !== 'marked'), 4.5), STD_LETTERS);

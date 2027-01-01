@@ -268,7 +268,7 @@ async function mark([marks, plain]) {
     if (over(a) < b.width * b.height / 2) bad.push(`${i + 1}：半分より多くが，${name}の外にある`);
     if (boxes.some((c) => over(c))) bad.push(`${i + 1}：ほかの番号と重なっている`);
     boxes.push(b);
-    // 地と線（一番濃い線で #a8a8a8）より濃い画素があれば，字か値か図を隠している
+    // 地と線（一番濃い線で #a0a8b5）より濃い画素があれば，字か値か図を隠している
     const { data } = g.getImageData(Math.floor(b.left * k), Math.floor(b.top * k), Math.ceil(b.width * k), Math.ceil(b.height * k));
     let dark = 0;
     for (let j = 0; j < data.length; j += 4) if (Math.min(data[j], data[j + 1], data[j + 2]) < 0xa0) dark++;
