@@ -1,6 +1,7 @@
 # 試験と，配るものの組み立て．リリースやタグは作らない（作るのは release.yml．この中身を呼んでから作る）．
 # ログを開けない環境から結果を読めるように，失敗の要点は注釈に出す（packaging/annotated.py，tools/check.py）．
 # 成果物は，仕事ごとに別の名前にする．overwrite は，落ちた仕事だけをやり直したときに，前の回の同じ名前とぶつからないため．
+# 待ち時間を減らすため，試験を分けて同時に動かす．分けたものの全部で，試験の全部になることは，test/test_workflows.py が確かめる．
 # uses: の部品は，あとから中身が変わらないように，コミットの番号で指定する．右は，そのコミットに付いている札．
 name: check
 
@@ -23,9 +24,9 @@ on:
 permissions:
   contents: read
 
-# 同じブランチの古い実行は止める．release.yml から呼ばれたときは，実行ごとの組にして，ほかの実行と止め合わないようにする
+# 同じPRの古い実行は止める．枝の名前で分けないのは，外の人のPRどうしで，名前が重なることがあるため．release.yml から呼ばれたときは，実行ごとの組にして，ほかの実行と止め合わないようにする
 concurrency:
-  group: check-${{ inputs.tag && github.run_id || github.head_ref || github.ref }}
+  group: check-${{ inputs.tag && format('release-{0}', github.run_id) || github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.ref }}
   cancel-in-progress: true
 
 # 版の番号．release.yml から呼ばれたときだけ入る．どの仕事も，始めに packaging/version.py で app/__init__.py に書き込む．
@@ -37,8 +38,18 @@ jobs:
   linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    outputs:
-      firmware: ${{ steps.look.outputs.firmware }}
+    strategy:
+      fail-fast: false # 1つが落ちても，ほかの結果を見る
+      matrix:
+        include:
+          - name: screen-1
+            args: --only 1 --part 1/3
+          - name: screen-2
+            args: --only 1 --part 2/3
+          - name: screen-3
+            args: --only 1 --part 3/3
+          - name: rest
+            args: --only 2,3,4,5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -70,20 +81,20 @@ jobs:
           python packaging/annotated.py Chromium -- node -e
           "require('playwright').chromium.launch().then(async b => { console.log(b.version()); await b.close() })"
       - name: 合格判定
-        run: python tools/check.py --final
+        env:
+          ARGS: ${{ matrix.args }}
+        run: python tools/check.py --final $ARGS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: artifacts
+          name: artifacts-linux-${{ matrix.name }}
           path: artifacts/
           if-no-files-found: ignore
           retention-days: 3 # Linuxで撮り直せる．成果物の置き場所には上限がある
           overwrite: true
-      - id: look
-        run: if ls firmware/*/*.ino; then echo firmware=yes >> "$GITHUB_OUTPUT"; fi
 
-  windows:
-    needs: linux
+  # exeを作り，起動することだけを先に見る．画面の試験（windows-screen）が，これを待つため
+  exe:
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
@@ -110,26 +121,6 @@ jobs:
         run: python packaging/annotated.py PyInstaller -- python -m PyInstaller --noconfirm packaging/UM-center.spec
       - name: exeを起動
         run: python packaging/run_selftest.py dist/UM-center.exe
-      # exeの画面を外から動かすための部品．画面はWebView2が出すので，ブラウザは入れない
-      - name: 画面の試験の部品
-        shell: bash
-        run: |
-          echo "NODE_PATH=$RUNNER_TEMP/node/node_modules" >> "$GITHUB_ENV"
-          python packaging/annotated.py npm -- npm.cmd install --prefix "$RUNNER_TEMP/node" --no-audit --no-fund playwright@1.63.0
-      - name: 画面の試験
-        run: python test/windows/run.py dist/UM-center.exe
-      # 既定の文字コードのままで通ることも見るので，PYTHONUTF8は決めない．上が落ちても動かし，1回で両方の結果を見る
-      - name: Windowsでも動く試験
-        if: ${{ !cancelled() }}
-        run: python tools/check.py --windows
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: artifacts-windows
-          path: artifacts/windows/
-          if-no-files-found: ignore
-          retention-days: 14
-          overwrite: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: UM-center-exe
@@ -138,10 +129,88 @@ jobs:
           retention-days: 14
           overwrite: true
 
+  # 既定の文字コードのままで通ることも見るので，PYTHONUTF8は決めない
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: packaging/requirements*.txt
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: 版の番号
+        run: python packaging/annotated.py version -- python packaging/version.py
+      - name: 部品
+        run: python packaging/annotated.py pip -- python -m pip install --no-deps -r packaging/requirements-windows.txt
+      - name: 部品の過不足
+        run: python packaging/annotated.py 'pip check' -- python -m pip check
+      - name: Windowsでも動く試験
+        run: python tools/check.py --windows
+
+  # 本物のexeの画面．FILES は，test/windows/ の台本の名前（. の前まで）
+  windows-screen:
+    needs: exe
+    runs-on: windows-2025
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: 1
+            files: hidden files icon ports
+          - name: 2
+            files: prefs quit rig secret timing big
+          - name: 3
+            files: both close connect look record restore
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: packaging/requirements*.txt
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: 版の番号
+        run: python packaging/annotated.py version -- python packaging/version.py
+      - name: 部品
+        run: python packaging/annotated.py pip -- python -m pip install --no-deps -r packaging/requirements-windows.txt
+      - name: 部品の過不足
+        run: python packaging/annotated.py 'pip check' -- python -m pip check
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: UM-center-exe
+          path: dist
+      # exeの画面を外から動かすための部品．画面はWebView2が出すので，ブラウザは入れない
+      - name: 画面の試験の部品
+        shell: bash
+        run: |
+          echo "NODE_PATH=$RUNNER_TEMP/node/node_modules" >> "$GITHUB_ENV"
+          python packaging/annotated.py npm -- npm.cmd install --prefix "$RUNNER_TEMP/node" --no-audit --no-fund playwright@1.63.0
+      # bash（Git for Windows）から動かすと，ほかから読めない形で開いたファイルが読めてしまい，パスワードを探す試験が落ちる．既定のPowerShellで動かす
+      - name: 画面の試験
+        env:
+          FILES: ${{ matrix.files }}
+        run: python test/windows/run.py dist/UM-center.exe $env:FILES.Split(' ')
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: artifacts-windows-${{ matrix.name }}
+          path: artifacts/windows/
+          if-no-files-found: ignore
+          retention-days: 14
+          overwrite: true
+
   # 擬似UM982のコンパイル．firmware/<名前>/<名前>.ino を，ESP32とESP32-S3で作る
   esp:
-    needs: linux
-    if: needs.linux.outputs.firmware == 'yes'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -186,9 +255,9 @@ jobs:
           done
 
   # 配るものを1つにまとめ，SHA-256とリリースの説明を付ける．番号のないとき（PR）も，同じ所まで動かす．
-  # espを待つのは，擬似UM982のコンパイルが通らない版を出さないため
+  # 使わないものも全部待つのは，1つでも落ちた版を出さないため
   package:
-    needs: [windows, esp]
+    needs: [linux, exe, windows, windows-screen, esp]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:

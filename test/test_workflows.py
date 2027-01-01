@@ -108,10 +108,11 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(CHECK['on']['workflow_dispatch'], '')
 
     def test_order(self):
-        self.assertEqual({name: needs(job) for name, job in CHECK['jobs'].items()}, {'linux': [], 'windows': ['linux'], 'esp': ['linux'], 'package': ['windows', 'esp']})
+        self.assertEqual({name: needs(job) for name, job in CHECK['jobs'].items()}, {'linux': [], 'exe': [], 'windows': [], 'windows-screen': ['exe'], 'esp': [], 'package': ['linux', 'exe', 'windows', 'windows-screen', 'esp']})
+        self.assertEqual(before(CHECK, 'package'), set(CHECK['jobs']) - {'package'})  # 1つでも落ちたら，配るものをまとめない
         self.assertEqual({name: needs(job) for name, job in RELEASE['jobs'].items()}, {'guard': [], 'check': ['guard'], 'draft': ['check']})
         self.assertEqual((RELEASE['jobs']['check']['uses'], RELEASE['jobs']['check']['with']), ('./.github/workflows/check.yml', {'tag': '${{ inputs.tag }}'}))
-        for job in (CHECK['jobs']['package'], *RELEASE['jobs'].values()):  # 条件を付けると，前の仕事が落ちても動くことがある
+        for job in (*CHECK['jobs'].values(), *RELEASE['jobs'].values()):  # 条件を付けると，前の仕事が落ちても動くことがある
             self.assertNotIn('if', job)
 
     def test_permissions(self):
@@ -127,7 +128,7 @@ class WorkflowTest(unittest.TestCase):
     def test_concurrency(self):
         """releaseから呼ばれたcheckは，実行ごとの組．releaseの組とも，PRの組とも重ならない"""
         self.assertEqual(RELEASE['concurrency'], {'group': 'release', 'cancel-in-progress': 'false'})
-        group = 'check-${{ inputs.tag && github.run_id || github.head_ref || github.ref }}'
+        group = "check-${{ inputs.tag && format('release-{0}', github.run_id) || github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.ref }}"
         self.assertEqual(CHECK['concurrency'], {'group': group, 'cancel-in-progress': 'true'})
 
     def test_input_is_not_a_command(self):
@@ -135,6 +136,7 @@ class WorkflowTest(unittest.TestCase):
         for name, workflow in WORKFLOWS.items():
             self.assertEqual(workflow['env'], {'RELEASE_TAG': '${{ inputs.tag }}'})
             for job in workflow['jobs'].values():
+                self.assertNotIn('continue-on-error', job)
                 for step in job.get('steps', []):
                     self.assertNotIn('${{', step.get('run', ''), name)
 
@@ -180,17 +182,39 @@ class WorkflowTest(unittest.TestCase):
         package = CHECK['jobs']['package']
         self.assertEqual(package['outputs'], {'sums': '${{ steps.pack.outputs.sums }}'})
         self.assertEqual([step['run'].split(' -- ')[1] for step in package['steps'] if step.get('id') == 'pack'], ['python3 packaging/release.py pack build/parts build/release'])
-        self.assertEqual({value['path'] for job, value in steps(CHECK, 'download-artifact')}, {'build/parts'})
+        self.assertEqual(sorted((job, value['path']) for job, value in steps(CHECK, 'download-artifact')), [('package', 'build/parts'), ('windows-screen', 'dist')])
         self.assertEqual(CHECK['on']['workflow_call']['outputs']['sums']['value'], '${{ jobs.package.outputs.sums }}')
         self.assertEqual(RELEASE['jobs']['draft']['steps'][-1]['env'], {'GH_TOKEN': '${{ github.token }}', 'SUMS': '${{ needs.check.outputs.sums }}'})
 
     def test_final_and_days(self):
         """飛ばした試験や残りがあれば落ちる．使う人が受け取るものは，READMEに書いた14日の間残る"""
         checks = {name: [step['run'] for step in job['steps'] if 'tools/check.py' in step.get('run', '')] for name, job in CHECK['jobs'].items()}
-        self.assertEqual(checks, {'linux': ['python tools/check.py --final'], 'windows': ['python tools/check.py --windows'], 'esp': [], 'package': []})
+        self.assertEqual(checks, {'linux': ['python tools/check.py --final $ARGS'], 'exe': [], 'windows': ['python tools/check.py --windows'], 'windows-screen': [], 'esp': [], 'package': []})
         days = {value['name']: value['retention-days'] for _, value in steps(CHECK, 'upload-artifact')}
-        self.assertEqual(days, {'artifacts': '3', 'artifacts-windows': '14', 'UM-center-exe': '14', 'UM-center-release': '14'})
+        self.assertEqual(days, {'artifacts-linux-${{ matrix.name }}': '3', 'artifacts-windows-${{ matrix.name }}': '14', 'UM-center-exe': '14', 'UM-center-release': '14'})
         self.assertIn('実行から14日の間', (ROOT / 'README.md').read_text(encoding='utf-8'))
+
+    def test_parts_make_the_whole(self):
+        """分けて動かす試験の全部で，試験の全部になる．同じものを2回は動かさない"""
+        linux, screen = CHECK['jobs']['linux'], CHECK['jobs']['windows-screen']
+        for job, step, name in ((linux, '合格判定', 'args'), (screen, '画面の試験', 'files')):
+            self.assertEqual(set(job['strategy']), {'fail-fast', 'matrix'})
+            self.assertEqual(set(job['strategy']['matrix']), {'include'})
+            names = [one['name'] for one in job['strategy']['matrix']['include']]
+            self.assertEqual(len(set(names)), len(names))  # 成果物の名前に使う
+            found = [one for one in job['steps'] if one.get('name') == step]
+            self.assertEqual([one['env'] for one in found], [{name.upper(): f'${{{{ matrix.{name} }}}}'}])
+            self.assertNotIn('if', found[0])
+        args = [one['args'].split() for one in linux['strategy']['matrix']['include']]
+        parts = [one[3].split('/') for one in args if one[:3] == ['--only', '1', '--part']]
+        self.assertEqual(parts, [[str(number), str(len(parts))] for number in range(1, len(parts) + 1)])
+        rest = [one[1].split(',') for one in args if len(one) == 2 and one[0] == '--only']
+        self.assertEqual(len(parts) + len(rest), len(args))
+        self.assertEqual(sorted(sum(rest, [])), ['2', '3', '4', '5'])
+        names = sum((one['files'].split() for one in screen['strategy']['matrix']['include']), [])
+        self.assertEqual(sorted(names), sorted({path.name.partition('.')[0] for path in (ROOT / 'test/windows').glob('*.js') if not path.name.startswith('_')}))
+        found = [(one['run'], one.get('shell')) for one in screen['steps'] if 'windows/run.py' in one.get('run', '')]
+        self.assertEqual(found, [("python test/windows/run.py dist/UM-center.exe $env:FILES.Split(' ')", None)])  # bashで動かすと，つかんだファイルが読めてしまう
 
     def test_firmware_is_only_compiled(self):
         """擬似UM982は，2種類の基板でコンパイルが通るかだけを見る．できたファイルは，中の部品の条文がそろっていないので，どこにも残さない"""

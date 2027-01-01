@@ -264,10 +264,27 @@ class CheckTest(unittest.TestCase):
         self.assertIn('理由 50%25', lines[0])
         self.assertIn('%0A', lines[0])
 
+    def test_parts_make_the_whole(self):
+        """段1を分けて動かすと，どのファイルも，ちょうど1回ずつ動く"""
+        tree = {f'test/{name}.test.js': f"require('node:test').test('見た', () => require('node:fs').appendFileSync(process.env.SEEN, '{name}'));\n" for name in 'abcde'}
+        with tempfile.TemporaryDirectory() as folder:
+            counts = []
+            for number in range(1, 4):
+                seen = Path(folder) / str(number)
+                code, out = self.check(tree, '--only', '1', '--part', f'{number}/3', '--final', SEEN=str(seen))
+                self.assertEqual(code, 0, out)
+                self.assertIn(f'1 node --test {number}/3：合格', out)
+                counts.append(''.join(sorted(seen.read_text())))
+        self.assertEqual(counts, ['ad', 'be', 'c'])
+        code, out = self.check({'test/a.test.js': NODE_BAD}, '--only', '1', '--part', '1/2')
+        self.assertEqual(code, 1, out)
+        code, out = self.check({'test/a.test.js': NODE_BAD}, '--only', '1', '--part', '2/2', '--final')  # 1つもない分け方は，合格にしない
+        self.assertEqual(code, 1, out)
+
     def test_wrong_step_is_an_error(self):
-        for only in ('6', 'x'):
-            code, _ = self.check({}, '--only', only)
-            self.assertEqual(code, 2)
+        for args in (['--only', '6'], ['--only', 'x'], *(['--only', '1', '--part', bad] for bad in ('0/3', '4/3', 'x', '3')), ['--part', '1/3'], ['--only', '1,2', '--part', '1/3']):
+            code, _ = self.check({}, *args)
+            self.assertEqual(code, 2, args)
 
 
 class ImageTest(unittest.TestCase):

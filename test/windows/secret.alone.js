@@ -69,7 +69,7 @@ suite(() => {
     const trial = look(), key = ([at, name]) => `${at}　${name}`;
     for (const one of made) A.ok(trial.found.some((f) => key(f) === key(one)), `わざと置いたものを見つけられない：${key(one)}`);
     A.ok(trial.found.some((f) => key(f) === key([named, '名前'])));
-    A.equal(trial.unread.some(([at]) => at === held), WINDOWS); // 開いていて読めないファイルは，読めないと分かる
+    A.equal(trial.unread.some(([at]) => at === held), WINDOWS, 'つかんだファイルの扱い'); // 開いていて読めないファイルは，読めないと分かる
     A.equal(trial.found.some(([at]) => at === held), !WINDOWS);
     if (WINDOWS) await exe.win('release');
     for (const at of [...made.map(([at]) => at), named, held]) fs.unlinkSync(at);

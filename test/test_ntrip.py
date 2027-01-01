@@ -686,7 +686,7 @@ class Position(Case):
 class Secret(Case):
     """パスワードと認証の文字列を，どこにも出さない．"""
 
-    USER, PASSWORD = 'masaki-u', 'himitsu-9713'
+    USER, PASSWORD = 'hanin-u', 'himitsu-9713'
 
     def setUp(self):
         super().setUp()

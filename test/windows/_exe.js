@@ -194,7 +194,7 @@ class Exe extends Ui {
   async reload() {
     // 読み直している間に前の poll() の返事が来ると，pywebviewの答えの受け口がまだなく，例外になる．先に止める
     await this.page.evaluate(async () => { APP.poller.stop(); await new Promise((done) => setTimeout(done, 100)); await APP.api.poll(); });
-    await this.page.reload();
+    await this.page.reload({ timeout: 30000 }); // 起動（booted）と同じ長さ
     await this.booted();
   }
   /* 画面の中の例外を集める．つなぐ前に出ていた分も入れる */
@@ -205,7 +205,11 @@ class Exe extends Ui {
     this.errors.push(...(await this.page.pageErrors()).map(String));
     (await this.page.consoleMessages()).forEach(take);
   }
-  booted() { return super.booted({ timeout: 30000 }); }
+  /* 起動したときの知らせは，6秒で消える．このあとの台の用意（prove）が混んで長引くと，場面が読む前に消えるので，すぐ読んでおく */
+  async booted() {
+    await super.booted({ timeout: 30000 });
+    this.said = (await this.status()).say;
+  }
   /* 口が開くのを待ってつなぎ，ツールのページを探す */
   async attach() {
     const url = `http://127.0.0.1:${this.port}`, end = Date.now() + ATTACH;

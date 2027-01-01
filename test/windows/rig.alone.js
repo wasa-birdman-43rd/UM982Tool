@@ -57,7 +57,7 @@ suite(() => {
     await exe.arm(0.1);
     const rows = await exe.until('窓のスレッドの場所', () => threads(fs.readFileSync(exe.stacks, 'utf8')), ([row = '']) => row.startsWith('窓のスレッド　'));
     exe.note('スレッドの場所', rows);
-    await exe.until('どこまで閉じたか', () => threads(fs.readFileSync(exe.stacks, 'utf8')).at(-1), '閉じる前の知らせ False　閉じた知らせ False'); // スレッドの場所の少しあとに書く
+    await exe.until('どこまで閉じたか', () => threads(fs.readFileSync(exe.stacks, 'utf8')).at(-1), `閉じる前の知らせ False　閉じた知らせ False　送り直し ${WINDOWS ? 'True' : 'False'}`); // スレッドの場所の少しあとに書く．終わりは，捨てられる「閉じる」を送り直す仕組みが，窓に付いているか
     if (WINDOWS) {
       const doing = await exe.win('doing');
       exe.note('窓が×を受け取れる様子', doing);

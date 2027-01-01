@@ -17,7 +17,7 @@ test('出力の停止と再開がデモに効く',()=>{const {d}=run('ok');d.com
 /* ======== 出典のある実例の行 ========
    SF＝SparkFun Unicore GNSS Arduino Library 2.0.3（UM980の例．cpp，structs.h，Ex番号のあとは行の番号）
    PX＝PX4-GPSDrivers 7c04b48（BSD-3-Clause）．nmea.cppとashtech.cppの注釈の行は一般のNMEAの例で，Unicore製とは限らない
-   ST＝s-taka.orgの記事（高橋賢，2022-12-29）．UM982 R4.10Build5251の実機の記録．昌樹さんが保存したPDFで読んだ
+   ST＝s-taka.orgの記事（2022-12-29）．UM982 R4.10Build5251の実機の記録．班の担当者が保存したPDFで読んだ
    検索＝ウェブ検索の要約に出てきた行．原文は読んでいない
    どれも検査の値が合う（下の xorOf と crcOf で，core.js とは別に計算する）．実機で確かめた行は1つもない */
 const EXAMPLES=[ // [行，出典，種類（nmea，uni，rs返事）]

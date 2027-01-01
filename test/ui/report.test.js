@@ -12,15 +12,15 @@ const HOME = 'https://github.com/wasa-birdman-43rd/UM982Tool', NEW = `${HOME}/is
 /* ---- 知らせの文から落とすもの ---- */
 test('知らせの文から，場所，名前，アドレス，命令の中身を落とす．理由は残す', () => {
   const cases = [ // [知らせ, 残る字, 落とす字]
-    ['C:\\Users\\昌樹\\Documents\\UM-centerを使えません．保存先　D:\\昌樹 の記録', '（省略）を使えません．', ['昌樹', 'Users', 'D:', 'の記録']],
+    ['C:\\Users\\班員\\Documents\\UM-centerを使えません．保存先　D:\\班員 の記録', '（省略）を使えません．', ['班員', 'Users', 'D:', 'の記録']],
     ['C:\\Users\\電装　太郎．次郎\\a.logを開けません．権限なし', '権限なし', ['電装', '太郎', '次郎', 'Users', 'a.log']],
-    ['\\\\server\\共有\\昌樹を使えません．保存先　C:\\Users\\昌樹\\Documents\\UM-center', '', ['server', '共有', '昌樹']],
-    ['記録の終わりを書き込み中　C:\\Users\\昌樹\\Documents\\UM-center\\um982_1.log', '記録の終わりを書き込み中', ['昌樹', 'Users', '.log']],
-    ['記録の終わりを書けません．空き容量なし　D:\\昌樹 の記録\\um982_1.log', '記録の終わりを書けません．空き容量なし', ['昌樹', 'D:', '.log']],
-    ['記録を止めました．書き込みの遅れ．保存先　C:\\Users\\昌樹\\Documents\\UM-center', '記録を止めました．書き込みの遅れ', ['昌樹', 'Users']],
-    ['/home/masaki/Documentsを使えません．保存先　/home/masaki', '', ['masaki', 'home']],
-    ['昌樹の家.logを開けません．ほかのソフトが使用中', '（省略）を開けません．ほかのソフトが使用中', ['昌樹', '.log']],
-    ['昌樹の家を開けません．権限なし', '（省略）を開けません．権限なし', ['昌樹']],
+    ['\\\\server\\共有\\班員を使えません．保存先　C:\\Users\\班員\\Documents\\UM-center', '', ['server', '共有', '班員']],
+    ['記録の終わりを書き込み中　C:\\Users\\班員\\Documents\\UM-center\\um982_1.log', '記録の終わりを書き込み中', ['班員', 'Users', '.log']],
+    ['記録の終わりを書けません．空き容量なし　D:\\班員 の記録\\um982_1.log', '記録の終わりを書けません．空き容量なし', ['班員', 'D:', '.log']],
+    ['記録を止めました．書き込みの遅れ．保存先　C:\\Users\\班員\\Documents\\UM-center', '記録を止めました．書き込みの遅れ', ['班員', 'Users']],
+    ['/home/hanin/Documentsを使えません．保存先　/home/hanin', '', ['hanin', 'home']],
+    ['班員の家.logを開けません．ほかのソフトが使用中', '（省略）を開けません．ほかのソフトが使用中', ['班員', '.log']],
+    ['班員の家を開けません．権限なし', '（省略）を開けません．権限なし', ['班員']],
     ['補正データ　caster.example.jpから30秒データなし．再接続待ち', '補正データ　（省略）から30秒データなし．再接続待ち', ['caster', 'example']],
     ['補正データ　MOUNT01が切れました．再接続待ち', '補正データ　（省略）が切れました．再接続待ち', ['MOUNT01']],
     ['補正データ　192.168.10.5を開けません．相手の応答なし', '相手の応答なし', ['192', '168']],
@@ -61,9 +61,9 @@ test('環境設定：場所，自由な文字，一覧と，secret の印の付�
   for (const hide of [x('rec.folder', 'path'), x('rec.name', 'text'), x('console.macros', 'list'), x('console.hide', 'text'), x('scatter.lat', 'number'), x('scatter.lon', 'number'), x('scatter.alt', 'number'), PREFS.item('graph.y.alt.lo'), PREFS.item('graph.y.alt.hi'), x('zz.a', 'choice', { secret: true })]) A.equal(R.hidden(hide), true, hide.id);
   for (const show of [x('fmt.latlonDigits', 'number'), x('fmt.height', 'choice'), x('corr.silence', 'number'), x('key.connect', 'key')]) A.equal(R.hidden(show), false, show.id);
   for (const item of PREFS.ITEMS) if (['path', 'text', 'list'].includes(item.type)) A.ok(R.hidden(item), item.id);
-  A.equal(PREFS.set('rec.folder', 'C:\\Users\\昌樹\\log').ok && PREFS.set('rec.name', '昌樹_{date}_{time}').ok && PREFS.set('diag.len', 5).ok && PREFS.set('csv.sep', 'tab').ok, true);
+  A.equal(PREFS.set('rec.folder', 'C:\\Users\\班員\\log').ok && PREFS.set('rec.name', '班員_{date}_{time}').ok && PREFS.set('diag.len', 5).ok && PREFS.set('csv.sep', 'tab').ok, true);
   A.deepEqual(R.prefs().sort(), ['csv.sep　CSVの区切り：タブ', 'diag.len　基線長の差の上限：5 cm', 'rec.folder　保存先：変更あり', 'rec.name　ファイル名の形：変更あり']);
-  A.deepEqual(R.mine().sort(), ['C:\\Users\\昌樹\\log', '昌樹_{date}_{time}']);
+  A.deepEqual(R.mine().sort(), ['C:\\Users\\班員\\log', '班員_{date}_{time}']);
   PREFS.resetAll();
 });
 
@@ -71,7 +71,7 @@ test('環境設定：場所，自由な文字，一覧と，secret の印の付�
 const BOOT = `
 const ok = { ok: true, error: '' };
 window.calls = [];
-window.answers = { load: () => window.stored, info: () => ({ version: '1.2.0-rc.2' }), machine: () => ({ ...ok, os: 'Windows 11（10.0.26100）', webview2: '143.0.3650.96' }), ports: () => [{ device: 'COM3', name: '昌樹のポート', id: 'A' }], poll: () => ({ ...ok, state: 'closed' }) };
+window.answers = { load: () => window.stored, info: () => ({ version: '1.2.0-rc.2' }), machine: () => ({ ...ok, os: 'Windows 11（10.0.26100）', webview2: '143.0.3650.96' }), ports: () => [{ device: 'COM3', name: '班員のポート', id: 'A' }], poll: () => ({ ...ok, state: 'closed' }) };
 window.api = new Proxy({}, { get: (_, name) => async (...a) => { calls.push([name, ...a]); return (answers[name] || (() => ok))(...a); } });
 SRC.poller = () => ({ start() {}, stop() {}, async tick() {} });
 window.src = hand('serial', 'COM3');
@@ -84,7 +84,7 @@ const FAKE = (s) => {
   window.open = (...a) => { opened.push(a); return null; };
   Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { if (window.noClipboard) throw new Error('x'); copied.push(t); } }, configurable: true });
 };
-const SECRETS = { corr: { kind: 'ntrip', host: 'caster.example.jp', port: 2101, mount: 'HIMITSU01', user: 'masaki43', gga: 0, path: 'C:\\Users\\昌樹\\基準局.rtcm' }, prefs: { 'rec.folder': 'C:\\Users\\昌樹\\記録', 'rec.name': 'ひみつ_{date}_{time}', 'diag.len': 5 } };
+const SECRETS = { corr: { kind: 'ntrip', host: 'caster.example.jp', port: 2101, mount: 'HIMITSU01', user: 'hanin43', gga: 0, path: 'C:\\Users\\班員\\基準局.rtcm' }, prefs: { 'rec.folder': 'C:\\Users\\班員\\記録', 'rec.name': 'ひみつ_{date}_{time}', 'diag.len': 5 } };
 let ui, p, ev;
 const start = async (boot, stored) => {
   if (ui) await ui.close();
@@ -112,10 +112,10 @@ test('報告用の情報：版，診断，直近の知らせ，変えた環境�
   await ev(() => APP.act('layout', 'corr'));
   await p.fill('#p-corr tr[data-help="corr.password"] input', 'himitsu-9713');
   await ev(() => {
-    for (const s of ['C:\\Users\\昌樹\\記録を使えません．保存先　C:\\Users\\昌樹\\Documents\\UM-center', '補正データ　HIMITSU01が切れました．再接続待ち', '設定　1件失敗　MODE BASE 35.39516667 136.24616667 85：返事なし']) APP.say(s);
-    APP.say('保存　C:\\Users\\昌樹\\うまくいった.log');
+    for (const s of ['C:\\Users\\班員\\記録を使えません．保存先　C:\\Users\\班員\\Documents\\UM-center', '補正データ　HIMITSU01が切れました．再接続待ち', '設定　1件失敗　MODE BASE 35.39516667 136.24616667 85：返事なし']) APP.say(s);
+    APP.say('保存　C:\\Users\\班員\\うまくいった.log');
     src.machine.scn = 'noslave';
-    APP.poller.onStatus({ now: 1000, state: 'closed', rec: { on: true, path: 'C:\\Users\\昌樹\\記録\\ひみつ_1.log', bytes: 5 }, corr: { state: 'lost', kind: 'ntrip', name: 'HIMITSU01', bytes: 0, sent: 0, rate: 0, age: null, sent_age: null, rtcm: null, error: 'caster.example.jpから30秒データなし．再接続待ち' } });
+    APP.poller.onStatus({ now: 1000, state: 'closed', rec: { on: true, path: 'C:\\Users\\班員\\記録\\ひみつ_1.log', bytes: 5 }, corr: { state: 'lost', kind: 'ntrip', name: 'HIMITSU01', bytes: 0, sent: 0, rate: 0, age: null, sent_age: null, rtcm: null, error: 'caster.example.jpから30秒データなし．再接続待ち' } });
   });
   await ev(() => APP.say('認証の失敗　himitsu-9713'));
   await ev(() => src.feed('noslave', 6));
@@ -131,7 +131,7 @@ test('報告用の情報：版，診断，直近の知らせ，変えた環境�
   A.match(text, /から30秒データなし．再接続待ち$/m);
   A.match(text, /^変えた環境設定：\n- diag\.len　基線長の差の上限：5 cm\n- rec\.folder　保存先：変更あり\n- rec\.name　ファイル名の形：変更あり\n$/m);
   const at = await ev(() => ({ lat: APP.rx.gga.lat, lon: APP.rx.gga.lon, alt: APP.rx.gga.alt, raw: APP.rx.raw.map((r) => r.text) }));
-  for (const bad of ['昌樹', 'Users', 'Documents', 'caster', 'example', 'HIMITSU', 'masaki43', 'himitsu', 'ひみつ', '基準局.rtcm', '2101', 'うまくいった', 'GNGGA', '$', '35.39', '136.24', at.lat.toFixed(3), at.lon.toFixed(3), at.alt.toFixed(1)]) A.ok(!text.includes(bad), `${bad} が残った\n${text}`);
+  for (const bad of ['班員', 'Users', 'Documents', 'caster', 'example', 'HIMITSU', 'hanin43', 'himitsu', 'ひみつ', '基準局.rtcm', '2101', 'うまくいった', 'GNGGA', '$', '35.39', '136.24', at.lat.toFixed(3), at.lon.toFixed(3), at.alt.toFixed(1)]) A.ok(!text.includes(bad), `${bad} が残った\n${text}`);
   for (const s of at.raw) A.ok(!text.includes(s), s);
   A.equal(await ev(() => calls.filter(([n]) => n === 'write').length), 0);
   A.deepEqual(ui.errors, []);

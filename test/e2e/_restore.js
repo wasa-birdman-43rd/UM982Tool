@@ -138,7 +138,7 @@ module.exports = {
       const kept = path.join(path.dirname(ui.settingsFile), 'settings.broken.json');
       fs.rmSync(kept, { force: true });
       await again(ui, reload);
-      if (!/^\{.*\}$/.test(body)) await ui.until('知らせ', async () => (await ui.status()).say, '前回の設定を読めません．壊れたファイル');
+      if (!/^\{.*\}$/.test(body)) await ui.until('知らせ', async () => ui.said || (await ui.status()).say, '前回の設定を読めません．壊れたファイル'); // saidは，exeの台が，画面が出てすぐ読んだもの
       const { panes, bands, ...now } = await look(ui);
       A.deepEqual({ ...now, count: Object.keys(panes).length }, want, name);
       if (!/^\{.*\}$/.test(body)) A.equal(fs.readFileSync(kept, 'utf8'), body); // 消さずに残す
