@@ -10,6 +10,7 @@
 
 import argparse
 import ctypes
+import ctypes.wintypes
 import faulthandler
 import functools
 import json
@@ -426,6 +427,42 @@ def window_box(hwnd):
         return None
 
 
+class CloseKeeper:
+    """ほかから窓に届いた「閉じる」（タスクバーの「ウィンドウを閉じる」など）が，途中で捨てられないようにする．
+
+    WebView2を使う.NETは，窓のスレッドで何かを待つとき，COMの待ち方を使う．その間に「閉じる」（WM_SYSCOMMANDのSC_CLOSE）が来ると，
+    COMが列から取り出して捨てるので，窓は閉じず，何も起きない（docs/DECISIONS.md）．WM_CLOSE は捨てられない．
+    そこで，列から取り出された所で，WM_CLOSE に替えて送り直す．窓が操作を受けないとき（保存の窓や確認が出ている間）は，Windowsの決まりどおり，閉じない．
+    """
+
+    def __init__(self):
+        self._hook = self._call = None  # Windowsが呼ぶ関数．窓がある間，捨てられないように持つ
+
+    def start(self, hwnd):
+        """窓のスレッドで呼ぶ．付けられなければ，何もしないときと同じに動く．"""
+        try:
+            user, number, pointer = user32(), ctypes.c_size_t, ctypes.c_void_p
+            kind = ctypes.WINFUNCTYPE(number, ctypes.c_int, number, pointer)
+            user.SetWindowsHookExW.restype, user.SetWindowsHookExW.argtypes = pointer, (ctypes.c_int, kind, pointer, ctypes.c_uint32)
+            user.CallNextHookEx.restype, user.CallNextHookEx.argtypes = number, (pointer, ctypes.c_int, number, pointer)
+            user.PostMessageW.argtypes = (pointer, ctypes.c_uint32, number, number)
+            user.IsWindowEnabled.argtypes = (pointer,)
+
+            def taken(code, how, place):
+                if code == 0 and how & 1:  # 1は，列から取り出したとき（PM_REMOVE）．のぞいただけのときは0
+                    message = ctypes.wintypes.MSG.from_address(place)
+                    if message.message == 0x0112 and message.wParam & 0xFFF0 == 0xF060 and message.hWnd == hwnd:
+                        message.message = 0  # WM_NULL．元の知らせは，何もしないものにする．2回閉じないため
+                        if user.IsWindowEnabled(hwnd):
+                            user.PostMessageW(hwnd, 0x0010, 0, 0)
+                return user.CallNextHookEx(None, code, how, place)
+
+            self._call = kind(taken)
+            self._hook = user.SetWindowsHookExW(3, self._call, None, threading.get_native_id())  # WH_GETMESSAGE
+        except Exception:
+            pass
+
+
 class LastBox:
     """閉じたときの窓の大きさと位置を，次の起動のために残す．環境設定で選んでいるときだけ書く．hwnd（窓の番号）は，窓を出す直前に入れる．"""
 
@@ -558,7 +595,7 @@ def run():
     link = Link()
     corr = Corr(link.write, lambda: link.last_gga)
     store = Store()
-    box = LastBox(store)
+    box, keeper = LastBox(store), CloseKeeper()
     ending = Ending(box, corr, link)  # 記録の終わりを待つlinkは，最後
     try:
         import webview
@@ -578,6 +615,7 @@ def run():
             """窓を出す直前に，窓のスレッドで1回呼ばれる．閉じるときに.NETの窓に聞かなくて済むように，番号を覚える．"""
             if sys.platform == 'win32':
                 ops.hwnd = box.hwnd = window.native.Handle.ToInt64()
+                keeper.start(box.hwnd)
 
         window.events.before_show += remember
         window.events.closed += ending.start

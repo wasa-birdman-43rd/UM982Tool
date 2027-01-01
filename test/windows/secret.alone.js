@@ -66,12 +66,11 @@ suite(() => {
     fs.writeFileSync(named, '');
     fs.writeFileSync(held, CORE);
     if (WINDOWS) await exe.win('hold', held);
-    const trial = look(), key = ([at, name]) => `${at}　${name}`;
+    const trial = look(), freed = WINDOWS ? await exe.win('release') : null, key = ([at, name]) => `${at}　${name}`;
     for (const one of made) A.ok(trial.found.some((f) => key(f) === key(one)), `わざと置いたものを見つけられない：${key(one)}`);
     A.ok(trial.found.some((f) => key(f) === key([named, '名前'])));
-    A.equal(trial.unread.some(([at]) => at === held), WINDOWS, `つかんだファイルを読めないはず　${JSON.stringify(short(trial))}　${trial.found.some(([at]) => at === held) ? '読めた' : '読めていない'}`); // 開いていて読めないファイルは，読めないと分かる
+    A.equal(trial.unread.some(([at]) => at === held), WINDOWS, `つかんだファイルを読めないはず　${JSON.stringify(short(trial))}　${trial.found.some(([at]) => at === held) ? '読めた' : '読めていない'}　${JSON.stringify(freed)}`); // 開いていて読めないファイルは，読めないと分かる
     A.equal(trial.found.some(([at]) => at === held), !WINDOWS);
-    if (WINDOWS) await exe.win('release');
     for (const at of [...made.map(([at]) => at), named, held]) fs.unlinkSync(at);
     if (!existed) fs.rmdirSync(exe.logs);
     exe.note('わざと置いて見つけた数', made.length + 1);

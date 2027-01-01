@@ -17,4 +17,13 @@ jobs:
           cache: pip
           cache-dependency-path: packaging/requirements*.txt
       - run: python packaging/annotated.py pip -- python -m pip install --no-deps -r packaging/requirements-windows.txt
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - run: python packaging/annotated.py PyInstaller -- python -m PyInstaller --noconfirm packaging/UM-center.spec
+      - shell: bash
+        run: |
+          echo "NODE_PATH=$RUNNER_TEMP/node/node_modules" >> "$GITHUB_ENV"
+          python packaging/annotated.py npm -- npm.cmd install --prefix "$RUNNER_TEMP/node" --no-audit --no-fund playwright@1.63.0
       - run: python packaging/annotated.py probe -- python test/windows/probe/all.py

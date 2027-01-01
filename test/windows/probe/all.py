@@ -21,6 +21,8 @@ def go(name, *cmd, load=0):
     print(name, text)
 probe = str(Path(__file__).with_name('lost.py'))
 for load in (0, 3):
-    for extra in ([], ['filter']):
+    for extra in (['keep'], ['mouse']):
         go(f'lost 負荷{load} {extra}', sys.executable, probe, '60', *extra, load=load)
-go('hold', 'node', str(Path(__file__).with_name('hold.js')))
+env['UM_TRACE'] = '1'
+for i in range(3):
+    go(f'secret {i}', sys.executable, 'test/windows/run.py', 'dist/UM-center.exe', 'secret')

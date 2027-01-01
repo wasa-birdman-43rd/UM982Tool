@@ -12,7 +12,8 @@ sys.path.insert(0, str(ROOT))
 import webview
 from app import main as app
 
-SECONDS, FILTER = float(sys.argv[1]), 'filter' in sys.argv
+SECONDS, FILTER, KEEP, MOUSE = float(sys.argv[1]), 'filter' in sys.argv, 'keep' in sys.argv, 'mouse' in sys.argv
+counts = Counter()
 u, k, c = ctypes.WinDLL('user32', use_last_error=True), ctypes.WinDLL('kernel32', use_last_error=True), ctypes.WinDLL('comctl32')
 P, SZ = ctypes.c_void_p, ctypes.c_size_t
 HOOK = ctypes.WINFUNCTYPE(SZ, ctypes.c_int, SZ, P)
@@ -55,6 +56,9 @@ def plant(hwnd):
     @HOOK
     def hook(code, how, at):
         m = ctypes.cast(at, ctypes.POINTER(w.MSG))[0]
+        if code == 0 and how & 1 and m.message in (0xA1, 0xA3):
+            counts['押した取り出し'] += 1
+            counts[modules()] += 1
         n = (m.lParam or 0) & 0xFFFFFFFF
         if code == 0 and how & 1 and n & 0xFF000000 == MINE and m.message in (0x112, 0x10):
             taken[n] = m.message
@@ -63,6 +67,12 @@ def plant(hwnd):
 
     @SUB
     def sub(h, m, wp, lp, *_):
+        if m in (0xA1, 0xA3):
+            counts['押した到達'] += 1
+            return 0
+        if m == 0x10 and KEEP:
+            counts['WM_CLOSE到達'] += 1
+            return 0
         if m in (0x112, 0x10) and lp & 0xFF000000 == MINE:
             came[lp] = m
             return 0
@@ -112,6 +122,27 @@ def work(window, calls):
     window.events.loaded.wait(60)
     time.sleep(2)
     begin, n = time.monotonic(), 0
+    if MOUSE:
+        box = w.RECT()
+        u.SetWindowPos(P(hwnd[0]), P(-1), 0, 0, 0, 0, 3)
+        u.GetWindowRect(P(hwnd[0]), ctypes.byref(box))
+        u.SetCursorPos((box.left + box.right) // 2, box.top + 15)
+        while time.monotonic() - begin < SECONDS:
+            n += 1
+            u.mouse_event(2, 0, 0, 0, 0)
+            u.mouse_event(4, 0, 0, 0, 0)
+            time.sleep(.005)
+        time.sleep(3)
+        print('RESULT mouse 送った', n, dict(counts), '画面の往復', window.evaluate_js('n'), flush=True)
+        os._exit(0)
+    if KEEP:
+        while time.monotonic() - begin < SECONDS:
+            n += 1
+            u.PostMessageW(hwnd[0], 0x112, CLOSE, 0)
+            time.sleep(.003)
+        time.sleep(3)
+        print('RESULT keep SC_CLOSEを送った', n, dict(counts), '画面の往復', window.evaluate_js('n'), flush=True)
+        os._exit(0)
     while time.monotonic() - begin < SECONDS:
         n += 1
         code = 0x112 if n % 2 else 0x10
@@ -142,8 +173,11 @@ def shown():
     if FILTER:
         calls[0] = message_filter()
     plant(hwnd[0])
+    if KEEP:
+        keeper.start(hwnd[0])
 
 
+keeper = app.CloseKeeper()
 window.events.before_show += shown
 threading.Timer(SECONDS + 90, lambda: (print('時間切れ', len(posted), len(came), flush=True), os._exit(3))).start()
 webview.start(lambda win: work(win, calls[0]), (window,), gui='edgechromium', storage_path=tempfile.mkdtemp())

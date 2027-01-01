@@ -8,6 +8,7 @@ Windowsで動かすときも，本物の窓，「ドキュメント」，設定�
 import base64
 import contextlib
 import ctypes
+import ctypes.wintypes
 import errno
 import io
 import json
@@ -722,6 +723,64 @@ class HelpTest(MainCase):
         for build, name in ((26100, 'Windows 11（10.0.26100）'), (19045, 'Windows 10（10.0.19045）')):
             self.patch(sys, 'getwindowsversion', return_value=types.SimpleNamespace(major=10, minor=0, build=build), create=True)
             self.assertEqual(ops.machine(), {'os': name, 'webview2': '1.0'})
+
+
+class CloseKeeperTest(MainCase):
+    """COMの待ちに捨てられる「閉じる」（SC_CLOSE）を，WM_CLOSE に替えて送り直す．本物のWindowsで捨てられた回数は docs/DECISIONS.md．"""
+
+    def start(self, **functions):
+        """付けた関数を，Windowsと同じ形で呼ぶもの．call(知らせ, 番号, 窓, code, how) は，そのあとの知らせの種類を返す．"""
+        self.user = mock.Mock(**functions)
+        self.user.CallNextHookEx.return_value = 7
+        self.patch(ctypes, 'WinDLL', return_value=self.user, create=True)
+        self.patch(ctypes, 'WINFUNCTYPE', ctypes.CFUNCTYPE, create=True)
+        self.keeper = main.CloseKeeper()
+        self.keeper.start(0x1234)
+
+        def call(kind, number, hwnd=0x1234, code=0, how=1):
+            message = ctypes.wintypes.MSG(hwnd, kind, number, 0)
+            hook = self.user.SetWindowsHookExW.call_args[0][1]
+            self.assertEqual(hook(code, how, ctypes.addressof(message)), 7)  # ほかの人の関数へ，必ず渡す
+            return message.message
+
+        return call
+
+    def test_close(self):
+        call = self.start()
+        self.user.SetWindowsHookExW.assert_called_once_with(3, mock.ANY, None, threading.get_native_id())  # 呼んだスレッドだけ
+        self.assertEqual(call(0x0112, 0xF060), 0)  # 元の知らせは残さない．残すと，2回閉じる
+        self.assertEqual(call(0x0112, 0xF063), 0)  # 下の4ビットは，Windowsが使う
+        self.assertEqual(self.user.PostMessageW.mock_calls, [mock.call(0x1234, 0x0010, 0, 0)] * 2)
+
+    def test_disabled(self):
+        """保存の窓や確認が出ている間は，閉じない．"""
+        call = self.start(**{'IsWindowEnabled.return_value': 0})
+        self.assertEqual(call(0x0112, 0xF060), 0)
+        self.assertFalse(self.user.PostMessageW.called)
+
+    def test_others(self):
+        """ほかの知らせ，ほかの窓，のぞいただけのものには触らない．"""
+        call = self.start()
+        for rest in ((0x0112, 0xF020), (0x0010, 0xF060), (0x0112, 0xF060, 0x9999), (0x0112, 0xF060, 0x1234, 0, 0), (0x0112, 0xF060, 0x1234, -1)):
+            self.assertEqual(call(*rest), rest[0], rest)
+        self.assertFalse(self.user.PostMessageW.called)
+
+    def test_failure(self):
+        """付けられなくても，起動は続く．"""
+        self.patch(ctypes, 'WinDLL', side_effect=OSError, create=True)
+        main.CloseKeeper().start(0x1234)
+
+    def test_run(self):
+        """起動すると，窓を出す前に付く．Windowsのほかでは付けない．"""
+        start = self.patch(main.CloseKeeper, 'start')
+        self.run_main(Gui())
+        self.assertFalse(start.called)
+        self.patch(sys, 'platform', 'win32')
+        self.patch(ctypes, 'WinDLL', return_value=mock.Mock(**{'GetSystemMetrics.return_value': 0}), create=True)
+        main.user32.cache_clear()
+        self.patch(main, 'placement', return_value={'width': 1040, 'height': 736})
+        self.run_main(Gui())
+        start.assert_called_once_with(0x1234)
 
 
 class FlashTest(MainCase):
