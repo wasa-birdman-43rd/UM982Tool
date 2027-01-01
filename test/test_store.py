@@ -81,11 +81,11 @@ class FolderTest(StoreCase):
 
     def test_config_folder(self):
         self.windows()
-        with mock.patch.dict(os.environ, {'APPDATA': '/Users/昌樹/AppData/Roaming'}):
-            self.assertEqual(store.config_folder(), Path('/Users/昌樹/AppData/Roaming/UM-center'))
-        with mock.patch.dict(os.environ), mock.patch.object(Path, 'home', return_value=Path('/Users/昌樹')):
+        with mock.patch.dict(os.environ, {'APPDATA': '/Users/班員/AppData/Roaming'}):
+            self.assertEqual(store.config_folder(), Path('/Users/班員/AppData/Roaming/UM-center'))
+        with mock.patch.dict(os.environ), mock.patch.object(Path, 'home', return_value=Path('/Users/班員')):
             os.environ.pop('APPDATA', None)
-            self.assertEqual(store.config_folder(), Path('/Users/昌樹/AppData/Roaming/UM-center'))
+            self.assertEqual(store.config_folder(), Path('/Users/班員/AppData/Roaming/UM-center'))
 
     def test_config_folder_elsewhere(self):
         self.patch(sys, 'platform', 'linux')
@@ -95,7 +95,7 @@ class FolderTest(StoreCase):
 
     def test_moved_documents(self):
         """「ドキュメント」をOneDriveへ移したPC．"""
-        moved = r'C:\Users\昌樹\OneDrive - 早稲田\ドキュメント'
+        moved = r'C:\Users\班員\OneDrive - 早稲田\ドキュメント'
         fake = self.windows(moved)
         self.assertEqual(store.documents_folder(), Path(moved))
         self.assertEqual(store.log_folder(), Path(moved) / 'UM-center')
@@ -106,11 +106,11 @@ class FolderTest(StoreCase):
 
     def test_no_documents(self):
         """移した先のドライブがない，関数がない．"""
-        self.patch(Path, 'home', return_value=Path('/Users/昌樹'))
+        self.patch(Path, 'home', return_value=Path('/Users/班員'))
         self.windows(None)
-        self.assertEqual(store.documents_folder(), Path('/Users/昌樹/Documents'))
+        self.assertEqual(store.documents_folder(), Path('/Users/班員/Documents'))
         self.patch(ctypes, 'WinDLL', side_effect=OSError('himitsu'), create=True)
-        self.assertEqual(store.documents_folder(), Path('/Users/昌樹/Documents'))
+        self.assertEqual(store.documents_folder(), Path('/Users/班員/Documents'))
 
     def test_no_home(self):
         self.patch(sys, 'platform', 'linux')

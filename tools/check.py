@@ -3,6 +3,7 @@
 
     python tools/check.py              全部
     python tools/check.py --only 1,2   段を選ぶ
+    python tools/check.py --only 1 --part 2/3   段1のファイルを3つに分けた，2つめ．1/3から3/3までを全部動かせば，段1の全部になる
     python tools/check.py --final      まだないものと，todo・skip・expectedFailure の残りも失敗にする
     python tools/check.py --windows    Windowsで動くものだけ．段1の画面の試験を除いたものと，段2．--final の決まりで見る．除いたものは一覧に出す．
                                        理由が「Windowsにない機能：」のskip（test/needs.py）だけを認め，一覧に出す
@@ -39,6 +40,7 @@ EMPTY = '試験が1件もない'
 ABSENT = 'Windowsにない機能：'  # test/needs.py と同じ
 SCREEN = '画面の試験（Playwrightのブラウザで開くもの）．Windowsでは，test/windows/ が本物のexeの画面で見る'
 only_windows = False  # --windows
+part = (1, 1)  # --part．段1のファイルを，いくつに分けた何番目を動かすか
 
 
 # ---- 命令の実行 ----
@@ -208,6 +210,7 @@ def step_node():
     tests = [path for path in files('test', '**/*.test.js') if not apart & set(path.parents)]
     screen = [path for path in tests if only_windows and '_page.js' in path.read_text(encoding='utf-8')]  # test/ui/_page.js で，Playwrightのブラウザを開く
     tests = [path for path in tests if path not in screen]
+    tests = tests[part[0] - 1 :: part[1]]
     if not tests:
         return []
     # CPUが2つだと，ファイルを1つずつ動かすので，ふつうに終わっても14分ほどかかる（ActionsのLinux）．固まったときに止めるための時間で，合否の線ではない
@@ -353,7 +356,7 @@ STEPS = {
 def check(number, final):
     """1つの段を行う．合格ならTrue．"""
     title, step = STEPS[number]
-    label = f'{number} {title}'
+    label = f'{number} {title}' + (f' {part[0]}/{part[1]}' if part[1] > 1 else '')
     started = time.monotonic()
     results = step()
     seconds = f'{time.monotonic() - started:.1f}秒'
@@ -396,9 +399,10 @@ def check(number, final):
 
 
 def main(argv=None):
-    global ROOT, only_windows
+    global ROOT, only_windows, part
     parser = argparse.ArgumentParser(description='合格判定', epilog='段：' + '，'.join(f'{n} {t}' for n, (t, _) in STEPS.items()))
     parser.add_argument('--only', metavar='1,2', help='行う段')
+    parser.add_argument('--part', metavar='2/3', default='1/1', help='段1を分けた何番目か．--only 1 と一緒に使う')
     parser.add_argument('--final', action='store_true', help='まだないものと，todo・skip・expectedFailure の残りも失敗にする')
     parser.add_argument('--windows', action='store_true', help='Windowsで動くものだけ．段1（画面の試験を除く）と段2')
     parser.add_argument('--root', type=Path, default=ROOT, help='調べるフォルダ（この道具自身の試験で使う）')
@@ -409,8 +413,14 @@ def main(argv=None):
         parser.error('--only は 1,2 のように書く')
     if not set(numbers) <= set(STEPS):
         parser.error('段は1から5')
+    found = re.fullmatch(r'([1-9]\d*)/([1-9]\d*)', args.part)
+    if not found or int(found[1]) > int(found[2]):
+        parser.error('--part は 2/3 のように書く')
+    if found[2] != '1' and numbers != [1]:  # ほかの段は分けないので，全部を動かしたつもりにならないように
+        parser.error('--part は --only 1 と一緒に使う')
     ROOT = args.root.resolve()
     only_windows = args.windows
+    part = (int(found[1]), int(found[2]))
 
     for stream in (sys.stdout, sys.stderr):  # Windowsの既定の文字コードでは日本語を出せない
         stream.reconfigure(encoding='utf-8', errors='replace', line_buffering=True)
