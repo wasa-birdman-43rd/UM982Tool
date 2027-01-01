@@ -195,11 +195,11 @@ jobs:
         run: |
           echo "NODE_PATH=$RUNNER_TEMP/node/node_modules" >> "$GITHUB_ENV"
           python packaging/annotated.py npm -- npm.cmd install --prefix "$RUNNER_TEMP/node" --no-audit --no-fund playwright@1.63.0
+      # bash（Git for Windows）から動かすと，ほかから読めない形で開いたファイルが読めてしまい，パスワードを探す試験が落ちる．既定のPowerShellで動かす
       - name: 画面の試験
-        shell: bash
         env:
           FILES: ${{ matrix.files }}
-        run: python test/windows/run.py dist/UM-center.exe $FILES
+        run: python test/windows/run.py dist/UM-center.exe $env:FILES.Split(' ')
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

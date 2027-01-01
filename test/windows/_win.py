@@ -295,25 +295,6 @@ if os.name == 'nt':
     ):
         declare(*line)
 
-    TRACE = []
-    if 'UM_TRACE' in os.environ:  # 一時的な調査．誰が閉じたか
-        import sys
-        import traceback
-
-        import _winapi
-
-        real, kernel = kernel32.CloseHandle, _winapi.CloseHandle
-
-        def traced(what, call):
-            def close(handle):
-                TRACE.append((int(handle or 0), what, ' < '.join(f'{os.path.basename(f.filename)}:{f.lineno}' for f in reversed(traceback.extract_stack()[-6:-1]))))
-                return call(handle)
-            return close
-        kernel32.CloseHandle, _winapi.CloseHandle = traced('win', real), traced('winapi', kernel)
-        import subprocess
-        subprocess.Handle.Close.__defaults__ = (_winapi.CloseHandle,)
-        sys.addaudithook(lambda name, args: TRACE.append((0, name, '')) if name in ('_winapi.OpenProcess', 'subprocess.Popen') else None)
-
     KEYS = {
         'Enter': 0x0D, 'Esc': 0x1B, 'Tab': 0x09, 'Space': 0x20, 'Backspace': 0x08, 'Delete': 0x2E, 'Home': 0x24, 'End': 0x23,
         'Left': 0x25, 'Up': 0x26, 'Right': 0x27, 'Down': 0x28, 'PageUp': 0x21, 'PageDown': 0x22, 'Shift': 0x10, 'Ctrl': 0x11, 'Alt': 0x12, ',': 0xBC,
@@ -640,20 +621,8 @@ if os.name == 'nt':
             self._held = kernel32.CreateFileW(path, 0x80000000, 0, None, 3, 0, None)  # GENERIC_READ，共有なし，OPEN_EXISTING
             if self._held in (None, ctypes.c_void_p(-1).value):
                 raise ctypes.WinError(ctypes.get_last_error())
-            if 'UM_TRACE' in os.environ:  # 一時的な調査
-                name = ctypes.create_unicode_buffer(600)
-                size = kernel32.GetFinalPathNameByHandleW(ctypes.c_void_p(self._held), name, 600, 0)
-                self._seen = [self._held, size, name.value]
-                TRACE.clear()
 
         def release(self):
-            """放す．つかんでいる間に，ほかの所が同じ番号を閉じていたら，読めないはずのファイルが読めてしまうので，失敗にする．"""
-            if 'UM_TRACE' in os.environ:  # 一時的な調査
-                name, kind = ctypes.create_unicode_buffer(600), kernel32.GetFileType(ctypes.c_void_p(self._held))
-                size = kernel32.GetFinalPathNameByHandleW(ctypes.c_void_p(self._held), name, 600, 0)
-                told = {'前': self._seen, '今': [size, name.value, kind, ctypes.get_last_error()], '閉じた': [t for t in TRACE if t[0] == self._held][:5], '全部': len(TRACE)}
-                told['放した'] = [kernel32.CloseHandle(self._held), ctypes.get_last_error()]
-                return told
             if not kernel32.CloseHandle(self._held):
                 raise ctypes.WinError(ctypes.get_last_error())
 

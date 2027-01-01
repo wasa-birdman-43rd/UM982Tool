@@ -213,7 +213,8 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(sorted(sum(rest, [])), ['2', '3', '4', '5'])
         names = sum((one['files'].split() for one in screen['strategy']['matrix']['include']), [])
         self.assertEqual(sorted(names), sorted({path.name.partition('.')[0] for path in (ROOT / 'test/windows').glob('*.js') if not path.name.startswith('_')}))
-        self.assertEqual([one['run'] for one in screen['steps'] if 'windows/run.py' in one.get('run', '')], ['python test/windows/run.py dist/UM-center.exe $FILES'])
+        found = [(one['run'], one.get('shell')) for one in screen['steps'] if 'windows/run.py' in one.get('run', '')]
+        self.assertEqual(found, [("python test/windows/run.py dist/UM-center.exe $env:FILES.Split(' ')", None)])  # bashで動かすと，つかんだファイルが読めてしまう
 
     def test_firmware_is_only_compiled(self):
         """擬似UM982は，2種類の基板でコンパイルが通るかだけを見る．できたファイルは，中の部品の条文がそろっていないので，どこにも残さない"""
