@@ -236,7 +236,6 @@ if os.name == 'nt':
         (kernel32, 'SuspendThread', w.DWORD, w.HANDLE),
         (kernel32, 'ResumeThread', w.DWORD, w.HANDLE),
         (kernel32, 'CreateFileW', w.HANDLE, w.LPCWSTR, w.DWORD, w.DWORD, P, w.DWORD, w.DWORD, w.HANDLE),
-        (kernel32, 'GetCurrentThreadId', w.DWORD),
         (psapi, 'GetProcessMemoryInfo', w.BOOL, w.HANDLE, P, w.DWORD),
         (ntdll, 'NtQueryInformationProcess', w.LONG, w.HANDLE, w.ULONG, P, w.ULONG, P),
         (iphlpapi, 'GetExtendedTcpTable', w.DWORD, P, P, w.BOOL, w.ULONG, ctypes.c_int, w.ULONG),
@@ -271,7 +270,6 @@ if os.name == 'nt':
         (user32, 'GetSystemMenu', w.HMENU, w.HWND, w.BOOL),
         (user32, 'GetMenuState', w.UINT, w.HMENU, w.UINT, w.UINT),
         (user32, 'SetForegroundWindow', w.BOOL, w.HWND),
-        (user32, 'AttachThreadInput', w.BOOL, w.DWORD, w.DWORD, w.BOOL),
         (user32, 'ShowWindowAsync', w.BOOL, w.HWND, ctypes.c_int),
         (user32, 'PostMessageW', w.BOOL, w.HWND, w.UINT, w.WPARAM, w.LPARAM),
         (user32, 'SendInput', w.UINT, w.UINT, P, ctypes.c_int),
@@ -569,13 +567,16 @@ if os.name == 'nt':
             self._post(hwnd or self._main(), 0x0010)  # WM_CLOSE
 
         def activate(self, hwnd=None):
-            """一番前に出す．出たら真．"""
+            """一番前に出す．出たら真．
+
+            Windowsは，直前に入力を送った側にだけ，窓を前に出すことを許す．何も動かさないマウスの入力を1つ送ってから頼む．
+            今前にある側の入力につなぐ方法（AttachThreadInput）では，ActionsのPCで，前に出ないことがあった．
+            """
             hwnd = hwnd or self._main()
-            here, there = kernel32.GetCurrentThreadId(), user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), None)
-            # 前にない側からは前に出せない決まりなので，今前にある側の入力につないでから頼む
-            user32.AttachThreadInput(here, there, True)
+            nothing = Input()  # 0は，マウスの入力．場所もボタンも変えない
+            if user32.SendInput(1, ctypes.byref(nothing), ctypes.sizeof(Input)) != 1:
+                raise ctypes.WinError(ctypes.get_last_error())
             user32.SetForegroundWindow(hwnd)
-            user32.AttachThreadInput(here, there, False)
             return user32.GetForegroundWindow() == hwnd
 
         def freeze(self, hwnd=None):
