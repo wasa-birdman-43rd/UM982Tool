@@ -31,6 +31,10 @@ suite(() => {
     const all = await exe.win('processes');
     A.ok(all.length > 1 && all.some((p) => p.pid === exe.pid), JSON.stringify(all));
     exe.note('プロセス', all.map((p) => `${p.name} ${Math.round(p.private / 1e6)}`).join('，'));
+    if (WINDOWS) {
+      const ids = all.map((p) => p.pid), hosts = await exe.win('hosts');
+      exe.note('WebView2を頼んだexeの番号', { 起動の命令から読めた: hosts.length, そのexeが一覧にある: hosts.filter(([, host]) => ids.includes(host)).length }); // 0なら，命令の形が変わっている．_win.py の _host を直す
+    }
     A.ok(await exe.memory() > 50e6);
 
     const board = await exe.board({ first: exe.BASIC });

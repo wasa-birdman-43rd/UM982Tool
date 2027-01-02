@@ -19,10 +19,10 @@ from test.needs import ABSENT, WINDOWS  # noqa: E402
 
 
 class Fake(_win.Processes):
-    """決めた一覧を見る．all は {番号: (親, 名前, 作られた時刻)}．"""
+    """決めた一覧を見る．all は {番号: (親, 名前, 作られた時刻)}，orders は {番号: 起動の命令}．"""
 
     def __init__(self):
-        self.all = {}
+        self.all, self.orders = {}, {}
         super().__init__()
 
     def _keep(self):  # 見るのは，試験が頼んだときだけ
@@ -36,6 +36,9 @@ class Fake(_win.Processes):
 
     def _usage(self, pid):
         return 0, 0
+
+    def _command(self, pid):
+        return self.orders.get(pid, '')
 
 
 class ProcessesTest(unittest.TestCase):
@@ -74,12 +77,33 @@ class ProcessesTest(unittest.TestCase):
         tool.all = {10: (1, 'exe', 100), 12: (1, 'other', 300), 14: (12, 'others', 301)}  # 関係のないものが使い回したときは，入れない
         self.assertEqual(self.names(tool), ['exe'])
 
+    def test_web_view_whose_parent_was_never_seen(self):
+        """exeとWebView2の間のプロセスが，見回りの間に始まって終わっても，WebView2と，その子を見失わない（実行53240193258）．"""
+        tool, web = Fake(), 'msedgewebview2.exe'
+        order = '"C:\\Program Files (x86)\\msedgewebview2.exe" --embedded-browser-webview=1 --webview-exe-name=UM-center.exe --mojo-named-platform-channel-pipe={}.5.1844674407370955161'.format
+        tool.all = {10: (1, 'UM-center.exe', 100), 11: (10, 'UM-center.exe', 101)}
+        tool.follow(10)
+        self.assertEqual(len(tool.processes()), 2)
+        tool.all.update({30: (20, web, 150), 31: (30, web, 151)})  # 20は，一覧に1度も出なかった
+        self.assertEqual([one['pid'] for one in tool.processes()], [10, 11])  # 命令を読めない間は，足さない
+        tool.orders = {30: order(11), 31: '"msedgewebview2.exe" --type=renderer'}
+        self.assertEqual([one['pid'] for one in tool.processes()], [10, 11, 30, 31])
+        self.assertEqual(tool.hosts(), [[30, 11]])
+
+        tool.all.update({40: (21, web, 160), 41: (21, web, 90), 42: (21, 'other.exe', 160), 43: (21, web, 160)})
+        tool.orders.update({40: order(99), 41: order(11), 42: order(11), 43: order(110)})  # 別のexeのもの，同じ番号を前に使ったexeのもの，WebView2でないもの，番号の始めだけが同じもの
+        self.assertEqual([one['pid'] for one in tool.processes()], [10, 11, 30, 31])
+
     def test_whose(self):
         """子孫でないと言うときの文に足す，その番号の正体と，追っているもの．"""
         tool = Fake()
-        tool.all = {10: (1, 'exe', 100), 20: (1, 'other', 90)}
+        tool.all = {10: (1, 'exe', 100), 20: (15, 'other', 90)}
+        tool.orders = {20: 'other.exe --a'}
         tool.follow(10)
-        self.assertEqual(tool.whose(20), {'番号': 20, '親': 1, '名前': 'other', '作られた時刻': 90, '追っているもの': [[10, 'exe', '動いている', 100]]})
+        want = {'番号': 20, '親': 15, '親の様子': '一覧にない', '名前': 'other', '作られた時刻': 90, '命令': 'other.exe --a', '追っているもの': [[10, 'exe', '動いている', 100]]}
+        self.assertEqual(tool.whose(20), want)
+        tool.all[15] = (1, 'parent', 80)
+        self.assertEqual(tool.whose(20), {**want, '親の様子': 'parent'})
         self.assertEqual(tool.whose(None)['名前'], None)
 
 
