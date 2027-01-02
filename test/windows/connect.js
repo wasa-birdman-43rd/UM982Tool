@@ -31,6 +31,10 @@ suite(() => {
     const all = await exe.win('processes');
     A.ok(all.length > 1 && all.some((p) => p.pid === exe.pid), JSON.stringify(all));
     exe.note('プロセス', all.map((p) => `${p.name} ${Math.round(p.private / 1e6)}`).join('，'));
+    if (WINDOWS) { // 読めないと，WebView2をたまに見失う（docs/DECISIONS.md の 2027-01-02）．命令の形が変わっていたら，_win.py の _host を直す
+      const hosts = await exe.win('hosts');
+      A.ok(hosts.length && hosts.every(([, host]) => all.some((p) => p.pid === host)), `WebView2の起動の命令から，頼んだexeの番号を読めない ${JSON.stringify(hosts)}`);
+    }
     A.ok(await exe.memory() > 50e6);
 
     const board = await exe.board({ first: exe.BASIC });

@@ -2,11 +2,13 @@
 
 `exe.win('名前', …)` で，下の `_` で始まらない関数を呼べる．足りない操作は，Windows に関数を足す．
 相手は，最後に follow(pid) で追い始めたプロセスと，その子孫．親が先に終わっても，残った子を見失わない．
+子孫は，親の番号でたどる．WebView2だけは，起動の命令にある，頼んだexeの番号でもたどる（_host）．
 Linuxでは，プロセスの側だけが動く（台を手元で確かめるため）．
 """
 
 import ctypes
 import os
+import re
 import signal
 import struct
 import threading
@@ -15,6 +17,7 @@ import zlib
 from pathlib import Path
 
 TITLE = 'UM-center'
+WEBVIEW = 'msedgewebview2.exe'
 ANSWER = 5000  # ms．入力欄の文字の読み書きで，相手の窓の返事を待つ長さ．返事が要るのは，ほかに children() の title と，answer()
 
 
@@ -45,7 +48,9 @@ class Processes:
             more = True
             while more:
                 more, odd = {}, set()
-                for pid, (parent, _) in now.items():
+                for pid, (parent, name) in now.items():
+                    if parent not in run:
+                        parent = self._host(pid, name)
                     if parent not in run:
                         continue
                     born = self._born(pid)
@@ -66,6 +71,15 @@ class Processes:
     def _born(self, pid):
         return self._state(pid)[0]
 
+    def _host(self, pid, name):
+        """WebView2を頼んだexeの番号．ほかのプロセスや，書いていないときは None．
+
+        exeとWebView2の間のプロセスが，_keep の見回りの間に始まって終わると，親の番号ではexeまでたどれない（docs/DECISIONS.md の 2027-01-02）．
+        起動の命令には，exeが開けて待つパイプの名前「番号.スレッド.乱数」がある．番号は，開けた側のもの（Chromiumの named_platform_channel_win.cc）．
+        """
+        found = name.lower() == WEBVIEW and re.search(r'--mojo-named-platform-channel-pipe=(\d+)\.', self._command(pid))
+        return int(found[1]) if found else None
+
     def _fates(self):
         """最後に起動したものと子孫の，今の様子．終わったものも入れる．[[pid, 名前, 様子], …]"""
         found = []
@@ -81,9 +95,17 @@ class Processes:
         """子孫でないと言うときの文に足す，その番号の正体と，追っているもの．"""
         found = self._fates()
         with self._lock:
-            parent, name = self._look().get(pid, (None, None))
+            now = self._look()
+            parent, name = now.get(pid, (None, None))
+            born, holder = pid and self._born(pid), parent and self._born(parent)
+            state = now.get(parent, (None, '一覧にない'))[1]
+            if born and holder and holder > born:  # 本物の親は，子より先に作られている
+                state = f'番号を使い回した別のもの（{state}）'
             run = self._runs[-1] if self._runs else {}
-            return {'番号': pid, '親': parent, '名前': name, '作られた時刻': pid and self._born(pid), '追っているもの': [[*one, run.get(one[0])] for one in found]}
+            return {
+                '番号': pid, '親': parent, '親の様子': state, '名前': name, '作られた時刻': born,
+                '命令': pid and self._command(pid), '追っているもの': [[*one, run.get(one[0])] for one in found],
+            }
 
     def follow(self, pid):
         with self._lock:
@@ -107,6 +129,10 @@ class Processes:
         """そのプロセスの起動の命令（引数の全部）．{pid: 文字}．読めないものは入れない．"""
         found = {one['pid']: self._command(one['pid']) for one in self.processes()}
         return {pid: text for pid, text in found.items() if text}
+
+    def hosts(self):
+        """そのプロセスのうち，頼んだexeの番号を，起動の命令から読めたWebView2．[[番号, 頼んだexeの番号], …]．"""
+        return [[one['pid'], host] for one in self.processes() if (host := self._host(one['pid'], one['name']))]
 
     def kill(self):
         """最後に起動したものと子孫を，強制終了する．なくなるまで待つ．"""
