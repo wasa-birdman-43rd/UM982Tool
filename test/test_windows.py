@@ -104,6 +104,8 @@ class ProcessesTest(unittest.TestCase):
         self.assertEqual(tool.whose(20), want)
         tool.all[15] = (1, 'parent', 80)
         self.assertEqual(tool.whose(20), {**want, '親の様子': 'parent'})
+        tool.all[15] = (1, 'later', 400)
+        self.assertEqual(tool.whose(20), {**want, '親の様子': '番号を使い回した別のもの（later）'})
         self.assertEqual(tool.whose(None)['名前'], None)
 
 

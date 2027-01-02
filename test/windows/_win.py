@@ -97,9 +97,13 @@ class Processes:
         with self._lock:
             now = self._look()
             parent, name = now.get(pid, (None, None))
+            born, holder = pid and self._born(pid), parent and self._born(parent)
+            state = now.get(parent, (None, '一覧にない'))[1]
+            if born and holder and holder > born:  # 本物の親は，子より先に作られている
+                state = f'番号を使い回した別のもの（{state}）'
             run = self._runs[-1] if self._runs else {}
             return {
-                '番号': pid, '親': parent, '親の様子': parent and now.get(parent, (None, '一覧にない'))[1], '名前': name, '作られた時刻': pid and self._born(pid),
+                '番号': pid, '親': parent, '親の様子': state, '名前': name, '作られた時刻': born,
                 '命令': pid and self._command(pid), '追っているもの': [[*one, run.get(one[0])] for one in found],
             }
 
