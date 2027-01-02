@@ -44,18 +44,20 @@ class Processes:
         for number, run in enumerate(self._runs):
             more = True
             while more:
-                more = {}
+                more, odd = {}, set()
                 for pid, (parent, _) in now.items():
-                    if pid in run or parent not in run:
+                    if parent not in run:
                         continue
-                    born, holder = self._born(pid), self._born(parent) if parent in now else None
-                    if born is None or (number, pid, born) in self._strangers:
+                    born = self._born(pid)
+                    if born is None or born == run.get(pid) or (number, pid, born) in self._strangers:  # runにあっても，時刻が違えば，先に終わった子の番号を，次の子が使い回したもの
                         continue
+                    holder = self._born(parent) if parent in now else None
                     if born >= run[parent] and holder in (None, run[parent]):
                         more[pid] = born
                     else:
-                        self._strangers.add((number, pid, born))
+                        odd.add((number, pid, born))
                 run.update(more)
+            self._strangers |= odd  # 足すものがなくなってから決める．途中では，使い回した番号の時刻がまだ古く，その子を別のものと取り違える
             for pid, born in run.items():
                 if pid in now:
                     self._names.setdefault((pid, born), now[pid][1])
@@ -74,6 +76,14 @@ class Processes:
                 why = why or ('番号を使い回した別のもの' if when != born else '動いている' if pid in now else '一覧にない')
                 found.append([pid, self._names.get((pid, born), '？'), why])
         return found
+
+    def whose(self, pid):
+        """子孫でないと言うときの文に足す，その番号の正体と，追っているもの．"""
+        found = self._fates()
+        with self._lock:
+            parent, name = self._look().get(pid, (None, None))
+            run = self._runs[-1] if self._runs else {}
+            return {'番号': pid, '親': parent, '名前': name, '作られた時刻': pid and self._born(pid), '追っているもの': [[*one, run.get(one[0])] for one in found]}
 
     def follow(self, pid):
         with self._lock:
