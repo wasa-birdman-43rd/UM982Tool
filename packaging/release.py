@@ -1,6 +1,6 @@
 """リリースの道具．Actionsの中で使う（.github/workflows/check.yml と release.yml）．
 
-    python packaging/release.py guard                始めの確かめ．番号の形，動かしているブランチ，同じ番号のタグとリリース
+    python packaging/release.py guard                始めの確かめ．番号の形，動かしているブランチ，同じ番号のタグとリリース，CHANGELOG.md
     python packaging/release.py pack 部品 出す先      部品を確かめ，SHA256SUMS.txt と説明を付けて，1つのフォルダにまとめる
     python packaging/release.py draft フォルダ        まとめたものを照らし直し，リリースの下書きを作る
 
@@ -11,6 +11,7 @@ guard と draft は，gh を使う．draft のほかは，GitHubに何も書か�
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -47,13 +48,26 @@ def part_faults(folder, number):
     return faults
 
 
+def sections():
+    """CHANGELOG.md の節．見出しの始めの語（番号か「未リリース」．後ろの日付は除く）→ 中身"""
+    text = (HERE.parent / 'CHANGELOG.md').read_text(encoding='utf-8')
+    parts = re.split(r'^## +([^\s（(]+).*$', text, flags=re.M)
+    return {name: body.strip() for name, body in zip(parts[1::2], parts[2::2], strict=True)}
+
+
+def changes(number):
+    """説明の「変更点」に入れる文．その番号の節があればそれ，なければ「未リリース」．版を出した直後は，空のことがある"""
+    found = sections()
+    return found.get(f'v{number}', found.get('未リリース', ''))
+
+
 def notes(number, folder):
-    """リリースの説明．ひな形は release.md"""
+    """リリースの説明．ひな形は release.md，「変更点」は CHANGELOG.md"""
     rows = [f'| `{name}` | {(folder / name).stat().st_size:,} | `{sha256(folder / name)}` |' for name in FILES]
     commit = os.environ['GITHUB_SHA']
     site = f'{os.environ["GITHUB_SERVER_URL"]}/{os.environ["GITHUB_REPOSITORY"]}'
     text = (HERE / 'release.md').read_text(encoding='utf-8')
-    return text.format(tag=f'v{number}', commit=commit, site=site, files='\n'.join(rows))
+    return text.format(tag=f'v{number}', commit=commit, site=site, files='\n'.join(rows), changes=changes(number))
 
 
 def pack(parts, folder):
@@ -89,7 +103,7 @@ def pack_faults(folder, number, sums):
     lines = (folder / SUMS).read_text(encoding='utf-8').splitlines()
     faults = [f'{name}：SHA-256が{SUMS}と違う' for name in FILES if f'{sha256(folder / name)}  {name}' not in lines]
     if not faults and (folder / NOTES).read_text(encoding='utf-8') != notes(number, folder):
-        faults.append(f'{NOTES}：番号，コミット，SHA-256のどれかが違う')
+        faults.append(f'{NOTES}：番号，コミット，SHA-256，変更点のどれかが違う')
     return faults
 
 
@@ -127,6 +141,12 @@ def guard():
     if ref != f'refs/heads/{main}':
         raise SystemExit(f'動かしたブランチが {ref}．{main} を選んで動かす')
     number = new_number()
+    # 版を出したあとに見出しを変え忘れると，前の版の変更点が，もう一度入る
+    published = json.loads(gh('api', f'repos/{os.environ["GITHUB_REPOSITORY"]}/git/matching-refs/tags/v'))
+    if missing := [tag for ref in published if (tag := ref['ref'].removeprefix('refs/tags/')) not in sections()]:
+        raise SystemExit(f'CHANGELOG.md に，公開した版の見出しがない：{"，".join(missing)}\nその版に入れた分を「未リリース」からその番号の見出しに移し，{main} に入れてから，始めから動かす')
+    if not changes(number):
+        raise SystemExit(f'CHANGELOG.md に，v{number} の変更点がない\n「未リリース」に書き，{main} に入れてから，始めから動かす')
     kind = 'プレリリース' if version.is_rc(number) else '正式な版'
     # 下書きの一覧は，書き込む権限がないと見えない
     text = f'{kind}．コミット {os.environ["GITHUB_SHA"]}\n同じ番号のタグと，公開したリリースはない．同じ番号の下書きがないかは，最後の仕事が見る'
@@ -150,7 +170,7 @@ def draft(folder):
         ).strip()  # fmt: skip
     except SystemExit as error:
         raise SystemExit(f'{error}\n下書きが途中まで残っていることがある．リリースのページで消してから，「Re-run failed jobs」でやり直す．また落ちたら，下書きを消して，始めから動かす') from None
-    text = f'{url}\nまだ公開していない．説明の「変更点」を直し，中身を見てから，リリースのページで公開する'
+    text = f'{url}\nまだ公開していない．中身を見てから，リリースのページで公開する．公開したら，CHANGELOG.md の「未リリース」の見出しを {tag} に変える'
     print(text)
     annotate('notice', f'下書きを作った {tag}', text)
 

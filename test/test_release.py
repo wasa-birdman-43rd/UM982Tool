@@ -22,6 +22,24 @@ COMMIT = '0123456789abcdef0123456789abcdef01234567'
 FILES = ['UM-center.exe', 'LICENSE', 'THIRD_PARTY_LICENSES.txt']
 LICENSE, THIRD = ((ROOT / name).read_bytes() for name in FILES[1:])
 URL = 'https://github.example/o/r/releases/tag/untagged-1'
+# 試験で使う CHANGELOG.md．本物は，版を出すたびに中身が変わるので使わない．{ } は，ひな形に入れても壊れないことを見るため
+UNRELEASED = '- まだ出していない変更 {files} {0} {\n\n### 気を付けること\n\n- }'
+CHANGELOG = f'''# リリースノート
+
+- 書き方
+
+## 未リリース
+
+{UNRELEASED}
+
+## v1.0.0-rc.11（2026-12-31）
+
+- 11番目
+
+## v1.0.0-rc.10
+
+- 10番目
+'''
 FAKE_GH = f'''
 import hashlib, json, os, sys
 args = sys.argv[1:]
@@ -63,6 +81,8 @@ class Copy(unittest.TestCase):
             shutil.copytree(ROOT / name, self.root / name, ignore=shutil.ignore_patterns('__pycache__'))
         for name in FILES[1:]:
             shutil.copyfile(ROOT / name, self.root / name)
+        self.changelog = self.root / 'CHANGELOG.md'
+        self.changelog.write_text(CHANGELOG, encoding='utf-8')
         self.path = self.root / 'gh'
         self.path.mkdir()
         self.env = {name: value for name, value in os.environ.items() if not name.startswith(('GITHUB_', 'GH_', 'RELEASE_'))}
@@ -212,7 +232,34 @@ class PackTest(Parts):
                     self.assertIn(f'| `{name}` | {size} | `{value}` |', notes)
                 self.assertIn(f'版 v{self.number()}，コミット {COMMIT}\n', notes)
                 self.assertIn(f'https://github.example/o/r/blob/{COMMIT}/README.md', notes)
-                self.assertNotRegex(notes, r'[{}]')
+                self.assertIn(f'\n## 変更点\n\n{UNRELEASED}\n\n## 使い方\n', notes)
+                self.assertNotRegex(notes.replace(UNRELEASED, ''), r'[{}]')
+
+    def test_changes(self):
+        """「変更点」に入るのは，その番号の節．なければ「未リリース」．似た番号と取り違えない"""
+        rc1, rc10, final, unreleased = '## v1.0.0-rc.1\n\n- 試し1\n', '## v1.0.0-rc.10（2027-01-09）\n- 試し10\n', '## v1.0.0（2027-02-01）\n\n- 正式\n\n', '## 未リリース\n\n- まだ\n\n'
+        for tag, text, wanted in (
+            ('v1.0.0-rc.1', unreleased + final + rc10 + rc1, '- 試し1'),
+            ('v1.0.0-rc.1', unreleased + rc1.replace('\n', ' (2027-01-02)\n', 1), '- 試し1'),  # 半角のかっこでも読む
+            ('v1.0.0-rc.1', unreleased + final + rc10, '- まだ'),
+            ('v1.0.0-rc.10', unreleased + rc1 + rc10 + final, '- 試し10'),
+            ('v1.0.0', unreleased + rc10 + rc1 + final, '- 正式'),
+            ('v1.0.0', unreleased + rc10 + rc1, '- まだ'),
+            (None, unreleased + final, '- まだ'),
+            (None, '## 未リリース\n\n' + final, ''),  # 版を出した直後のPR．空でも落ちない
+            (None, final, ''),
+        ):
+            with self.subTest(tag=tag, text=text):
+                env = {'RELEASE_TAG': tag} if tag else {}
+                self.changelog.write_text(f'# リリースノート\n\n- 書き方\n\n{text}', encoding='utf-8')
+                shutil.rmtree(self.folder, ignore_errors=True)
+                shutil.copyfile(ROOT / 'app/__init__.py', self.root / 'app/__init__.py')
+                self.run_tool('version.py', **env)
+                self.fill()
+                code, out = self.pack(**env)
+                self.assertEqual(code, 0, out)
+                notes = (self.folder / 'notes.md').read_text(encoding='utf-8')
+                self.assertIn(f'\n## 変更点\n\n{wanted}\n\n## 使い方\n', notes)
 
     def test_wrong_parts(self):
         cases = (
@@ -248,10 +295,21 @@ class PackTest(Parts):
         self.assertEqual(code, 1, out)
         self.assertIn('入れた番号はv7.8.9なのに', out)
 
-    def test_changes_are_left_to_write(self):
-        """「変更点」は，書き換え忘れても，うそにならない1行だけ"""
+    def test_nothing_is_left_to_write(self):
+        """「変更点」は，CHANGELOG.md から入るものだけ．人が書き換える所を残さない"""
         text = (ROOT / 'packaging/release.md').read_text(encoding='utf-8')
-        self.assertRegex(text.split('## 変更点\n')[1].split('\n## ')[0], r'^\n（ここに，.*と書く）\n$')
+        self.assertEqual(text.split('## 変更点\n')[1].split('\n## ')[0], '\n{changes}\n')
+        self.assertEqual(set(re.findall(r'\{(.*?)\}', text)), {'changes', 'commit', 'files', 'site', 'tag'})
+
+    def test_changelog_in_the_repository(self):
+        """一番上は「未リリース」（空でもよい），その下は番号で，同じものがない．ほかのページに載せても開くリンクだけ．GitHubのユーザー名を書かない"""
+        text = (ROOT / 'CHANGELOG.md').read_text(encoding='utf-8')
+        first, *numbers = re.findall(r'^## +([^\s（(]+)', text, re.M)
+        self.assertEqual((text.splitlines()[0], first), ('# リリースノート', '未リリース'))
+        self.assertEqual(len(set(numbers)), len(numbers))
+        for tag in numbers:
+            version.from_tag(tag)
+        self.assertNotRegex(text, r'\]\((?!https://)|@\w')
 
     def test_who_made_it(self):
         """作った所と，関係のない会社を，変更点より前に書く"""
@@ -344,6 +402,30 @@ class GitHubTest(Parts):
                 self.assertIn(reason, out)
                 self.assertEqual(self.made(), [])
 
+    def test_guard_reads_the_changelog(self):
+        """変更点が空のときと，公開した版の見出しがないときは，始めに止まる"""
+        head, rc1, new = '# リリースノート\n\n## 未リリース\n\n', '## v1.0.0-rc.1（2027-01-02）\n\n- 試し\n\n', '- 新しい\n\n'
+        empty, forgot = 'CHANGELOG.md に，v1.0.0-rc.2 の変更点がない', 'CHANGELOG.md に，公開した版の見出しがない：'
+        for text, tags, reason in (
+            (head + new + rc1, ['v1.0.0-rc.1'], ''),
+            (head + '## v1.0.0-rc.2\n\n- 2番目\n\n' + rc1, ['v1.0.0-rc.1'], ''),  # 先に見出しを変えておいてもよい
+            (head + new, [], ''),
+            (head + rc1, ['v1.0.0-rc.1'], empty),
+            (head + new + '## v1.0.0-rc.2\n\n' + rc1, ['v1.0.0-rc.1'], empty),
+            (rc1, ['v1.0.0-rc.1'], empty),
+            (head + new, ['v1.0.0-rc.1'], f'{forgot}v1.0.0-rc.1\n'),
+            (head + new + rc1, ['v0.9.0', 'v1.0.0-rc.1', 'v1.0.0-rc.10'], f'{forgot}v0.9.0，v1.0.0-rc.10\n'),  # 似た番号と取り違えない
+        ):
+            with self.subTest(text=text, tags=tags):
+                self.changelog.write_text(text, encoding='utf-8')
+                self.state(tags=tags)
+                code, out = self.run_tool('release.py', 'guard', RELEASE_TAG='v1.0.0-rc.2')
+                self.assertEqual((code, self.made()), (1 if reason else 0, []), out)
+                self.assertIn(reason or '::notice title=リリースの番号 v1.0.0-rc.2::', out)
+        self.state(fail=['api', 'repos/o/r/git/matching-refs/tags/v'])  # 調べられないときも，ないとみなさない
+        code, out = self.run_tool('release.py', 'guard', RELEASE_TAG='v1.0.0-rc.2')
+        self.assertEqual((code, 'HTTP 502' in out), (1, True), out)
+
     def test_guard_before_asking(self):
         """番号の形とブランチは，GitHubに聞く前に見る"""
         self.state()
@@ -375,6 +457,7 @@ class GitHubTest(Parts):
                 self.assertEqual({Path(name).name: value for name, value in seen.items() if name not in (files[-1], notes)}, listed)
                 self.assertEqual(seen[files[-1]], sums)
                 self.assertIn(f'::notice title=下書きを作った {tag}::{URL}%0A', out)
+                self.assertIn(f'公開したら，CHANGELOG.md の「未リリース」の見出しを {tag} に変える', out)
 
     def test_draft_stops_if_the_number_exists(self):
         """始めの確かめのあとで作られたものと，書き込む権限がないと見えない下書き"""
@@ -395,6 +478,9 @@ class GitHubTest(Parts):
             path = self.folder / 'notes.md'
             path.write_bytes(path.read_bytes().replace(COMMIT.encode(), b'f' * 40))
 
+        def other_changes():
+            self.changelog.write_text(CHANGELOG.replace('まだ出していない変更', '別の変更'), encoding='utf-8')
+
         cases = (
             ('UM-center.exe：SHA-256がSHA256SUMS.txtと違う', lambda: (self.folder / FILES[0]).write_bytes(exe('1.0.0-rc.1') + b'x')),
             ('SHA256SUMS.txt：まとめた仕事の控え（', both),
@@ -402,7 +488,8 @@ class GitHubTest(Parts):
             ('THIRD_PARTY_LICENSES.txt：ない', (self.folder / FILES[2]).unlink),
             ('LICENSE：SHA-256がSHA256SUMS.txtと違う', lambda: (self.folder / FILES[1]).write_bytes(b'x')),
             ('extra.txt：知らないファイル', lambda: (self.folder / 'extra.txt').write_bytes(b'')),
-            ('notes.md：番号，コミット，SHA-256のどれかが違う', other_notes),
+            ('notes.md：番号，コミット，SHA-256，変更点のどれかが違う', other_notes),
+            ('notes.md：番号，コミット，SHA-256，変更点のどれかが違う', other_changes),
         )
         self.state()
         for reason, change in cases:
