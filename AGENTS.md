@@ -24,6 +24,7 @@ UM982（2アンテナGNSS受信機）の基板をPCでデバッグするツー�
 - `app/`：Pythonの側．`main.py`は窓と起動，`api.py`は画面から呼ぶ関数，`link.py`はシリアル通信と記録，`ntrip.py`は補正データの受信，`store.py`は設定の保存，`awake.py`はPCのスリープの防止
 - `firmware/`：擬似UM982．本体の`fake_um982.h`は，ESPとPCの両方で使う
 - `packaging/`：exeの組み立て，部品の版，版の番号の道具（`version.py`．番号の置き場所は`app/__init__.py`だけ），リリースの道具（`release.py`）と説明のひな形（`release.md`），部品のライセンスの原文（`licenses/`．1部品1ファイル）
+- `CHANGELOG.md`：リリースノート．リリースの説明の「変更点」は，ここから入る
 - `.github/ISSUE_TEMPLATE/`：不具合の報告のひな形
 - `.github/workflows/`：Actionsの仕事．`check.yml`は試験と，配るものの組み立て．`release.yml`は，人が番号を入れて動かし，リリースの下書きを作る
 - `tools/`：`check.py`は合格判定，`shots.py`は画面の撮影，`manual.js`は`docs/MANUAL.md`の書き出し，`licenses.py`は`THIRD_PARTY_LICENSES.txt`と`web/licenses.js`の書き出し（どちらも手で直さない）
@@ -42,6 +43,7 @@ UM982（2アンテナGNSS受信機）の基板をPCでデバッグするツー�
 - 見た目は `docs/UI.md` に従う．
 - 試験を消す，飛ばす，条件をゆるめることで通したことにしない．
 - 画面と資料の文章は日本語で，句読点は「，．」を使う．
+- 使う人に関係する変更を入れるPRでは，`CHANGELOG.md`の「未リリース」に1行足す．書き方は，そのファイルの始めにある．
 - 作業はブランチで行い，PRで`main`に入れる．
 
 ## レビュー
